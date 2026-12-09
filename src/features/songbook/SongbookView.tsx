@@ -1,0 +1,348 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Plus,
+  Play,
+  Pause,
+  Download,
+  Upload,
+  Trash2,
+  Edit3,
+  Check,
+  BookOpen,
+} from 'lucide-react';
+import { playChordAudio } from '../../audio/synth';
+import { useApp } from '../../context/AppContext';
+import { exportBackupJson, importBackupJson, type SongEntry } from '../../storage/store';
+import { getChordData, parseChordSymbol } from '../../theory/chords';
+
+export const SongbookView: React.FC = () => {
+  const { store, instrument, saveSong, deleteSong, replaceStore, openChord } = useApp();
+  const [selectedId, setSelectedId] = useState<string>(store.songs[0]?.id ?? '');
+  const [editing, setEditing] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [scrollSpeed, setScrollSpeed] = useState(2);
+  const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeSong = store.songs.find(s => s.id === selectedId) ?? store.songs[0] ?? null;
+
+  const [draft, setDraft] = useState<SongEntry>(
+    activeSong ?? {
+      id: `song-${Date.now()}`,
+      title: 'Untitled Song',
+      artist: '',
+      key: 'C Major',
+      bpm: 100,
+      capo: 0,
+      content: '[C]Write your lyrics with [G]chords in [Am]brackets [F]here',
+      updatedAt: Date.now(),
+    }
+  );
+
+  useEffect(() => {
+    if (!autoScroll) return;
+    const id = window.setInterval(() => {
+      if (sheetRef.current) {
+        sheetRef.current.scrollTop += scrollSpeed;
+      }
+    }, 55);
+    return () => window.clearInterval(id);
+  }, [autoScroll, scrollSpeed]);
+
+  const handleNewSong = () => {
+    const fresh: SongEntry = {
+      id: `song-${Date.now()}`,
+      title: 'New Song',
+      artist: '',
+      key: 'C Major',
+      bpm: 100,
+      capo: 0,
+      content: '[C]Verse line one [G]here\n[Am]Verse line two [F]here',
+      updatedAt: Date.now(),
+    };
+    saveSong(fresh);
+    setSelectedId(fresh.id);
+    setDraft(fresh);
+    setEditing(true);
+    setAutoScroll(false);
+  };
+
+  const handleExport = () => {
+    const json = exportBackupJson(store);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sonic-os-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg({ ok: true, text: 'Offline JSON backup exported.' });
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = importBackupJson(String(reader.result ?? ''));
+      if (res.ok) {
+        replaceStore(res.data);
+        setSelectedId(res.data.songs[0]?.id ?? '');
+        setBackupMsg({ ok: true, text: 'Backup imported successfully!' });
+      } else {
+        setBackupMsg({ ok: false, text: res.error });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const renderSheetLine = (line: string, idx: number) => {
+    const parts = line.split(/(\[[^\]]+\])/g);
+    return (
+      <div key={idx} className="leading-8 text-sm text-slate-200 font-mono">
+        {parts.map((part, pIdx) => {
+          const m = part.match(/^\[([^\]]+)\]$/);
+          if (!m) return <span key={pIdx}>{part}</span>;
+          const sym = m[1];
+          return (
+            <button
+              key={pIdx}
+              onClick={() => {
+                const parsed = parseChordSymbol(sym);
+                if (parsed) {
+                  const data = getChordData(parsed.rootPc, parsed.qualityId, false);
+                  playChordAudio(data.midiNotes, instrument);
+                  openChord(parsed.rootPc, parsed.qualityId);
+                }
+              }}
+              className="mx-0.5 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-bold text-xs hover:bg-cyan-500/35 cursor-pointer"
+            >
+              {sym}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-wide text-white">
+            Songbook &amp; Offline Backup
+          </h1>
+          <p className="text-xs text-slate-400">
+            Save chord-and-lyric sheets locally with hands-free Auto-Scroll and JSON export/import
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleNewSong}
+            className="btn-neon px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> New Song
+          </button>
+          <button
+            onClick={handleExport}
+            className="px-3 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-cyan-400" /> Export JSON
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-2 rounded-xl border border-slate-700 hover:border-fuchsia-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-fuchsia-400" /> Import JSON
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+        </div>
+      </div>
+
+      {backupMsg && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs border ${
+            backupMsg.ok
+              ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-400/50 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {backupMsg.text}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Song List */}
+        <div className="glass rounded-2xl p-4 space-y-2">
+          <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
+            <BookOpen className="w-3.5 h-3.5 text-cyan-400" /> Saved Songs ({store.songs.length})
+          </div>
+          <div className="space-y-1.5">
+            {store.songs.map(s => (
+              <div
+                key={s.id}
+                className={`rounded-xl p-2.5 border flex items-center justify-between gap-2 ${
+                  activeSong?.id === s.id
+                    ? 'border-cyan-400/60 bg-cyan-500/12'
+                    : 'border-slate-800 bg-[#080d1a]'
+                }`}
+              >
+                <button
+                  onClick={() => {
+                    setSelectedId(s.id);
+                    setDraft(s);
+                    setEditing(false);
+                    setAutoScroll(false);
+                  }}
+                  className="text-left flex-1 min-w-0 cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-white truncate">{s.title}</div>
+                  <div className="text-[11px] text-slate-400 font-mono truncate">
+                    {s.key} • {s.bpm} BPM {s.capo > 0 ? `• Capo ${s.capo}` : ''}
+                  </div>
+                </button>
+                <button
+                  onClick={() => deleteSong(s.id)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 cursor-pointer"
+                  aria-label="Delete song"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Song Viewer / Editor */}
+        <div className="lg:col-span-2 glass rounded-2xl p-5 space-y-4">
+          {activeSong ? (
+            editing ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    value={draft.title}
+                    onChange={e => setDraft({ ...draft, title: e.target.value })}
+                    placeholder="Song Title"
+                    className="rounded-xl bg-[#070b16] border border-slate-700 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                  <input
+                    value={draft.artist}
+                    onChange={e => setDraft({ ...draft, artist: e.target.value })}
+                    placeholder="Artist"
+                    className="rounded-xl bg-[#070b16] border border-slate-700 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <input
+                    value={draft.key}
+                    onChange={e => setDraft({ ...draft, key: e.target.value })}
+                    placeholder="Key (e.g. G Major)"
+                    className="rounded-xl bg-[#070b16] border border-slate-700 px-3 py-1.5 text-xs font-mono text-cyan-200"
+                  />
+                  <input
+                    type="number"
+                    value={draft.bpm}
+                    onChange={e => setDraft({ ...draft, bpm: Number(e.target.value) })}
+                    placeholder="BPM"
+                    className="rounded-xl bg-[#070b16] border border-slate-700 px-3 py-1.5 text-xs font-mono text-cyan-200"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={9}
+                    value={draft.capo}
+                    onChange={e => setDraft({ ...draft, capo: Number(e.target.value) })}
+                    placeholder="Capo"
+                    className="rounded-xl bg-[#070b16] border border-slate-700 px-3 py-1.5 text-xs font-mono text-cyan-200"
+                  />
+                </div>
+                <textarea
+                  rows={10}
+                  value={draft.content}
+                  onChange={e => setDraft({ ...draft, content: e.target.value })}
+                  className="w-full rounded-xl bg-[#070b16] border border-slate-700 p-3 font-mono text-xs text-cyan-100 outline-none focus:border-cyan-400"
+                />
+                <button
+                  onClick={() => {
+                    saveSong({ ...draft, updatedAt: Date.now() });
+                    setEditing(false);
+                  }}
+                  className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" /> Save Song
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-xl font-bold text-white">{activeSong.title}</h2>
+                    <div className="text-xs font-mono text-cyan-300">
+                      {activeSong.artist ? `${activeSong.artist} • ` : ''}
+                      {activeSong.key} • {activeSong.bpm} BPM
+                      {activeSong.capo > 0 ? ` • Capo ${activeSong.capo}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setAutoScroll(a => !a)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                        autoScroll ? 'pill-active border' : 'btn-neon'
+                      }`}
+                    >
+                      {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      {autoScroll ? 'Pause Scroll' : 'Auto-Scroll'}
+                    </button>
+                    {autoScroll && (
+                      <input
+                        type="range"
+                        min={1}
+                        max={6}
+                        value={scrollSpeed}
+                        onChange={e => setScrollSpeed(Number(e.target.value))}
+                        className="w-16 accent-cyan-400"
+                        title="Scroll speed"
+                      />
+                    )}
+                    <button
+                      onClick={() => {
+                        setDraft(activeSong);
+                        setEditing(true);
+                        setAutoScroll(false);
+                      }}
+                      className="p-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-slate-300 cursor-pointer"
+                      aria-label="Edit song"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  ref={sheetRef}
+                  className="max-h-[420px] overflow-y-auto pr-2 space-y-1.5"
+                >
+                  {activeSong.content.split('\n').map(renderSheetLine)}
+                </div>
+              </>
+            )
+          ) : (
+            <div className="text-sm text-slate-400 py-10 text-center">
+              Create a song to start your offline songbook.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
