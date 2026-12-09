@@ -135,12 +135,34 @@ export interface FretPosition {
 // High E to Low E for top-to-bottom fretboard display
 export const STANDARD_GUITAR_HIGH_TO_LOW = [64, 59, 55, 50, 45, 40];
 
+export interface FretboardTuningDef {
+  id: string;
+  label: string;
+  stringNames: string[]; // top (highest) to bottom (lowest)
+  midiHighToLow: number[];
+}
+
+export const FRETBOARD_TUNINGS: FretboardTuningDef[] = [
+  { id: 'guitar-std', label: 'Guitar 6-Str Standard (EADGBE)', stringNames: ['e', 'B', 'G', 'D', 'A', 'E'], midiHighToLow: [64, 59, 55, 50, 45, 40] },
+  { id: 'guitar-dropd', label: 'Guitar Drop D (DADGBE)', stringNames: ['e', 'B', 'G', 'D', 'A', 'D'], midiHighToLow: [64, 59, 55, 50, 45, 38] },
+  { id: 'guitar-dadgad', label: 'Guitar DADGAD', stringNames: ['d', 'A', 'G', 'D', 'A', 'D'], midiHighToLow: [62, 57, 55, 50, 45, 38] },
+  { id: 'guitar-openg', label: 'Guitar Open G (DGDGBD)', stringNames: ['d', 'B', 'G', 'D', 'G', 'D'], midiHighToLow: [62, 59, 55, 50, 43, 38] },
+  { id: 'guitar-7', label: 'Guitar 7-String (BEADGBE)', stringNames: ['e', 'B', 'G', 'D', 'A', 'E', 'B'], midiHighToLow: [64, 59, 55, 50, 45, 40, 35] },
+  { id: 'bass-4', label: 'Bass 4-String (EADG)', stringNames: ['G', 'D', 'A', 'E'], midiHighToLow: [43, 38, 33, 28] },
+  { id: 'bass-5', label: 'Bass 5-String (BEADG)', stringNames: ['G', 'D', 'A', 'E', 'B'], midiHighToLow: [43, 38, 33, 28, 23] },
+  { id: 'ukulele', label: 'Ukulele (GCEA)', stringNames: ['A', 'E', 'C', 'G'], midiHighToLow: [69, 64, 60, 67] },
+  { id: 'mandolin', label: 'Mandolin (GDAE)', stringNames: ['E', 'A', 'D', 'G'], midiHighToLow: [76, 69, 62, 55] },
+];
+
+export type ScaleBoxFilter = 'all' | 'box1' | 'box2' | 'box3' | 'box4' | 'box5';
+
 export function getFretboardScalePositions(
   rootPc: number,
   scaleKey: string,
   maxFrets = 15,
   tuningHighToLow: number[] = STANDARD_GUITAR_HIGH_TO_LOW,
-  preferFlats = false
+  preferFlats = false,
+  boxFilter: ScaleBoxFilter = 'all'
 ): FretPosition[] {
   const def = SCALE_DEFINITIONS[scaleKey] ?? SCALE_DEFINITIONS.Major;
   const root = mod12(rootPc);
@@ -149,9 +171,22 @@ export function getFretboardScalePositions(
     intervalMap.set(mod12(root + iv), INTERVAL_LABELS[iv] ?? String(iv));
   });
 
+  // Compute CAGED-style 4-fret window anchored from lowest-string root
+  let minFret = 0;
+  let maxBoxFret = maxFrets;
+  if (boxFilter !== 'all') {
+    const lowestOpen = tuningHighToLow[tuningHighToLow.length - 1];
+    const baseRootFret = mod12(root - lowestOpen);
+    const boxIndex = Number(boxFilter.replace('box', '')) - 1; // 0..4
+    const offsets = [0, 2, 5, 7, 10];
+    const start = (baseRootFret + offsets[boxIndex]) % 12;
+    minFret = start;
+    maxBoxFret = Math.min(maxFrets, start + 4);
+  }
+
   const positions: FretPosition[] = [];
   tuningHighToLow.forEach((openMidi, stringIndex) => {
-    for (let fret = 0; fret <= maxFrets; fret++) {
+    for (let fret = minFret; fret <= maxBoxFret; fret++) {
       const pc = mod12(openMidi + fret);
       const intervalLabel = intervalMap.get(pc);
       if (intervalLabel) {

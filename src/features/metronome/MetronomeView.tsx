@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
-import { Play, Square, Hand } from 'lucide-react';
-import type { Subdivision } from '../../audio/metronome';
+import { Play, Square, Hand, Zap, VolumeX } from 'lucide-react';
+import type { BeatAccent, MetroSoundPack, PolyrhythmMode, Subdivision } from '../../audio/metronome';
 import { useApp } from '../../context/AppContext';
 
 const TIME_SIGNATURES = [
@@ -11,6 +11,8 @@ const TIME_SIGNATURES = [
   { label: '6/8', beats: 6 },
 ];
 
+const ACCENT_CYCLE: BeatAccent[] = ['accent', 'normal', 'ghost', 'mute'];
+
 export const MetronomeView: React.FC = () => {
   const {
     bpm,
@@ -19,8 +21,19 @@ export const MetronomeView: React.FC = () => {
     setBeatsPerBar,
     subdivision,
     setSubdivision,
+    beatAccents,
+    setBeatAccents,
+    soundPack,
+    setSoundPack,
+    polyrhythm,
+    setPolyrhythm,
+    speedTrainer,
+    setSpeedTrainer,
+    gapClick,
+    setGapClick,
     metroRunning,
     metroBeat,
+    metroMutedBar,
     toggleMetronome,
   } = useApp();
 
@@ -41,33 +54,62 @@ export const MetronomeView: React.FC = () => {
     }
   };
 
+  const cycleBeatAccent = (idx: number) => {
+    const cur = beatAccents[idx] ?? 'normal';
+    const next = ACCENT_CYCLE[(ACCENT_CYCLE.indexOf(cur) + 1) % ACCENT_CYCLE.length];
+    const copy = Array.from({ length: beatsPerBar }, (_, i) => beatAccents[i] ?? (i === 0 ? 'accent' : 'normal'));
+    copy[idx] = next;
+    setBeatAccents(copy);
+  };
+
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold tracking-wide text-white">Metronome &amp; Tap Tempo</h1>
+        <h1 className="text-xl font-bold tracking-wide text-white">
+          Metronome, Speed Trainer &amp; Polyrhythm Lab
+        </h1>
         <p className="text-xs text-slate-400">
-          Sample-accurate Web Audio lookahead scheduler &bull; keeps running in the background with a floating pop-up controller when you switch tabs
+          Tap beat LEDs to customize accents/mutes &bull; keeps running in the background with a floating pop-up controller
         </p>
       </div>
 
-      <div className="glass rounded-2xl p-6 max-w-xl mx-auto space-y-6 text-center">
-        {/* Beat LEDs */}
-        <div className="flex justify-center gap-3.5">
-          {Array.from({ length: beatsPerBar }).map((_, b) => {
-            const active = metroRunning && metroBeat === b;
-            return (
-              <div
-                key={b}
-                className={`w-6 h-6 rounded-full border transition-all duration-100 ${
-                  active
-                    ? b === 0
-                      ? 'bg-fuchsia-400 border-fuchsia-200 shadow-[0_0_18px_#d078ff] scale-110'
-                      : 'bg-emerald-400 border-emerald-200 shadow-[0_0_16px_#00ff9d] scale-110'
-                    : 'bg-slate-900 border-slate-700'
-                }`}
-              />
-            );
-          })}
+      <div className="glass rounded-2xl p-6 max-w-2xl mx-auto space-y-5 text-center">
+        {/* Interactive Beat LEDs */}
+        <div className="space-y-1.5">
+          <div className="flex justify-center gap-3.5">
+            {Array.from({ length: beatsPerBar }).map((_, b) => {
+              const active = metroRunning && metroBeat === b;
+              const acc = beatAccents[b] ?? (b === 0 ? 'accent' : 'normal');
+              return (
+                <button
+                  key={b}
+                  onClick={() => cycleBeatAccent(b)}
+                  title={`Beat ${b + 1}: ${acc} (click to cycle)`}
+                  className="flex flex-col items-center gap-1 cursor-pointer"
+                >
+                  <div
+                    className={`w-7 h-7 rounded-full border transition-all duration-100 ${
+                      metroMutedBar && active
+                        ? 'bg-amber-400/40 border-amber-300 scale-105'
+                        : active
+                          ? acc === 'accent'
+                            ? 'bg-fuchsia-400 border-fuchsia-200 shadow-[0_0_18px_#d078ff] scale-115'
+                            : 'bg-emerald-400 border-emerald-200 shadow-[0_0_16px_#00ff9d] scale-110'
+                          : acc === 'accent'
+                            ? 'bg-fuchsia-950/60 border-fuchsia-500/50'
+                            : acc === 'mute'
+                              ? 'bg-slate-950 border-slate-800 opacity-40'
+                              : 'bg-slate-900 border-slate-700'
+                    }`}
+                  />
+                  <span className="text-[9px] font-mono uppercase text-slate-500">{acc}</span>
+                </button>
+              );
+            })}
+          </div>
+          {metroMutedBar && (
+            <div className="text-xs font-mono text-amber-300">GAP CLICK — MUTED BAR (HOLD THE GROOVE!)</div>
+          )}
         </div>
 
         {/* BPM Display */}
@@ -115,8 +157,8 @@ export const MetronomeView: React.FC = () => {
           ))}
         </div>
 
-        {/* Time Signature & Subdivisions */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80 text-left">
+        {/* Sound Pack, Time Signature, Subdivision, Polyrhythm */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-800/80 text-left">
           <div>
             <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Time Signature</div>
             <div className="flex flex-wrap gap-1.5">
@@ -129,6 +171,23 @@ export const MetronomeView: React.FC = () => {
                   }`}
                 >
                   {ts.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Sound Pack</div>
+            <div className="flex flex-wrap gap-1.5">
+              {(['click', 'woodblock', 'rimshot', 'hihat'] as MetroSoundPack[]).map(sp => (
+                <button
+                  key={sp}
+                  onClick={() => setSoundPack(sp)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs capitalize cursor-pointer ${
+                    soundPack === sp ? 'pill-active' : 'border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {sp}
                 </button>
               ))}
             </div>
@@ -152,6 +211,60 @@ export const MetronomeView: React.FC = () => {
                   {sub.l}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Polyrhythm Cross-Pulse</div>
+            <div className="flex flex-wrap gap-1.5">
+              {(['none', '3:2', '4:3', '5:4'] as PolyrhythmMode[]).map(p => (
+                <button
+                  key={p}
+                  onClick={() => setPolyrhythm(p)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono cursor-pointer ${
+                    polyrhythm === p ? 'pill-active' : 'border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {p === 'none' ? 'Off' : p}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Speed Trainer & Gap-Click Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+          <div className="glass-subtle rounded-xl p-3 space-y-2">
+            <label className="flex items-center justify-between text-xs font-semibold text-cyan-200 cursor-pointer">
+              <span className="flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-cyan-400" /> Speed Trainer
+              </span>
+              <input
+                type="checkbox"
+                checked={speedTrainer.enabled}
+                onChange={e => setSpeedTrainer({ ...speedTrainer, enabled: e.target.checked })}
+                className="accent-cyan-400"
+              />
+            </label>
+            <div className="text-[11px] text-slate-400 font-mono">
+              +{speedTrainer.stepBpm} BPM every {speedTrainer.everyBars} bars (max {speedTrainer.maxBpm})
+            </div>
+          </div>
+
+          <div className="glass-subtle rounded-xl p-3 space-y-2">
+            <label className="flex items-center justify-between text-xs font-semibold text-fuchsia-200 cursor-pointer">
+              <span className="flex items-center gap-1.5">
+                <VolumeX className="w-3.5 h-3.5 text-fuchsia-400" /> Gap-Click Trainer
+              </span>
+              <input
+                type="checkbox"
+                checked={gapClick.enabled}
+                onChange={e => setGapClick({ ...gapClick, enabled: e.target.checked })}
+                className="accent-fuchsia-400"
+              />
+            </label>
+            <div className="text-[11px] text-slate-400 font-mono">
+              Play {gapClick.playBars} bars, mute {gapClick.muteBars} bar (internal clock drill)
             </div>
           </div>
         </div>

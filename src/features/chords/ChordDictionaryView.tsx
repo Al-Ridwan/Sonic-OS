@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Play, ChevronLeft, ChevronRight, Search, Sparkles, RotateCcw } from 'lucide-react';
-import { playChordAudio } from '../../audio/synth';
+import { Play, ChevronLeft, ChevronRight, Search, Sparkles, RotateCcw, FlipHorizontal2 } from 'lucide-react';
+import { playChordAudio, type StrumMode } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
@@ -9,6 +9,7 @@ import {
   CHORD_CATEGORIES,
   CHORD_QUALITIES,
   getChordData,
+  getChordSubstitutions,
   getGuitarVoicings,
   getPianoInversions,
   identifyChords,
@@ -24,6 +25,8 @@ export const ChordDictionaryView: React.FC = () => {
   const [category, setCategory] = useState<ChordCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [variantIdx, setVariantIdx] = useState(0);
+  const [strumMode, setStrumMode] = useState<StrumMode>('down');
+  const [leftHanded, setLeftHanded] = useState(false);
 
   // Reverse chord finder state
   const [revFrets, setRevFrets] = useState<(number | null)[]>([null, null, null, null, null, null]);
@@ -59,11 +62,16 @@ export const ChordDictionaryView: React.FC = () => {
     }
   };
 
+  const substitutions = useMemo(
+    () => getChordSubstitutions(rootPc, qualityId, preferFlats),
+    [rootPc, qualityId, preferFlats]
+  );
+
   const handlePlay = () => {
     if (instrument === 'guitar') {
-      playChordAudio(activeGuitarVoicing.midiNotes, 'guitar');
+      playChordAudio(activeGuitarVoicing.midiNotes, 'guitar', undefined, strumMode);
     } else {
-      playChordAudio(activePianoVoicing.midiNotes, 'piano');
+      playChordAudio(activePianoVoicing.midiNotes, 'piano', undefined, strumMode);
     }
   };
 
@@ -172,8 +180,32 @@ export const ChordDictionaryView: React.FC = () => {
                   onClick={handlePlay}
                   className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" /> Play Chord (Ring Out)
+                  <Play className="w-3.5 h-3.5 fill-current" /> Play Chord
                 </button>
+
+                <select
+                  value={strumMode}
+                  onChange={e => setStrumMode(e.target.value as StrumMode)}
+                  className="bg-[#070b16] border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-slate-200 outline-none"
+                  title="Strum / Playback style"
+                >
+                  <option value="down">Downstrum</option>
+                  <option value="up">Upstrum</option>
+                  <option value="arpeggio">Arpeggio</option>
+                  <option value="block">Block</option>
+                </select>
+
+                {instrument === 'guitar' && (
+                  <button
+                    onClick={() => setLeftHanded(l => !l)}
+                    className={`px-2.5 py-2 rounded-xl border text-xs flex items-center gap-1 cursor-pointer ${
+                      leftHanded ? 'pill-active' : 'border-slate-700 text-slate-400'
+                    }`}
+                    title="Left-handed fretboard mirror"
+                  >
+                    <FlipHorizontal2 className="w-3.5 h-3.5" /> Left
+                  </button>
+                )}
 
                 <div className="flex items-center gap-1.5 glass-subtle rounded-xl px-2 py-1">
                   <button
@@ -203,6 +235,31 @@ export const ChordDictionaryView: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {/* Smart Chord Substitutions */}
+              {substitutions.length > 0 && (
+                <div className="pt-2 border-t border-slate-800/80">
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">
+                    Try Substitutions &amp; Color Upgrades:
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {substitutions.map(sub => (
+                      <button
+                        key={sub.symbol}
+                        onClick={() => {
+                          openChord(sub.rootPc, sub.qualityId);
+                          setVariantIdx(0);
+                          playChordAudio(getChordData(sub.rootPc, sub.qualityId, preferFlats).midiNotes, instrument);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-fuchsia-500/30 hover:border-fuchsia-400 text-[11px] font-mono text-fuchsia-200 cursor-pointer"
+                        title={sub.reason}
+                      >
+                        {sub.symbol} <span className="text-slate-500 font-sans">({sub.reason})</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-center items-center min-h-[210px]">
@@ -211,6 +268,7 @@ export const ChordDictionaryView: React.FC = () => {
                   voicing={activeGuitarVoicing}
                   rootPc={rootPc}
                   preferFlats={preferFlats}
+                  leftHanded={leftHanded}
                 />
               ) : (
                 <PianoKeyboardSVG

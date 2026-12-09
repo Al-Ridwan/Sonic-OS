@@ -361,31 +361,100 @@ export function identifyChords(
     if (!inputSet.has(root)) continue;
     for (const q of CHORD_QUALITIES) {
       const chordPcs = new Set(q.intervals.map(iv => mod12(root + iv)));
-      if (chordPcs.size !== inputSet.size) continue;
-      let exact = true;
-      for (const pc of chordPcs) {
-        if (!inputSet.has(pc)) {
-          exact = false;
-          break;
+      const fifthPc = mod12(root + 7);
+
+      // Exact match
+      let isExact = chordPcs.size === inputSet.size;
+      if (isExact) {
+        for (const pc of chordPcs) {
+          if (!inputSet.has(pc)) {
+            isExact = false;
+            break;
+          }
         }
       }
-      if (!exact) continue;
+
+      // Fuzzy match: allow omitted perfect 5th on 4+ note chords (super common on guitar!)
+      let isOmittedFifth = false;
+      if (!isExact && chordPcs.size >= 4 && chordPcs.has(fifthPc) && !inputSet.has(fifthPc)) {
+        const withoutFifth = new Set(chordPcs);
+        withoutFifth.delete(fifthPc);
+        if (withoutFifth.size === inputSet.size) {
+          isOmittedFifth = true;
+          for (const pc of withoutFifth) {
+            if (!inputSet.has(pc)) {
+              isOmittedFifth = false;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!isExact && !isOmittedFifth) continue;
 
       const isRootInBass = bassPc === undefined || mod12(bassPc) === root;
       const rootName = pitchClassToName(root, preferFlats);
       const slash = !isRootInBass && bassPc !== undefined ? `/${pitchClassToName(bassPc, preferFlats)}` : '';
-      const simplicityBonus = q.category === 'Triads & Power' ? 25 : q.category === '6th & Add' ? 18 : q.category === '7th' ? 15 : 10;
+      const simplicityBonus =
+        q.category === 'Triads & Power'
+          ? 25
+          : q.category === '6th & Add'
+            ? 18
+            : q.category === '7th'
+              ? 15
+              : 10;
       const bassBonus = isRootInBass ? 40 : 10;
+      const exactBonus = isExact ? 30 : 0;
       matches.push({
         symbol: `${rootName}${q.suffix}${slash}`,
         rootPc: root,
         qualityId: q.id,
         bassPc: !isRootInBass ? bassPc : undefined,
-        score: bassBonus + simplicityBonus,
-        formula: q.formula,
+        score: bassBonus + simplicityBonus + exactBonus,
+        formula: isOmittedFifth ? `${q.formula} (no 5)` : q.formula,
       });
     }
   }
 
   return matches.sort((a, b) => b.score - a.score).slice(0, 8);
+}
+
+export interface ChordSubstitution {
+  symbol: string;
+  rootPc: number;
+  qualityId: string;
+  reason: string;
+}
+
+export function getChordSubstitutions(
+  rootPc: number,
+  qualityId: string,
+  preferFlats = false
+): ChordSubstitution[] {
+  const r = mod12(rootPc);
+  const subs: ChordSubstitution[] = [];
+  const name = (pc: number) => pitchClassToName(pc, preferFlats);
+
+  if (qualityId === 'Major' || qualityId === 'maj7') {
+    subs.push({ symbol: `${name(r)}add9`, rootPc: r, qualityId: 'add9', reason: 'Lush color upgrade' });
+    subs.push({ symbol: `${name(r)}maj7`, rootPc: r, qualityId: 'maj7', reason: 'Dreamy 7th extension' });
+    subs.push({ symbol: `${name(r + 9)}m7`, rootPc: mod12(r + 9), qualityId: 'm7', reason: 'Relative minor sub' });
+    subs.push({ symbol: `${name(r + 4)}m7`, rootPc: mod12(r + 4), qualityId: 'm7', reason: 'Mediant sub (iii7)' });
+  } else if (qualityId === 'Minor' || qualityId === 'm7') {
+    subs.push({ symbol: `${name(r)}m9`, rootPc: r, qualityId: 'm9', reason: 'Neo-soul extension' });
+    subs.push({ symbol: `${name(r)}madd9`, rootPc: r, qualityId: 'madd9', reason: 'Atmospheric add9' });
+    subs.push({ symbol: `${name(r + 3)}maj7`, rootPc: mod12(r + 3), qualityId: 'maj7', reason: 'Relative major sub' });
+    subs.push({ symbol: `${name(r)}m6`, rootPc: r, qualityId: 'm6', reason: 'Dorian color' });
+  } else if (qualityId === '7' || qualityId === '9' || qualityId === '13') {
+    subs.push({ symbol: `${name(r + 6)}7`, rootPc: mod12(r + 6), qualityId: '7', reason: 'Tritone substitution' });
+    subs.push({ symbol: `${name(r)}7#9`, rootPc: r, qualityId: '7#9', reason: 'Altered Hendrix tension' });
+    subs.push({ symbol: `${name(r)}13`, rootPc: r, qualityId: '13', reason: 'Rich dominant 13th' });
+    subs.push({ symbol: `${name(r)}7sus4`, rootPc: r, qualityId: '7sus4', reason: 'Suspended gospel pull' });
+  } else {
+    subs.push({ symbol: `${name(r)}maj7`, rootPc: r, qualityId: 'maj7', reason: 'Major 7 color' });
+    subs.push({ symbol: `${name(r)}m7`, rootPc: r, qualityId: 'm7', reason: 'Minor 7 color' });
+    subs.push({ symbol: `${name(r)}add9`, rootPc: r, qualityId: 'add9', reason: 'Add9 color' });
+  }
+
+  return subs.filter(s => !(s.rootPc === r && s.qualityId === qualityId));
 }

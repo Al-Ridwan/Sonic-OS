@@ -127,3 +127,77 @@ export function calculateCapoOptions(chords: ParsedChordToken[]): CapoSuggestion
 
   return suggestions.sort((a, b) => b.score - a.score);
 }
+
+export interface DetectedKey {
+  rootPc: number;
+  mode: 'Major' | 'Minor';
+  label: string;
+}
+
+const MAJOR_SCALE_OFFSETS = new Set([0, 2, 4, 5, 7, 9, 11]);
+const MINOR_SCALE_OFFSETS = new Set([0, 2, 3, 5, 7, 8, 10]);
+
+export function detectKeyFromChords(chords: ParsedChordToken[]): DetectedKey | null {
+  if (chords.length === 0) return null;
+  let best: { rootPc: number; mode: 'Major' | 'Minor'; score: number } = {
+    rootPc: chords[0].rootPc,
+    mode: 'Major',
+    score: -1,
+  };
+
+  for (let root = 0; root < 12; root++) {
+    let majScore = 0;
+    let minScore = 0;
+    chords.forEach((c, idx) => {
+      const rel = mod12(c.rootPc - root);
+      const isMinQ = c.qualityId.startsWith('m') && !c.qualityId.startsWith('maj');
+      const bonus = idx === 0 ? 1.5 : 1;
+      if (MAJOR_SCALE_OFFSETS.has(rel)) majScore += bonus;
+      if (rel === 0 && !isMinQ) majScore += 1.5;
+      if (MINOR_SCALE_OFFSETS.has(rel)) minScore += bonus;
+      if (rel === 0 && isMinQ) minScore += 1.5;
+    });
+    if (majScore > best.score) best = { rootPc: root, mode: 'Major', score: majScore };
+    if (minScore > best.score) best = { rootPc: root, mode: 'Minor', score: minScore };
+  }
+
+  const flats = shouldUseFlatsForKey(best.rootPc, best.mode === 'Minor');
+  return {
+    rootPc: best.rootPc,
+    mode: best.mode,
+    label: `${pitchClassToName(best.rootPc, flats)} ${best.mode}`,
+  };
+}
+
+const NASHVILLE_DEGREE: Record<number, string> = {
+  0: '1', 1: 'b2', 2: '2', 3: 'b3', 4: '3', 5: '4',
+  6: '#4', 7: '5', 8: 'b6', 9: '6', 10: 'b7', 11: '7',
+};
+
+const ROMAN_DEGREE: Record<number, string> = {
+  0: 'I', 1: 'bII', 2: 'II', 3: 'bIII', 4: 'III', 5: 'IV',
+  6: '#IV', 7: 'V', 8: 'bVI', 9: 'VI', 10: 'bVII', 11: 'VII',
+};
+
+export function chordToNumberSymbol(
+  chord: ParsedChordToken,
+  keyRootPc: number,
+  style: 'nashville' | 'roman'
+): string {
+  const rel = mod12(chord.rootPc - keyRootPc);
+  const isMin = chord.qualityId === 'Minor' || chord.qualityId.startsWith('m') && !chord.qualityId.startsWith('maj');
+  if (style === 'nashville') {
+    const base = NASHVILLE_DEGREE[rel] ?? '1';
+    const def = getQualityDef(chord.qualityId);
+    return `${base}${def.suffix}`;
+  }
+  const base = ROMAN_DEGREE[rel] ?? 'I';
+  const cased = isMin ? base.toLowerCase() : base;
+  const suffix =
+    chord.qualityId === 'Major' || chord.qualityId === 'Minor'
+      ? ''
+      : chord.qualityId === 'dim'
+        ? '°'
+        : getQualityDef(chord.qualityId).suffix.replace(/^m(?!aj)/, '');
+  return `${cased}${suffix}`;
+}

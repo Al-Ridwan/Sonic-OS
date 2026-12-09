@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { sharedMetronome, type Subdivision } from '../audio/metronome';
+import { sharedDrone, type DroneTimbre } from '../audio/drone';
+import {
+  sharedMetronome,
+  type BeatAccent,
+  type MetroSoundPack,
+  type PolyrhythmMode,
+  type Subdivision,
+} from '../audio/metronome';
 import type { InstrumentMode } from '../audio/synth';
 import {
   loadStore,
@@ -17,9 +24,26 @@ export type AppTab =
   | 'circle'
   | 'scales'
   | 'metronome'
+  | 'looper'
+  | 'songwriter'
+  | 'slowdowner'
+  | 'trainer'
   | 'practice'
   | 'reference'
   | 'songbook';
+
+interface SpeedTrainerState {
+  enabled: boolean;
+  stepBpm: number;
+  everyBars: number;
+  maxBpm: number;
+}
+
+interface GapClickState {
+  enabled: boolean;
+  playBars: number;
+  muteBars: number;
+}
 
 interface AppContextValue {
   activeTab: AppTab;
@@ -37,10 +61,32 @@ interface AppContextValue {
   setBeatsPerBar: (b: number) => void;
   subdivision: Subdivision;
   setSubdivision: (s: Subdivision) => void;
+  beatAccents: BeatAccent[];
+  setBeatAccents: (a: BeatAccent[]) => void;
+  soundPack: MetroSoundPack;
+  setSoundPack: (p: MetroSoundPack) => void;
+  polyrhythm: PolyrhythmMode;
+  setPolyrhythm: (p: PolyrhythmMode) => void;
+  speedTrainer: SpeedTrainerState;
+  setSpeedTrainer: (s: SpeedTrainerState) => void;
+  gapClick: GapClickState;
+  setGapClick: (g: GapClickState) => void;
   metroRunning: boolean;
   metroBeat: number;
+  metroMutedBar: boolean;
   beatPulseKey: number;
   toggleMetronome: () => void;
+  // Global Background Drone Pad
+  droneOn: boolean;
+  droneRoot: number;
+  droneVol: number;
+  droneTimbre: DroneTimbre;
+  droneThird: 'none' | 'major' | 'minor';
+  setDroneRoot: (r: number) => void;
+  setDroneVol: (v: number) => void;
+  setDroneTimbre: (t: DroneTimbre) => void;
+  setDroneThird: (t: 'none' | 'major' | 'minor') => void;
+  toggleDrone: () => void;
   // Cross-tool navigation targets
   selectedChord: { rootPc: number; qualityId: string };
   openChord: (rootPc: number, qualityId: string) => void;
@@ -66,9 +112,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeTab, setActiveTab] = useState<AppTab>('tuner');
   const [beatsPerBar, setBeatsPerBarState] = useState(4);
   const [subdivision, setSubdivisionState] = useState<Subdivision>(1);
+  const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(['accent', 'normal', 'normal', 'normal']);
+  const [soundPack, setSoundPack] = useState<MetroSoundPack>('click');
+  const [polyrhythm, setPolyrhythm] = useState<PolyrhythmMode>('none');
+  const [speedTrainer, setSpeedTrainer] = useState<SpeedTrainerState>({
+    enabled: false,
+    stepBpm: 4,
+    everyBars: 4,
+    maxBpm: 180,
+  });
+  const [gapClick, setGapClick] = useState<GapClickState>({
+    enabled: false,
+    playBars: 3,
+    muteBars: 1,
+  });
+
   const [metroRunning, setMetroRunning] = useState(false);
   const [metroBeat, setMetroBeat] = useState(0);
+  const [metroMutedBar, setMetroMutedBar] = useState(false);
   const [beatPulseKey, setBeatPulseKey] = useState(0);
+
+  // Global Drone state
+  const [droneOn, setDroneOn] = useState(false);
+  const [droneRoot, setDroneRootState] = useState(0);
+  const [droneVol, setDroneVolState] = useState(0.5);
+  const [droneTimbre, setDroneTimbreState] = useState<DroneTimbre>('pad');
+  const [droneThird, setDroneThirdState] = useState<'none' | 'major' | 'minor'>('none');
 
   const [selectedChord, setSelectedChord] = useState({ rootPc: 0, qualityId: 'add9' });
   const [selectedScale, setSelectedScale] = useState({ rootPc: 0, scaleKey: 'Major' });
@@ -85,12 +154,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       bpm: store.preferences.bpm,
       beatsPerBar,
       subdivision,
+      beatAccents,
+      soundPack,
+      polyrhythm,
+      speedTrainer,
+      gapClick,
     });
-  }, [store.preferences.bpm, beatsPerBar, subdivision]);
+  }, [store.preferences.bpm, beatsPerBar, subdivision, beatAccents, soundPack, polyrhythm, speedTrainer, gapClick]);
 
   useEffect(() => {
     return () => {
       sharedMetronome.stop();
+      sharedDrone.stop();
     };
   }, []);
 
@@ -114,6 +189,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setBeatsPerBar = useCallback((b: number) => {
     setBeatsPerBarState(b);
+    setBeatAccents(prev =>
+      Array.from({ length: b }, (_, i) => prev[i] ?? (i === 0 ? 'accent' : 'normal'))
+    );
   }, []);
 
   const setSubdivision = useCallback((s: Subdivision) => {
@@ -124,16 +202,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setMetroRunning(prev => {
       if (prev) {
         sharedMetronome.stop();
+        setMetroMutedBar(false);
         return false;
       } else {
-        sharedMetronome.start(beat => {
-          setMetroBeat(beat);
-          setBeatPulseKey(k => k + 1);
-        });
+        sharedMetronome.start(
+          (beat, _isAcc, isMuted) => {
+            setMetroBeat(beat);
+            setMetroMutedBar(isMuted);
+            setBeatPulseKey(k => k + 1);
+          },
+          newBpm => setBpm(newBpm)
+        );
         return true;
       }
     });
-  }, []);
+  }, [setBpm]);
+
+  const setDroneRoot = useCallback(
+    (r: number) => {
+      setDroneRootState(r);
+      if (droneOn) sharedDrone.start(r, droneVol, droneTimbre, droneThird);
+    },
+    [droneOn, droneVol, droneTimbre, droneThird]
+  );
+
+  const setDroneVol = useCallback(
+    (v: number) => {
+      setDroneVolState(v);
+      if (droneOn) sharedDrone.setVolume(v);
+    },
+    [droneOn]
+  );
+
+  const setDroneTimbre = useCallback(
+    (t: DroneTimbre) => {
+      setDroneTimbreState(t);
+      if (droneOn) sharedDrone.start(droneRoot, droneVol, t, droneThird);
+    },
+    [droneOn, droneRoot, droneVol, droneThird]
+  );
+
+  const setDroneThird = useCallback(
+    (t: 'none' | 'major' | 'minor') => {
+      setDroneThirdState(t);
+      if (droneOn) sharedDrone.start(droneRoot, droneVol, droneTimbre, t);
+    },
+    [droneOn, droneRoot, droneVol, droneTimbre]
+  );
+
+  const toggleDrone = useCallback(() => {
+    setDroneOn(prev => {
+      if (prev) {
+        sharedDrone.stop();
+        return false;
+      }
+      sharedDrone.start(droneRoot, droneVol, droneTimbre, droneThird);
+      return true;
+    });
+  }, [droneRoot, droneVol, droneTimbre, droneThird]);
 
   const openChord = useCallback((rootPc: number, qualityId: string) => {
     setSelectedChord({ rootPc, qualityId });
@@ -223,10 +349,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setBeatsPerBar,
         subdivision,
         setSubdivision,
+        beatAccents,
+        setBeatAccents,
+        soundPack,
+        setSoundPack,
+        polyrhythm,
+        setPolyrhythm,
+        speedTrainer,
+        setSpeedTrainer,
+        gapClick,
+        setGapClick,
         metroRunning,
         metroBeat,
+        metroMutedBar,
         beatPulseKey,
         toggleMetronome,
+        droneOn,
+        droneRoot,
+        droneVol,
+        droneTimbre,
+        droneThird,
+        setDroneRoot,
+        setDroneVol,
+        setDroneTimbre,
+        setDroneThird,
+        toggleDrone,
         selectedChord,
         openChord,
         selectedScale,

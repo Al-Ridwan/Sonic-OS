@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Play,
@@ -9,11 +9,15 @@ import {
   Edit3,
   Check,
   BookOpen,
+  Maximize2,
+  Minimize2,
+  Printer,
 } from 'lucide-react';
 import { playChordAudio } from '../../audio/synth';
 import { useApp } from '../../context/AppContext';
 import { exportBackupJson, importBackupJson, type SongEntry } from '../../storage/store';
 import { getChordData, parseChordSymbol } from '../../theory/chords';
+import { transposeText } from '../../theory/transpose';
 
 export const SongbookView: React.FC = () => {
   const { store, instrument, saveSong, deleteSong, replaceStore, openChord } = useApp();
@@ -21,10 +25,13 @@ export const SongbookView: React.FC = () => {
   const [editing, setEditing] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const [scrollSpeed, setScrollSpeed] = useState(2);
+  const [sheetTranspose, setSheetTranspose] = useState(0);
+  const [stageMode, setStageMode] = useState(false);
   const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const activeSong = store.songs.find(s => s.id === selectedId) ?? store.songs[0] ?? null;
 
@@ -41,6 +48,28 @@ export const SongbookView: React.FC = () => {
     }
   );
 
+  // Request Screen Wake Lock during Stage Mode or Auto-Scroll so device stays awake mid-song
+  useEffect(() => {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if ((stageMode || autoScroll) && nav.wakeLock) {
+      nav.wakeLock
+        .request('screen')
+        .then(lock => {
+          wakeLockRef.current = lock;
+        })
+        .catch(() => {});
+    } else if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    return () => {
+      wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [stageMode, autoScroll]);
+
   useEffect(() => {
     if (!autoScroll) return;
     const id = window.setInterval(() => {
@@ -50,6 +79,13 @@ export const SongbookView: React.FC = () => {
     }, 55);
     return () => window.clearInterval(id);
   }, [autoScroll, scrollSpeed]);
+
+  const transposedContent = useMemo(() => {
+    if (!activeSong) return '';
+    return sheetTranspose === 0
+      ? activeSong.content
+      : transposeText(activeSong.content, sheetTranspose, 'auto').output;
+  }, [activeSong, sheetTranspose]);
 
   const handleNewSong = () => {
     const fresh: SongEntry = {
@@ -67,6 +103,7 @@ export const SongbookView: React.FC = () => {
     setDraft(fresh);
     setEditing(true);
     setAutoScroll(false);
+    setSheetTranspose(0);
   };
 
   const handleExport = () => {
@@ -102,7 +139,10 @@ export const SongbookView: React.FC = () => {
   const renderSheetLine = (line: string, idx: number) => {
     const parts = line.split(/(\[[^\]]+\])/g);
     return (
-      <div key={idx} className="leading-8 text-sm text-slate-200 font-mono">
+      <div
+        key={idx}
+        className={`${stageMode ? 'leading-10 text-lg' : 'leading-8 text-sm'} text-slate-200 font-mono`}
+      >
         {parts.map((part, pIdx) => {
           const m = part.match(/^\[([^\]]+)\]$/);
           if (!m) return <span key={pIdx}>{part}</span>;
@@ -115,10 +155,12 @@ export const SongbookView: React.FC = () => {
                 if (parsed) {
                   const data = getChordData(parsed.rootPc, parsed.qualityId, false);
                   playChordAudio(data.midiNotes, instrument);
-                  openChord(parsed.rootPc, parsed.qualityId);
+                  if (!stageMode) openChord(parsed.rootPc, parsed.qualityId);
                 }
               }}
-              className="mx-0.5 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-bold text-xs hover:bg-cyan-500/35 cursor-pointer"
+              className={`mx-0.5 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-bold hover:bg-cyan-500/35 cursor-pointer ${
+                stageMode ? 'text-base' : 'text-xs'
+              }`}
             >
               {sym}
             </button>
@@ -129,47 +171,49 @@ export const SongbookView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-wide text-white">
-            Songbook &amp; Offline Backup
-          </h1>
-          <p className="text-xs text-slate-400">
-            Save chord-and-lyric sheets locally with hands-free Auto-Scroll and JSON export/import
-          </p>
-        </div>
+    <div className={stageMode ? 'fixed inset-0 z-50 bg-[#04060c] p-6 flex flex-col gap-4' : 'space-y-4'}>
+      {!stageMode && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-wide text-white">
+              Songbook, Stage Mode &amp; Offline Backup
+            </h1>
+            <p className="text-xs text-slate-400">
+              In-sheet live transpose, Stage Mode with Screen Wake Lock, Auto-Scroll, Print/PDF, and JSON backup
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleNewSong}
-            className="btn-neon px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> New Song
-          </button>
-          <button
-            onClick={handleExport}
-            className="px-3 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-cyan-400" /> Export JSON
-          </button>
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-2 rounded-xl border border-slate-700 hover:border-fuchsia-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-fuchsia-400" /> Import JSON
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportFile}
-            className="hidden"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleNewSong}
+              className="btn-neon px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> New Song
+            </button>
+            <button
+              onClick={handleExport}
+              className="px-3 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" /> Export JSON
+            </button>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3 py-2 rounded-xl border border-slate-700 hover:border-fuchsia-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-fuchsia-400" /> Import JSON
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
-      {backupMsg && (
+      {backupMsg && !stageMode && (
         <div
           className={`rounded-xl px-4 py-2.5 text-xs border ${
             backupMsg.ok
@@ -181,50 +225,56 @@ export const SongbookView: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Song List */}
-        <div className="glass rounded-2xl p-4 space-y-2">
-          <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5 text-cyan-400" /> Saved Songs ({store.songs.length})
-          </div>
-          <div className="space-y-1.5">
-            {store.songs.map(s => (
-              <div
-                key={s.id}
-                className={`rounded-xl p-2.5 border flex items-center justify-between gap-2 ${
-                  activeSong?.id === s.id
-                    ? 'border-cyan-400/60 bg-cyan-500/12'
-                    : 'border-slate-800 bg-[#080d1a]'
-                }`}
-              >
-                <button
-                  onClick={() => {
-                    setSelectedId(s.id);
-                    setDraft(s);
-                    setEditing(false);
-                    setAutoScroll(false);
-                  }}
-                  className="text-left flex-1 min-w-0 cursor-pointer"
+      <div className={stageMode ? 'flex-1 flex flex-col min-h-0' : 'grid grid-cols-1 lg:grid-cols-3 gap-4'}>
+        {!stageMode && (
+          <div className="glass rounded-2xl p-4 space-y-2">
+            <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5 text-cyan-400" /> Saved Songs ({store.songs.length})
+            </div>
+            <div className="space-y-1.5">
+              {store.songs.map(s => (
+                <div
+                  key={s.id}
+                  className={`rounded-xl p-2.5 border flex items-center justify-between gap-2 ${
+                    activeSong?.id === s.id
+                      ? 'border-cyan-400/60 bg-cyan-500/12'
+                      : 'border-slate-800 bg-[#080d1a]'
+                  }`}
                 >
-                  <div className="text-xs font-semibold text-white truncate">{s.title}</div>
-                  <div className="text-[11px] text-slate-400 font-mono truncate">
-                    {s.key} • {s.bpm} BPM {s.capo > 0 ? `• Capo ${s.capo}` : ''}
-                  </div>
-                </button>
-                <button
-                  onClick={() => deleteSong(s.id)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 cursor-pointer"
-                  aria-label="Delete song"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  <button
+                    onClick={() => {
+                      setSelectedId(s.id);
+                      setDraft(s);
+                      setEditing(false);
+                      setAutoScroll(false);
+                      setSheetTranspose(0);
+                    }}
+                    className="text-left flex-1 min-w-0 cursor-pointer"
+                  >
+                    <div className="text-xs font-semibold text-white truncate">{s.title}</div>
+                    <div className="text-[11px] text-slate-400 font-mono truncate">
+                      {s.key} • {s.bpm} BPM {s.capo > 0 ? `• Capo ${s.capo}` : ''}
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => deleteSong(s.id)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 cursor-pointer"
+                    aria-label="Delete song"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Song Viewer / Editor */}
-        <div className="lg:col-span-2 glass rounded-2xl p-5 space-y-4">
+        <div
+          className={`${
+            stageMode ? 'flex-1 flex flex-col min-h-0' : 'lg:col-span-2'
+          } glass rounded-2xl p-5 space-y-4`}
+        >
           {activeSong ? (
             editing ? (
               <div className="space-y-3">
@@ -291,9 +341,29 @@ export const SongbookView: React.FC = () => {
                       {activeSong.artist ? `${activeSong.artist} • ` : ''}
                       {activeSong.key} • {activeSong.bpm} BPM
                       {activeSong.capo > 0 ? ` • Capo ${activeSong.capo}` : ''}
+                      {sheetTranspose !== 0 ? ` • Shift ${sheetTranspose > 0 ? '+' : ''}${sheetTranspose} st` : ''}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* In-sheet live transpose */}
+                    <div className="glass-subtle rounded-xl px-1.5 py-1 flex items-center gap-1 text-xs font-mono">
+                      <button
+                        onClick={() => setSheetTranspose(s => s - 1)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 cursor-pointer"
+                      >
+                        -1
+                      </button>
+                      <span className="text-[11px] px-1 text-slate-300">
+                        {sheetTranspose === 0 ? 'Key' : `${sheetTranspose > 0 ? '+' : ''}${sheetTranspose}`}
+                      </span>
+                      <button
+                        onClick={() => setSheetTranspose(s => s + 1)}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 cursor-pointer"
+                      >
+                        +1
+                      </button>
+                    </div>
+
                     <button
                       onClick={() => setAutoScroll(a => !a)}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
@@ -301,8 +371,9 @@ export const SongbookView: React.FC = () => {
                       }`}
                     >
                       {autoScroll ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      {autoScroll ? 'Pause Scroll' : 'Auto-Scroll'}
+                      {autoScroll ? 'Pause' : 'Scroll'}
                     </button>
+
                     {autoScroll && (
                       <input
                         type="range"
@@ -314,25 +385,45 @@ export const SongbookView: React.FC = () => {
                         title="Scroll speed"
                       />
                     )}
+
                     <button
-                      onClick={() => {
-                        setDraft(activeSong);
-                        setEditing(true);
-                        setAutoScroll(false);
-                      }}
-                      className="p-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-slate-300 cursor-pointer"
-                      aria-label="Edit song"
+                      onClick={() => setStageMode(s => !s)}
+                      className="px-2.5 py-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/10 text-fuchsia-200 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Full-screen Stage Mode with Screen Wake Lock"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      {stageMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                      {stageMode ? 'Exit Stage' : 'Stage'}
                     </button>
+
+                    <button
+                      onClick={() => window.print()}
+                      className="p-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-slate-300 cursor-pointer"
+                      title="Print / Save PDF Chart"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
+
+                    {!stageMode && (
+                      <button
+                        onClick={() => {
+                          setDraft(activeSong);
+                          setEditing(true);
+                          setAutoScroll(false);
+                        }}
+                        className="p-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-slate-300 cursor-pointer"
+                        aria-label="Edit song"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 <div
                   ref={sheetRef}
-                  className="max-h-[420px] overflow-y-auto pr-2 space-y-1.5"
+                  className={`${stageMode ? 'flex-1' : 'max-h-[420px]'} overflow-y-auto pr-2 space-y-1.5`}
                 >
-                  {activeSong.content.split('\n').map(renderSheetLine)}
+                  {transposedContent.split('\n').map(renderSheetLine)}
                 </div>
               </>
             )

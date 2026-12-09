@@ -1,4 +1,5 @@
 import React from 'react';
+import { playSingleNote } from '../audio/synth';
 import { GUITAR_OPEN_MIDI, type GuitarVoicing } from '../theory/chords';
 import { mod12, pitchClassToName } from '../theory/notes';
 
@@ -6,14 +7,19 @@ interface GuitarChordSVGProps {
   voicing: GuitarVoicing;
   rootPc: number;
   preferFlats?: boolean;
+  leftHanded?: boolean;
 }
 
 export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
   voicing,
   rootPc,
   preferFlats = false,
+  leftHanded = false,
 }) => {
-  const stringNames = ['E', 'A', 'D', 'G', 'B', 'e'];
+  const baseNames = ['E', 'A', 'D', 'G', 'B', 'e'];
+  const stringNames = leftHanded ? [...baseNames].reverse() : baseNames;
+  const fretsArr = leftHanded ? [...voicing.frets].reverse() : voicing.frets;
+  const openMidiArr = leftHanded ? [...GUITAR_OPEN_MIDI].reverse() : GUITAR_OPEN_MIDI;
   const startX = 42;
   const stringGap = 25;
   const startY = 34;
@@ -23,7 +29,7 @@ export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
   // Barre span calculation
   let barreSpan: { minS: number; maxS: number; y: number } | null = null;
   if (voicing.barreFret) {
-    const matchingStrings = voicing.frets
+    const matchingStrings = fretsArr
       .map((f, s) => (f === voicing.barreFret ? s : -1))
       .filter(s => s >= 0);
     if (matchingStrings.length >= 3) {
@@ -136,8 +142,8 @@ export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
         />
       )}
 
-      {/* Finger dots, open circles, and muted X */}
-      {voicing.frets.map((fr, s) => {
+      {/* Finger dots, open circles, and muted X (click any note to pluck!) */}
+      {fretsArr.map((fr, s) => {
         const x = startX + s * stringGap;
         if (fr === -1) {
           return (
@@ -154,7 +160,8 @@ export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
             </text>
           );
         }
-        const pc = mod12(GUITAR_OPEN_MIDI[s] + fr);
+        const midi = openMidiArr[s] + fr;
+        const pc = mod12(midi);
         const isRoot = pc === mod12(rootPc);
         if (fr === 0) {
           return (
@@ -166,6 +173,8 @@ export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
               fill="none"
               stroke={isRoot ? '#d078ff' : '#00ff9d'}
               strokeWidth="2.2"
+              className="cursor-pointer"
+              onClick={() => playSingleNote(midi, 'guitar', 2.2)}
             />
           );
         }
@@ -173,7 +182,7 @@ export const GuitarChordSVG: React.FC<GuitarChordSVGProps> = ({
         if (rel < 1 || rel > numFrets) return null;
         const y = startY + (rel - 0.5) * fretGap;
         return (
-          <g key={s}>
+          <g key={s} className="cursor-pointer" onClick={() => playSingleNote(midi, 'guitar', 2.2)}>
             <circle
               cx={x}
               cy={y}

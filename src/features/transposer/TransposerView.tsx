@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Square, Repeat, Save, Trash2, FolderOpen, RotateCcw } from 'lucide-react';
+import { Play, Square, Repeat, Save, Trash2, FolderOpen, RotateCcw, Download } from 'lucide-react';
+import { GROOVE_PATTERNS, scheduleGrooveStep, type GrooveId } from '../../audio/drums';
 import { playChordAudio } from '../../audio/synth';
 import { useApp } from '../../context/AppContext';
 import type { SavedProgression } from '../../storage/store';
 import { getChordData } from '../../theory/chords';
+import { downloadMidiFile } from '../../theory/midiExport';
 import {
   calculateCapoOptions,
+  chordToNumberSymbol,
+  detectKeyFromChords,
   transposeText,
   type SpellingMode,
 } from '../../theory/transpose';
@@ -26,6 +30,8 @@ export const TransposerView: React.FC = () => {
 
   const [semitones, setSemitones] = useState(0);
   const [spelling, setSpelling] = useState<SpellingMode>('auto');
+  const [displayMode, setDisplayMode] = useState<'chords' | 'roman' | 'nashville'>('chords');
+  const [groove, setGroove] = useState<GrooveId>('rock');
   const [progName, setProgName] = useState('');
   const [beatsPerChord, setBeatsPerChord] = useState<2 | 4 | 8>(4);
   const [loopJam, setLoopJam] = useState(true);
@@ -34,11 +40,15 @@ export const TransposerView: React.FC = () => {
   const [lastDeleted, setLastDeleted] = useState<SavedProgression | null>(null);
 
   const jamTimerRef = useRef<number | null>(null);
+  const grooveRef = useRef(groove);
+  grooveRef.current = groove;
 
   const result = useMemo(
     () => transposeText(transposerDraft, semitones, spelling),
     [transposerDraft, semitones, spelling]
   );
+
+  const detectedKey = useMemo(() => detectKeyFromChords(result.chords), [result.chords]);
 
   const capoOptions = useMemo(
     () => calculateCapoOptions(result.chords).slice(0, 4),
@@ -62,34 +72,47 @@ export const TransposerView: React.FC = () => {
     if (result.chords.length === 0) return;
     stopJam();
     setIsPlayingJam(true);
-    let idx = 0;
-    const stepMs = (60000 / bpm) * beatsPerChord;
 
-    const trigger = (i: number) => {
-      const c = result.chords[i];
-      if (!c) return;
-      setPlayingIndex(i);
-      const data = getChordData(c.rootPc, c.qualityId, result.preferFlats);
-      playChordAudio(data.midiNotes, instrument, Math.max(2.2, (stepMs / 1000) * 1.15));
-    };
+    let chordIdx = 0;
+    let step16 = 0;
+    const stepsPerChord = beatsPerChord * 4;
+    const stepMs = 60000 / bpm / 4;
 
-    trigger(0);
-    jamTimerRef.current = window.setInterval(() => {
-      idx++;
-      if (idx >= result.chords.length) {
-        if (loopJam) {
-          idx = 0;
-        } else {
-          stopJam();
-          return;
+    const tick = () => {
+      const c = result.chords[chordIdx];
+      if (!c) {
+        stopJam();
+        return;
+      }
+      if (step16 === 0) {
+        setPlayingIndex(chordIdx);
+        const data = getChordData(c.rootPc, c.qualityId, result.preferFlats);
+        playChordAudio(data.midiNotes, instrument, Math.max(2.0, (60 / bpm) * beatsPerChord * 1.1));
+      }
+      scheduleGrooveStep(grooveRef.current, step16, c.rootPc, bpm, true);
+
+      step16++;
+      if (step16 >= stepsPerChord) {
+        step16 = 0;
+        chordIdx++;
+        if (chordIdx >= result.chords.length) {
+          if (loopJam) {
+            chordIdx = 0;
+          } else {
+            stopJam();
+            return;
+          }
         }
       }
-      trigger(idx);
-    }, stepMs);
+    };
+
+    tick();
+    jamTimerRef.current = window.setInterval(tick, stepMs);
   };
 
   const handleSave = () => {
-    const title = progName.trim() || `Progression (${result.chords.slice(0, 4).map(c => c.symbol).join(' ')})`;
+    const title =
+      progName.trim() || `Progression (${result.chords.slice(0, 4).map(c => c.symbol).join(' ')})`;
     saveProgression({
       id: `prog-${Date.now()}`,
       name: title,
@@ -100,19 +123,34 @@ export const TransposerView: React.FC = () => {
     setProgName('');
   };
 
+  const handleExportMidi = () => {
+    if (result.chords.length === 0) return;
+    const events = result.chords.map(c => ({
+      midiNotes: getChordData(c.rootPc, c.qualityId, result.preferFlats).midiNotes,
+      beats: beatsPerChord,
+    }));
+    downloadMidiFile(events, bpm, `sonic-os-jam-${bpm}bpm.mid`);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-wide text-white">
-            Chord Transposer, Jam Player &amp; Capo Calculator
+            Transposer, Backing Band &amp; Capo Calculator
           </h1>
           <p className="text-xs text-slate-400">
-            Shift keys, loop progressions at {bpm} BPM, and find the easiest guitar capo shapes
+            Auto-key detection, Nashville/Roman view, 12-groove Drum+Bass backing band at {bpm} BPM, and .MID export
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {detectedKey && (
+            <span className="px-2.5 py-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/10 text-emerald-300 font-mono text-xs">
+              Key: {detectedKey.label}
+            </span>
+          )}
+
           <div className="glass-subtle rounded-xl px-2 py-1 flex items-center gap-1.5">
             <button
               onClick={() => setSemitones(s => (s <= -11 ? 11 : s - 1))}
@@ -136,10 +174,18 @@ export const TransposerView: React.FC = () => {
             onChange={e => setSpelling(e.target.value as SpellingMode)}
             className="bg-[#0d1426] border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 outline-none"
           >
-            <option value="auto">Spelling: Auto</option>
+            <option value="auto">Auto ♯/♭</option>
             <option value="sharps">Sharps (♯)</option>
             <option value="flats">Flats (♭)</option>
           </select>
+
+          <button
+            onClick={handleExportMidi}
+            className="px-3 py-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            title="Download progression as Standard MIDI (.mid) for your DAW"
+          >
+            <Download className="w-3.5 h-3.5" /> .MID
+          </button>
         </div>
       </div>
 
@@ -175,14 +221,37 @@ export const TransposerView: React.FC = () => {
           </div>
         </div>
 
-        {/* Transposed Output + Jam Loop Controls */}
+        {/* Transposed Output + Backing Band Controls */}
         <div className="glass rounded-2xl p-4 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs uppercase tracking-wider text-cyan-300 font-semibold">
-                Transposed Preview (Click any chord)
-              </span>
-              <div className="flex items-center gap-1.5">
+              <div className="glass-subtle rounded-lg p-0.5 flex gap-0.5 text-[11px]">
+                {(['chords', 'roman', 'nashville'] as const).map(m => (
+                  <button
+                    key={m}
+                    onClick={() => setDisplayMode(m)}
+                    className={`px-2 py-1 rounded-md capitalize cursor-pointer ${
+                      displayMode === m ? 'pill-active border' : 'text-slate-400'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={groove}
+                  onChange={e => setGroove(e.target.value as GrooveId)}
+                  className="bg-[#070b16] border border-fuchsia-500/40 rounded-lg px-2 py-1 text-[11px] text-fuchsia-200"
+                  title="Backing Band Drum & Bass Groove"
+                >
+                  {GROOVE_PATTERNS.map(g => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={beatsPerChord}
                   onChange={e => setBeatsPerChord(Number(e.target.value) as 2 | 4 | 8)}
@@ -198,7 +267,7 @@ export const TransposerView: React.FC = () => {
                     loopJam ? 'pill-active' : 'border-slate-700 text-slate-400'
                   }`}
                 >
-                  <Repeat className="w-3 h-3" /> Loop
+                  <Repeat className="w-3 h-3" />
                 </button>
                 <button
                   onClick={isPlayingJam ? stopJam : startJam}
@@ -221,28 +290,34 @@ export const TransposerView: React.FC = () => {
               </div>
             </div>
 
-            <pre className="rounded-xl bg-[#070b16] border border-cyan-500/20 p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap max-h-28 overflow-y-auto">
+            <pre className="rounded-xl bg-[#070b16] border border-cyan-500/20 p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap max-h-24 overflow-y-auto">
               {result.output}
             </pre>
 
             <div className="flex flex-wrap gap-1.5 pt-1">
-              {result.chords.map((c, idx) => (
-                <button
-                  key={`${c.symbol}-${idx}`}
-                  onClick={() => {
-                    const data = getChordData(c.rootPc, c.qualityId, result.preferFlats);
-                    playChordAudio(data.midiNotes, instrument);
-                    openChord(c.rootPc, c.qualityId);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl font-mono text-xs border transition cursor-pointer ${
-                    playingIndex === idx
-                      ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_14px_rgba(0,255,157,0.38)] scale-105'
-                      : 'bg-cyan-500/12 border-cyan-500/35 text-cyan-200 hover:bg-cyan-500/25'
-                  }`}
-                >
-                  {c.symbol}
-                </button>
-              ))}
+              {result.chords.map((c, idx) => {
+                const label =
+                  displayMode === 'chords' || !detectedKey
+                    ? c.symbol
+                    : chordToNumberSymbol(c, detectedKey.rootPc, displayMode);
+                return (
+                  <button
+                    key={`${c.symbol}-${idx}`}
+                    onClick={() => {
+                      const data = getChordData(c.rootPc, c.qualityId, result.preferFlats);
+                      playChordAudio(data.midiNotes, instrument);
+                      openChord(c.rootPc, c.qualityId);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-mono text-xs border transition cursor-pointer ${
+                      playingIndex === idx
+                        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_14px_rgba(0,255,157,0.38)] scale-105'
+                        : 'bg-cyan-500/12 border-cyan-500/35 text-cyan-200 hover:bg-cyan-500/25'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -7,9 +7,12 @@ interface GuitarFretboardSVGProps {
   positions?: FretPosition[];
   labelMode?: 'notes' | 'intervals';
   preferFlats?: boolean;
+  tuningHighToLow?: number[];
+  stringNames?: string[];
+  highlightChordPcs?: number[];
   // Interactive mode for Reverse Chord Finder
   interactive?: boolean;
-  selectedFrets?: (number | null)[]; // length 6, high E (0) to low E (5)
+  selectedFrets?: (number | null)[];
   onToggleFret?: (stringIndex: number, fret: number) => void;
 }
 
@@ -20,6 +23,9 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
   positions = [],
   labelMode = 'notes',
   preferFlats = false,
+  tuningHighToLow = STANDARD_GUITAR_HIGH_TO_LOW,
+  stringNames = ['e', 'B', 'G', 'D', 'A', 'E'],
+  highlightChordPcs = [],
   interactive = false,
   selectedFrets,
   onToggleFret,
@@ -28,13 +34,14 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
   const stringH = 26;
   const padL = 38;
   const padT = 18;
+  const strCount = tuningHighToLow.length;
   const totalW = padL + maxFrets * fretW + 18;
-  const totalH = padT + 5 * stringH + 34;
+  const totalH = padT + (strCount - 1) * stringH + 34;
 
   const posMap = new Map<string, FretPosition>();
   positions.forEach(p => posMap.set(`${p.stringIndex}:${p.fret}`, p));
-
-  const stringLabels = ['e', 'B', 'G', 'D', 'A', 'E'];
+  const highlightSet = new Set(highlightChordPcs.map(mod12));
+  const stringLabels = stringNames;
 
   return (
     <div className="w-full overflow-x-auto pb-1">
@@ -54,7 +61,7 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
           x={padL}
           y={padT - 6}
           width={maxFrets * fretW}
-          height={5 * stringH + 12}
+          height={(strCount - 1) * stringH + 12}
           rx={5}
           fill="url(#fbWood)"
           stroke="rgba(0,240,255,0.14)"
@@ -70,14 +77,14 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
                 x1={x}
                 y1={padT - 6}
                 x2={x}
-                y2={padT + 5 * stringH + 6}
+                y2={padT + (strCount - 1) * stringH + 6}
                 stroke={f === 0 ? '#00f0ff' : '#334155'}
                 strokeWidth={f === 0 ? 4 : 1.3}
               />
               {f > 0 && (
                 <text
                   x={cx}
-                  y={padT + 5 * stringH + 24}
+                  y={padT + (strCount - 1) * stringH + 24}
                   textAnchor="middle"
                   fill={INLAY_FRETS.has(f) ? '#94a3b8' : '#475569'}
                   fontSize="11"
@@ -87,21 +94,19 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
                 </text>
               )}
               {f > 0 && INLAY_FRETS.has(f) && (
-                f === 12 ? (
-                  <>
-                    <circle cx={cx} cy={padT + 1.5 * stringH} r={3.2} fill="rgba(148,163,184,0.28)" />
-                    <circle cx={cx} cy={padT + 3.5 * stringH} r={3.2} fill="rgba(148,163,184,0.28)" />
-                  </>
-                ) : (
-                  <circle cx={cx} cy={padT + 2.5 * stringH} r={3.5} fill="rgba(148,163,184,0.26)" />
-                )
+                <circle
+                  cx={cx}
+                  cy={padT + ((strCount - 1) * stringH) / 2}
+                  r={3.5}
+                  fill="rgba(148,163,184,0.26)"
+                />
               )}
             </g>
           );
         })}
 
         {/* Strings */}
-        {STANDARD_GUITAR_HIGH_TO_LOW.map((openMidi, s) => {
+        {tuningHighToLow.map((openMidi, s) => {
           const y = padT + s * stringH;
           return (
             <g key={s}>
@@ -166,13 +171,17 @@ export const GuitarFretboardSVG: React.FC<GuitarFretboardSVGProps> = ({
 
                 const pos = posMap.get(`${s}:${f}`);
                 if (!pos) return null;
+                const isChordTone = highlightSet.has(pos.pitchClass);
                 return (
                   <g key={f}>
+                    {isChordTone && (
+                      <circle cx={cx} cy={y} r={12} fill="none" stroke="#00ff9d" strokeWidth="1.8" />
+                    )}
                     <circle
                       cx={cx}
                       cy={y}
                       r={9.5}
-                      fill={pos.isRoot ? '#d078ff' : '#00f0ff'}
+                      fill={pos.isRoot ? '#d078ff' : isChordTone ? '#00ff9d' : '#00f0ff'}
                       stroke="#060912"
                       strokeWidth="1.4"
                     />

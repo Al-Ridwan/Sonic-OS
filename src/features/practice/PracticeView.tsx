@@ -1,24 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Volume2, Radio, RotateCcw, Trophy } from 'lucide-react';
-import { sharedDrone } from '../../audio/drone';
-import { playChordAudio, playIntervalAudio } from '../../audio/synth';
+import type { DroneTimbre } from '../../audio/drone';
+import { playChordAudio, playIntervalAudio, playScaleAudio } from '../../audio/synth';
 import { useApp } from '../../context/AppContext';
 import { getChordData } from '../../theory/chords';
 import { SHARP_NOTES } from '../../theory/notes';
 import { INTERVAL_REFERENCE } from '../../theory/reference';
+import { getScaleNotes } from '../../theory/scales';
 
 const EAR_CHORD_POOL = ['Major', 'Minor', 'dim', 'aug', 'sus2', 'sus4', '7', 'maj7', 'm7', 'add9'];
+const EAR_SCALE_POOL = ['Major', 'Natural Minor', 'Dorian', 'Phrygian', 'Lydian', 'Mixolydian', 'Harmonic Minor', 'Blues'];
+
+type EarMode = 'chord' | 'interval' | 'scale';
 
 interface EarQuestion {
-  kind: 'interval' | 'chord';
+  kind: EarMode;
   rootMidi: number;
   answer: string;
   semitones?: number;
   qualityId?: string;
+  scaleKey?: string;
   options: string[];
 }
 
-function makeQuestion(kind: 'interval' | 'chord'): EarQuestion {
+function makeQuestion(kind: EarMode): EarQuestion {
   const rootMidi = 52 + Math.floor(Math.random() * 12);
   if (kind === 'interval') {
     const target = INTERVAL_REFERENCE[Math.floor(Math.random() * INTERVAL_REFERENCE.length)];
@@ -29,6 +34,14 @@ function makeQuestion(kind: 'interval' | 'chord'): EarQuestion {
     const options = [target.name, ...distractors].sort(() => Math.random() - 0.5);
     return { kind, rootMidi, answer: target.name, semitones: target.semitones, options };
   }
+  if (kind === 'scale') {
+    const sk = EAR_SCALE_POOL[Math.floor(Math.random() * EAR_SCALE_POOL.length)];
+    const distractors = EAR_SCALE_POOL.filter(s => s !== sk)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    const options = [sk, ...distractors].sort(() => Math.random() - 0.5);
+    return { kind, rootMidi, answer: sk, scaleKey: sk, options };
+  }
   const qId = EAR_CHORD_POOL[Math.floor(Math.random() * EAR_CHORD_POOL.length)];
   const distractors = EAR_CHORD_POOL.filter(q => q !== qId)
     .sort(() => Math.random() - 0.5)
@@ -38,28 +51,33 @@ function makeQuestion(kind: 'interval' | 'chord'): EarQuestion {
 }
 
 export const PracticeView: React.FC = () => {
-  const { instrument, store, updateEarBestStreak } = useApp();
+  const {
+    instrument,
+    store,
+    updateEarBestStreak,
+    droneOn,
+    droneRoot,
+    droneVol,
+    droneTimbre,
+    droneThird,
+    setDroneRoot,
+    setDroneVol,
+    setDroneTimbre,
+    setDroneThird,
+    toggleDrone,
+  } = useApp();
 
-  // Ear Trainer
-  const [earMode, setEarMode] = useState<'chord' | 'interval'>('chord');
+  const [earMode, setEarMode] = useState<EarMode>('chord');
   const [question, setQuestion] = useState<EarQuestion>(() => makeQuestion('chord'));
   const [feedback, setFeedback] = useState<{ picked: string; correct: boolean } | null>(null);
   const [streak, setStreak] = useState(0);
 
-  // Drone Pad
-  const [droneRoot, setDroneRoot] = useState(0);
-  const [droneOn, setDroneOn] = useState(false);
-  const [droneVol, setDroneVol] = useState(0.5);
-
-  useEffect(() => {
-    return () => {
-      sharedDrone.stop();
-    };
-  }, []);
-
   const playQuestion = (q: EarQuestion) => {
     if (q.kind === 'interval' && q.semitones !== undefined) {
       playIntervalAudio(q.rootMidi, q.semitones, instrument);
+    } else if (q.kind === 'scale' && q.scaleKey) {
+      const s = getScaleNotes(q.rootMidi % 12, q.scaleKey, false);
+      playScaleAudio(s.midiNotes, instrument);
     } else if (q.qualityId) {
       const data = getChordData(q.rootMidi % 12, q.qualityId, false);
       playChordAudio(data.midiNotes, instrument);
@@ -86,22 +104,14 @@ export const PracticeView: React.FC = () => {
     }
   };
 
-  const toggleDrone = () => {
-    if (droneOn) {
-      sharedDrone.stop();
-      setDroneOn(false);
-    } else {
-      sharedDrone.start(droneRoot, droneVol);
-      setDroneOn(true);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold tracking-wide text-white">Ear Trainer &amp; Key Drone Pad</h1>
+        <h1 className="text-xl font-bold tracking-wide text-white">
+          Ear Trainer &amp; Background Key Drone Pad
+        </h1>
         <p className="text-xs text-slate-400">
-          Sharpen your ear offline with sustained chord &amp; interval quizzes, or jam over a warm harmonic drone
+          Chord, Interval &amp; Mode ear training plus a continuous background Drone Pad with Tanpura, Pad, Organ &amp; Cello timbres
         </p>
       </div>
 
@@ -109,29 +119,21 @@ export const PracticeView: React.FC = () => {
         {/* Ear Trainer */}
         <div className="glass rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setEarMode('chord');
-                  nextQuestion('chord');
-                }}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                  earMode === 'chord' ? 'pill-active' : 'border-slate-700 text-slate-400'
-                }`}
-              >
-                Chord Quiz
-              </button>
-              <button
-                onClick={() => {
-                  setEarMode('interval');
-                  nextQuestion('interval');
-                }}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                  earMode === 'interval' ? 'pill-active' : 'border-slate-700 text-slate-400'
-                }`}
-              >
-                Interval Quiz
-              </button>
+            <div className="flex items-center gap-1.5">
+              {(['chord', 'interval', 'scale'] as EarMode[]).map(m => (
+                <button
+                  key={m}
+                  onClick={() => {
+                    setEarMode(m);
+                    nextQuestion(m);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold capitalize cursor-pointer ${
+                    earMode === m ? 'pill-active' : 'border-slate-700 text-slate-400'
+                  }`}
+                >
+                  {m}s
+                </button>
+              ))}
             </div>
 
             <div className="flex items-center gap-3 text-xs font-mono">
@@ -144,7 +146,7 @@ export const PracticeView: React.FC = () => {
 
           <div className="glass-subtle rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-300">
-              Listen to the {earMode === 'chord' ? 'chord quality' : 'interval'} and choose the match:
+              Listen to the {earMode === 'chord' ? 'chord quality' : earMode === 'interval' ? 'interval' : 'scale / mode'} and pick the match:
             </div>
             <button
               onClick={() => playQuestion(question)}
@@ -179,7 +181,7 @@ export const PracticeView: React.FC = () => {
           {feedback && (
             <div className="flex items-center justify-between pt-2 border-t border-slate-800">
               <span className={`text-xs font-semibold ${feedback.correct ? 'neon-emerald' : 'text-rose-300'}`}>
-                {feedback.correct ? 'Correct! Nice ear.' : `It was ${question.answer}.`}
+                {feedback.correct ? 'Correct! Sharp ear.' : `It was ${question.answer}.`}
               </span>
               <button
                 onClick={() => nextQuestion()}
@@ -191,20 +193,26 @@ export const PracticeView: React.FC = () => {
           )}
         </div>
 
-        {/* Key Drone Pad */}
+        {/* Global Background Key Drone Pad */}
         <div className="glass rounded-2xl p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Radio className={`w-4 h-4 ${droneOn ? 'text-emerald-400' : 'text-cyan-400'}`} />
-                  Key Drone Pad (Root + 5th)
+                  Background Key Drone Pad
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Continuous warm backing drone for ear tuning, scales, and improvisation
+                  Keeps playing across tabs so you can solo in Scale Dictionary or tune by ear
                 </p>
               </div>
-              <span className={`text-xs font-mono px-2.5 py-1 rounded-lg border ${droneOn ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 text-slate-500'}`}>
+              <span
+                className={`text-xs font-mono px-2.5 py-1 rounded-lg border ${
+                  droneOn
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 text-slate-500'
+                }`}
+              >
                 {droneOn ? `ON: ${SHARP_NOTES[droneRoot]}` : 'OFF'}
               </span>
             </div>
@@ -213,10 +221,7 @@ export const PracticeView: React.FC = () => {
               {SHARP_NOTES.map((n, idx) => (
                 <button
                   key={n}
-                  onClick={() => {
-                    setDroneRoot(idx);
-                    if (droneOn) sharedDrone.setRoot(idx);
-                  }}
+                  onClick={() => setDroneRoot(idx)}
                   className={`px-3 py-2 rounded-xl border text-xs font-mono cursor-pointer ${
                     droneRoot === idx ? 'pill-active' : 'border-slate-700/80 text-slate-300'
                   }`}
@@ -226,7 +231,43 @@ export const PracticeView: React.FC = () => {
               ))}
             </div>
 
-            <div className="space-y-1.5 pt-2">
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Timbre</div>
+                <div className="flex flex-wrap gap-1">
+                  {(['pad', 'tanpura', 'organ', 'cello'] as DroneTimbre[]).map(t => (
+                    <button
+                      key={t}
+                      onClick={() => setDroneTimbre(t)}
+                      className={`px-2 py-1 rounded-lg border text-[11px] capitalize cursor-pointer ${
+                        droneTimbre === t ? 'pill-active' : 'border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Harmony</div>
+                <div className="flex flex-wrap gap-1">
+                  {(['none', 'major', 'minor'] as const).map(th => (
+                    <button
+                      key={th}
+                      onClick={() => setDroneThird(th)}
+                      className={`px-2 py-1 rounded-lg border text-[11px] capitalize cursor-pointer ${
+                        droneThird === th ? 'pill-active' : 'border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {th === 'none' ? 'Root+5th' : `${th} 3rd`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-1">
               <div className="flex justify-between text-xs text-slate-400">
                 <span>Drone Volume</span>
                 <span className="font-mono text-cyan-300">{Math.round(droneVol * 100)}%</span>
@@ -237,11 +278,7 @@ export const PracticeView: React.FC = () => {
                 max={1}
                 step={0.05}
                 value={droneVol}
-                onChange={e => {
-                  const v = Number(e.target.value);
-                  setDroneVol(v);
-                  if (droneOn) sharedDrone.setVolume(v);
-                }}
+                onChange={e => setDroneVol(Number(e.target.value))}
                 className="w-full accent-cyan-400 cursor-pointer"
               />
             </div>

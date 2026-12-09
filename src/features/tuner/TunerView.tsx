@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Volume2, AlertTriangle } from 'lucide-react';
+import { Mic, MicOff, Volume2, AlertTriangle, Sparkles } from 'lucide-react';
+import { detectChordFromSpectrum, type LiveChordMatch } from '../../audio/chromagram';
 import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playReferenceTone } from '../../audio/synth';
@@ -103,14 +104,23 @@ const TUNING_PRESETS: TuningPreset[] = [
 ];
 
 export const TunerView: React.FC = () => {
-  const { a4Hz, setA4Hz, preferFlats } = useApp();
+  const { a4Hz, setA4Hz, preferFlats, openChord } = useApp();
   const [presetId, setPresetId] = useState('guitar-std');
+  const [meterMode, setMeterMode] = useState<'needle' | 'strobe'>('needle');
   const [micActive, setMicActive] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [detected, setDetected] = useState<{ info: NoteInfo; freq: number } | null>(null);
+  const [liveChord, setLiveChord] = useState<LiveChordMatch | null>(null);
   const [peakHz, setPeakHz] = useState<number | null>(null);
+  const [strobePhase, setStrobePhase] = useState(0);
   const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
   const [sampleRate, setSampleRate] = useState(44100);
+
+  // Refs fix live calibration closure so A4 changes apply immediately while mic is active
+  const a4Ref = useRef(a4Hz);
+  const flatsRef = useRef(preferFlats);
+  a4Ref.current = a4Hz;
+  flatsRef.current = preferFlats;
 
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
@@ -123,6 +133,7 @@ export const TunerView: React.FC = () => {
     setAnalyserNode(null);
     setMicActive(false);
     setDetected(null);
+    setLiveChord(null);
     smoothBufferRef.current = [];
   };
 
@@ -138,11 +149,7 @@ export const TunerView: React.FC = () => {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       const ctx = getAudioContext();
       const source = ctx.createMediaStreamSource(stream);
@@ -157,7 +164,11 @@ export const TunerView: React.FC = () => {
       setMicActive(true);
 
       const timeBuf = new Float32Array(analyser.fftSize);
+      const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+      let frame = 0;
+
       const loop = () => {
+        frame++;
         analyser.getFloatTimeDomainData(timeBuf);
         const res = detectPitchFromBuffer(timeBuf, ctx.sampleRate);
         if (res.freq) {
@@ -166,11 +177,18 @@ export const TunerView: React.FC = () => {
           if (hist.length > 5) hist.shift();
           const sorted = [...hist].sort((a, b) => a - b);
           const medianFreq = sorted[Math.floor(sorted.length / 2)];
-          setDetected({
-            freq: medianFreq,
-            info: freqToNoteInfo(medianFreq, a4Hz, preferFlats),
-          });
+          const info = freqToNoteInfo(medianFreq, a4Ref.current, flatsRef.current);
+          setDetected({ freq: medianFreq, info });
+          setStrobePhase(p => (p + info.cents * 0.45 + 360) % 360);
         }
+
+        // Live Audio-to-Chord Chromagram check every 6 frames
+        if (frame % 6 === 0) {
+          analyser.getByteFrequencyData(freqBuf);
+          const match = detectChordFromSpectrum(freqBuf, ctx.sampleRate, a4Ref.current, flatsRef.current);
+          setLiveChord(match);
+        }
+
         rafRef.current = requestAnimationFrame(loop);
       };
       rafRef.current = requestAnimationFrame(loop);
@@ -182,21 +200,50 @@ export const TunerView: React.FC = () => {
   const preset = TUNING_PRESETS.find(p => p.id === presetId) ?? TUNING_PRESETS[0];
   const cents = detected ? Math.max(-50, Math.min(50, detected.info.cents)) : 0;
   const inTune = detected !== null && Math.abs(cents) <= 5;
-  const needleAngle = (cents / 50) * 68; // -68deg to +68deg
+  const needleAngle = (cents / 50) * 68;
+
+  // Target-string auto-lock
+  const closestString =
+    detected && preset.id !== 'chromatic'
+      ? preset.strings.reduce((best, s) => {
+          const scaled = (s.freq * a4Hz) / 440;
+          const bestScaled = (best.freq * a4Hz) / 440;
+          return Math.abs(detected.freq - scaled) < Math.abs(detected.freq - bestScaled) ? s : best;
+        }, preset.strings[0])
+      : null;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-wide text-white">
-            Instrument Tuner &amp; Spectrum Analyzer
+            Instrument Tuner, Strobe &amp; Live Chord Detector
           </h1>
           <p className="text-xs text-slate-400">
-            Real-time YIN pitch detection, logarithmic frequency spectrum, and reference tones
+            Real-time YIN pitch detection, Strobe mode, logarithmic FFT spectrum, and live Chromagram chord recognition
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="glass-subtle rounded-xl p-1 flex gap-1">
+            <button
+              onClick={() => setMeterMode('needle')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                meterMode === 'needle' ? 'pill-active border' : 'text-slate-400'
+              }`}
+            >
+              Needle
+            </button>
+            <button
+              onClick={() => setMeterMode('strobe')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                meterMode === 'strobe' ? 'pill-active border' : 'text-slate-400'
+              }`}
+            >
+              Strobe
+            </button>
+          </div>
+
           <select
             value={presetId}
             onChange={e => setPresetId(e.target.value)}
@@ -231,7 +278,7 @@ export const TunerView: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Analog + Digital Pitch Gauge */}
+        {/* Analog / Strobe Pitch Gauge */}
         <div className="glass rounded-2xl p-5 flex flex-col items-center justify-between gap-4">
           <div className="w-full flex items-center justify-between text-xs font-mono">
             <div className="flex items-center gap-2 text-slate-400">
@@ -252,11 +299,7 @@ export const TunerView: React.FC = () => {
             </div>
             <span
               className={`font-semibold tracking-wider ${
-                !detected
-                  ? 'text-slate-500'
-                  : inTune
-                    ? 'neon-emerald'
-                    : 'text-amber-300'
+                !detected ? 'text-slate-500' : inTune ? 'neon-emerald' : 'text-amber-300'
               }`}
             >
               {!detected
@@ -271,78 +314,133 @@ export const TunerView: React.FC = () => {
             </span>
           </div>
 
-          {/* Semi-circular Neon Arc Meter */}
-          <div className="relative w-full max-w-[280px] flex flex-col items-center">
-            <svg viewBox="0 0 240 132" className="w-full svg-glow">
-              {/* Background arc */}
-              <path
-                d="M 24 120 A 96 96 0 0 1 216 120"
-                fill="none"
-                stroke="#1e293b"
-                strokeWidth="10"
-                strokeLinecap="round"
-              />
-              {/* In-tune emerald center zone */}
-              <path
-                d="M 108 25 A 96 96 0 0 1 132 25"
-                fill="none"
-                stroke="#00ff9d"
-                strokeWidth="10"
-                strokeLinecap="round"
-                opacity="0.7"
-              />
-              {/* Needle */}
-              <g transform={`translate(120, 120) rotate(${needleAngle})`}>
-                <line
-                  x1="0"
-                  y1="0"
-                  x2="0"
-                  y2="-86"
-                  stroke={inTune ? '#00ff9d' : '#00f0ff'}
-                  strokeWidth="3"
+          {meterMode === 'needle' ? (
+            <div className="relative w-full max-w-[280px] flex flex-col items-center">
+              <svg viewBox="0 0 240 132" className="w-full svg-glow">
+                <path
+                  d="M 24 120 A 96 96 0 0 1 216 120"
+                  fill="none"
+                  stroke="#1e293b"
+                  strokeWidth="10"
                   strokeLinecap="round"
                 />
-                <circle cx="0" cy="0" r="6" fill={inTune ? '#00ff9d' : '#00f0ff'} />
-              </g>
-            </svg>
+                <path
+                  d="M 108 25 A 96 96 0 0 1 132 25"
+                  fill="none"
+                  stroke="#00ff9d"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  opacity="0.7"
+                />
+                <g transform={`translate(120, 120) rotate(${needleAngle})`}>
+                  <line
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="-86"
+                    stroke={inTune ? '#00ff9d' : '#00f0ff'}
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="0" cy="0" r="6" fill={inTune ? '#00ff9d' : '#00f0ff'} />
+                </g>
+              </svg>
 
-            <div className="text-center -mt-3">
-              <div
-                className={`text-6xl font-black font-mono tracking-tight ${
-                  !detected ? 'text-slate-600' : inTune ? 'neon-emerald' : 'neon-cyan'
-                }`}
-              >
-                {detected ? `${detected.info.note}${detected.info.octave}` : '--'}
-              </div>
-              <div className="text-sm font-mono text-cyan-300 mt-1">
-                {detected
-                  ? `${detected.freq.toFixed(2)} Hz  •  ${cents >= 0 ? '+' : ''}${cents.toFixed(1)} ¢`
-                  : 'Play a note or tap a reference string'}
+              <div className="text-center -mt-3">
+                <div
+                  className={`text-6xl font-black font-mono tracking-tight ${
+                    !detected ? 'text-slate-600' : inTune ? 'neon-emerald' : 'neon-cyan'
+                  }`}
+                >
+                  {detected ? `${detected.info.note}${detected.info.octave}` : '--'}
+                </div>
+                <div className="text-sm font-mono text-cyan-300 mt-1">
+                  {detected
+                    ? `${detected.freq.toFixed(2)} Hz  •  ${cents >= 0 ? '+' : ''}${cents.toFixed(1)} ¢`
+                    : 'Play a note or tap a reference string'}
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            /* Strobe Ring Mode */
+            <div className="flex flex-col items-center gap-2">
+              <svg viewBox="0 0 180 180" className="w-44 h-44 svg-glow">
+                <g transform={`rotate(${strobePhase} 90 90)`}>
+                  {Array.from({ length: 12 }).map((_, i) => (
+                    <rect
+                      key={i}
+                      x="84"
+                      y="8"
+                      width="12"
+                      height="20"
+                      rx="4"
+                      fill={inTune ? '#00ff9d' : i % 2 === 0 ? '#00f0ff' : '#d078ff'}
+                      opacity={detected ? 0.9 : 0.2}
+                      transform={`rotate(${i * 30} 90 90)`}
+                    />
+                  ))}
+                </g>
+                <circle cx="90" cy="90" r="54" fill="#060912" stroke="rgba(0,240,255,0.3)" />
+                <text
+                  x="90"
+                  y="95"
+                  textAnchor="middle"
+                  fill={inTune ? '#00ff9d' : '#00f0ff'}
+                  fontSize="32"
+                  fontWeight="bold"
+                  fontFamily="monospace"
+                >
+                  {detected ? `${detected.info.note}${detected.info.octave}` : '--'}
+                </text>
+                <text
+                  x="90"
+                  y="116"
+                  textAnchor="middle"
+                  fill="#94a3b8"
+                  fontSize="11"
+                  fontFamily="monospace"
+                >
+                  {detected ? `${cents >= 0 ? '+' : ''}${cents.toFixed(1)}¢` : 'Strobe stops at 0¢'}
+                </text>
+              </svg>
+            </div>
+          )}
 
-          {/* Reference String Buttons */}
+          {/* Reference Strings with Target Auto-Lock Highlight */}
           <div className="w-full pt-3 border-t border-slate-800/90">
-            <div className="text-[11px] text-slate-400 mb-2 flex items-center gap-1.5">
-              <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
-              Tap any string for a sustained reference tone:
+            <div className="text-[11px] text-slate-400 mb-2 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+                Tap any string for reference tone:
+              </span>
+              {closestString && (
+                <span className="font-mono text-emerald-300">
+                  Target: {closestString.name}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap gap-2">
-              {preset.strings.map(s => (
-                <button
-                  key={s.name}
-                  onClick={() => playReferenceTone((s.freq * a4Hz) / 440)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-500/15 font-mono text-xs text-cyan-200 cursor-pointer transition"
-                >
-                  {s.name} <span className="text-slate-500 text-[10px]">{s.freq.toFixed(0)}Hz</span>
-                </button>
-              ))}
+              {preset.strings.map(s => {
+                const isTarget = closestString?.name === s.name;
+                return (
+                  <button
+                    key={s.name}
+                    onClick={() => playReferenceTone((s.freq * a4Hz) / 440)}
+                    className={`px-3 py-1.5 rounded-xl border font-mono text-xs cursor-pointer transition ${
+                      isTarget
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 shadow-[0_0_12px_rgba(0,255,157,0.3)]'
+                        : 'bg-slate-900/90 border-cyan-500/30 hover:border-cyan-400 text-cyan-200'
+                    }`}
+                  >
+                    {s.name} <span className="text-slate-500 text-[10px]">{s.freq.toFixed(0)}Hz</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        {/* Real-Time Frequency Spectrum */}
+        {/* Spectrum + Live Audio-to-Chord Detector */}
         <div className="glass rounded-2xl p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
@@ -368,10 +466,30 @@ export const TunerView: React.FC = () => {
             <span>2 kHz</span>
           </div>
 
-          <div className="glass-subtle rounded-xl p-3 text-xs text-slate-400 leading-relaxed">
-            Runs 100% locally via Web Audio <code className="text-cyan-300">AnalyserNode</code> with
-            logarithmic frequency bins and peak-hold indicators so you can see both the fundamental
-            pitch and harmonic overtones.
+          {/* Live Chromagram Chord Detector */}
+          <div className="glass-subtle rounded-xl p-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-fuchsia-300 font-semibold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" /> Live Audio-to-Chord Detector
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                {micActive
+                  ? liveChord
+                    ? `Detected chord (${Math.round(liveChord.confidence * 100)}% confidence)`
+                    : 'Strum a chord on your guitar or piano...'
+                  : 'Start Mic Tuner to identify chords live as you play'}
+              </div>
+            </div>
+            {liveChord ? (
+              <button
+                onClick={() => openChord(liveChord.rootPc, liveChord.qualityId)}
+                className="px-4 py-2 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/60 font-mono text-lg font-black neon-violet cursor-pointer hover:bg-fuchsia-500/30"
+              >
+                {liveChord.symbol}
+              </button>
+            ) : (
+              <span className="font-mono text-lg text-slate-600 px-3">--</span>
+            )}
           </div>
         </div>
       </div>
