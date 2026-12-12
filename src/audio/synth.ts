@@ -3,6 +3,31 @@ import { getAudioContext } from './context';
 
 export type InstrumentMode = 'guitar' | 'piano';
 export type StrumMode = 'down' | 'up' | 'arpeggio' | 'block';
+export type SoundVoice =
+  | 'acoustic-guitar'
+  | 'electric-guitar'
+  | 'nylon-guitar'
+  | 'grand-piano'
+  | 'epiano'
+  | 'synth-pad'
+  | 'organ'
+  | 'bass';
+
+export const SOUND_VOICE_OPTIONS: { id: SoundVoice; label: string }[] = [
+  { id: 'acoustic-guitar', label: 'Acoustic Guitar' },
+  { id: 'electric-guitar', label: 'Electric Guitar' },
+  { id: 'nylon-guitar', label: 'Nylon Guitar' },
+  { id: 'grand-piano', label: 'Grand Piano' },
+  { id: 'epiano', label: 'Electric Piano' },
+  { id: 'synth-pad', label: 'Neon Synth Pad' },
+  { id: 'organ', label: 'B3 Organ' },
+  { id: 'bass', label: 'Electric Bass' },
+];
+
+let activeGlobalVoice: SoundVoice | null = null;
+export function setGlobalSoundVoice(v: SoundVoice | null): void {
+  activeGlobalVoice = v;
+}
 
 let sharedReverbInput: GainNode | null = null;
 
@@ -14,7 +39,6 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   const dry = ctx.createGain();
   dry.gain.value = 0.86;
 
-  // Lightweight procedural stereo room reverb via dual feedback delays
   const wet = ctx.createGain();
   wet.gain.value = 0.22;
   const d1 = ctx.createDelay(0.5);
@@ -40,16 +64,15 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   return input;
 }
 
-/**
- * Procedural Karplus-Strong plucked string synthesis in Web Audio (zero external samples).
- */
 function playKarplusStrongPluck(
   ctx: AudioContext,
   dest: AudioNode,
   freq: number,
   delaySec: number,
   durationSec: number,
-  gainPeak: number
+  gainPeak: number,
+  brightness = 0.55,
+  maxCutoff = 5200
 ): void {
   const sr = ctx.sampleRate;
   const periodSamples = Math.max(8, Math.round(sr / freq));
@@ -57,17 +80,14 @@ function playKarplusStrongPluck(
   const buffer = ctx.createBuffer(1, totalSamples, sr);
   const out = buffer.getChannelData(0);
 
-  // Warm filtered noise burst for initial pick excitation
   const ring = new Float32Array(periodSamples);
   let last = 0;
   for (let i = 0; i < periodSamples; i++) {
     const white = Math.random() * 2 - 1;
-    // Slight low-pass smoothing on pick excitation for warm acoustic tone
-    last = 0.55 * white + 0.45 * last;
+    last = brightness * white + (1 - brightness) * last;
     ring[i] = last;
   }
 
-  // Decay factor tuned for ~3.2-3.5s natural ring-out
   const decay = Math.min(0.9978, Math.pow(0.004, periodSamples / totalSamples));
   let ptr = 0;
   for (let i = 0; i < totalSamples; i++) {
@@ -83,9 +103,9 @@ function playKarplusStrongPluck(
 
   const bodyFilter = ctx.createBiquadFilter();
   bodyFilter.type = 'lowpass';
-  bodyFilter.frequency.setValueAtTime(Math.min(5200, freq * 10), ctx.currentTime + delaySec);
+  bodyFilter.frequency.setValueAtTime(Math.min(maxCutoff, freq * 10), ctx.currentTime + delaySec);
   bodyFilter.frequency.exponentialRampToValueAtTime(
-    Math.max(480, freq * 2.2),
+    Math.max(420, freq * 2.0),
     ctx.currentTime + delaySec + durationSec
   );
 
@@ -99,53 +119,112 @@ function playKarplusStrongPluck(
   src.stop(t0 + durationSec + 0.04);
 }
 
-function playPianoVoice(
+function playOscVoice(
   ctx: AudioContext,
   dest: AudioNode,
   freq: number,
   delaySec: number,
   durationSec: number,
-  gainPeak: number
+  gainPeak: number,
+  voice: SoundVoice
 ): void {
   const t0 = ctx.currentTime + delaySec;
   const osc1 = ctx.createOscillator();
   const osc2 = ctx.createOscillator();
-  const osc3 = ctx.createOscillator();
-  osc1.type = 'triangle';
-  osc2.type = 'sine';
-  osc3.type = 'sine';
-  osc1.frequency.setValueAtTime(freq, t0);
-  osc2.frequency.setValueAtTime(freq * 2, t0);
-  osc3.frequency.setValueAtTime(freq * 3, t0);
-
   const g2 = ctx.createGain();
-  const g3 = ctx.createGain();
-  g2.gain.value = 0.22;
-  g3.gain.value = 0.08;
-
   const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(Math.min(5400, freq * 11), t0);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(460, freq * 2.1), t0 + durationSec);
-
   const gain = ctx.createGain();
+
+  const actualFreq = voice === 'bass' ? freq * 0.5 : freq;
+
+  if (voice === 'epiano') {
+    osc1.type = 'sine';
+    osc2.type = 'triangle';
+    osc1.frequency.setValueAtTime(actualFreq, t0);
+    osc2.frequency.setValueAtTime(actualFreq * 3, t0);
+    g2.gain.value = 0.14;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2400, t0);
+    filter.frequency.exponentialRampToValueAtTime(650, t0 + durationSec);
+  } else if (voice === 'synth-pad') {
+    osc1.type = 'sawtooth';
+    osc2.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(actualFreq, t0);
+    osc2.frequency.setValueAtTime(actualFreq, t0);
+    osc1.detune.setValueAtTime(-7, t0);
+    osc2.detune.setValueAtTime(7, t0);
+    g2.gain.value = 0.7;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1600, t0);
+    filter.frequency.exponentialRampToValueAtTime(520, t0 + durationSec);
+  } else if (voice === 'organ') {
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(actualFreq, t0);
+    osc2.frequency.setValueAtTime(actualFreq * 2, t0);
+    g2.gain.value = 0.35;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2800, t0);
+  } else if (voice === 'bass') {
+    osc1.type = 'sawtooth';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(actualFreq, t0);
+    osc2.frequency.setValueAtTime(actualFreq, t0);
+    g2.gain.value = 0.6;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(680, t0);
+    filter.frequency.exponentialRampToValueAtTime(190, t0 + durationSec);
+  } else {
+    // Grand piano default
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(actualFreq, t0);
+    osc2.frequency.setValueAtTime(actualFreq * 2, t0);
+    g2.gain.value = 0.24;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(5400, actualFreq * 11), t0);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(460, actualFreq * 2.1), t0 + durationSec);
+  }
+
+  const attack = voice === 'synth-pad' ? 0.14 : 0.014;
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + 0.014);
-  gain.gain.exponentialRampToValueAtTime(gainPeak * 0.5, t0 + durationSec * 0.34);
-  gain.gain.exponentialRampToValueAtTime(gainPeak * 0.18, t0 + durationSec * 0.72);
+  gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + attack);
+  gain.gain.exponentialRampToValueAtTime(gainPeak * 0.5, t0 + durationSec * 0.38);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
 
   osc1.connect(filter);
   osc2.connect(g2).connect(filter);
-  osc3.connect(g3).connect(filter);
   filter.connect(gain).connect(dest);
 
   osc1.start(t0);
   osc2.start(t0);
-  osc3.start(t0);
   osc1.stop(t0 + durationSec + 0.05);
   osc2.stop(t0 + durationSec + 0.05);
-  osc3.stop(t0 + durationSec + 0.05);
+}
+
+function resolveVoice(instrument: InstrumentMode): SoundVoice {
+  if (activeGlobalVoice) return activeGlobalVoice;
+  return instrument === 'guitar' ? 'acoustic-guitar' : 'grand-piano';
+}
+
+function triggerVoice(
+  ctx: AudioContext,
+  bus: AudioNode,
+  freq: number,
+  delaySec: number,
+  durationSec: number,
+  gainPeak: number,
+  voice: SoundVoice
+): void {
+  if (voice === 'acoustic-guitar') {
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.55, 5200);
+  } else if (voice === 'electric-guitar') {
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.78, 6500);
+  } else if (voice === 'nylon-guitar') {
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.32, 2900);
+  } else {
+    playOscVoice(ctx, bus, freq, delaySec, durationSec, gainPeak, voice);
+  }
 }
 
 export function playSingleNote(
@@ -156,17 +235,9 @@ export function playSingleNote(
 ): void {
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
-  const freq = midiToFreq(midi);
-  if (instrument === 'guitar') {
-    playKarplusStrongPluck(ctx, bus, freq, 0, durationSec, gainPeak);
-  } else {
-    playPianoVoice(ctx, bus, freq, 0, durationSec, gainPeak);
-  }
+  triggerVoice(ctx, bus, midiToFreq(midi), 0, durationSec, gainPeak, resolveVoice(instrument));
 }
 
-/**
- * Plays a chord with natural ~3.3-3.5s sustained ring-out and selectable strum direction.
- */
 export function playChordAudio(
   midiNotes: number[],
   instrument: InstrumentMode,
@@ -176,6 +247,7 @@ export function playChordAudio(
   if (midiNotes.length === 0) return;
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
+  const voice = resolveVoice(instrument);
   const dur = durationOverride ?? (instrument === 'guitar' ? 3.3 : 3.5);
   const ordered = strumMode === 'up' ? [...midiNotes].reverse() : midiNotes;
   const step =
@@ -189,34 +261,25 @@ export function playChordAudio(
   const perNoteGain = Math.min(0.14, 0.45 / Math.max(3, ordered.length));
 
   ordered.forEach((m, idx) => {
-    const freq = midiToFreq(m);
-    if (instrument === 'guitar') {
-      playKarplusStrongPluck(ctx, bus, freq, idx * step, dur, perNoteGain);
-    } else {
-      playPianoVoice(ctx, bus, freq, idx * step, dur, perNoteGain);
-    }
+    triggerVoice(ctx, bus, midiToFreq(m), idx * step, dur, perNoteGain, voice);
   });
 }
 
 export function playScaleAudio(midiNotes: number[], instrument: InstrumentMode): void {
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
+  const voice = resolveVoice(instrument);
   midiNotes.forEach((m, idx) => {
-    const freq = midiToFreq(m);
-    if (instrument === 'guitar') {
-      playKarplusStrongPluck(ctx, bus, freq, idx * 0.24, 0.85, 0.14);
-    } else {
-      playPianoVoice(ctx, bus, freq, idx * 0.24, 0.85, 0.14);
-    }
+    triggerVoice(ctx, bus, midiToFreq(m), idx * 0.24, 0.85, 0.14, voice);
   });
 }
 
 export function playIntervalAudio(rootMidi: number, semitones: number, instrument: InstrumentMode): void {
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
-  const play = instrument === 'guitar' ? playKarplusStrongPluck : playPianoVoice;
-  play(ctx, bus, midiToFreq(rootMidi), 0, 1.45, 0.15);
-  play(ctx, bus, midiToFreq(rootMidi + semitones), 0.55, 1.75, 0.15);
+  const voice = resolveVoice(instrument);
+  triggerVoice(ctx, bus, midiToFreq(rootMidi), 0, 1.45, 0.15, voice);
+  triggerVoice(ctx, bus, midiToFreq(rootMidi + semitones), 0.55, 1.75, 0.15, voice);
 }
 
 export function playReferenceTone(freq: number, durationSec = 2.4): void {

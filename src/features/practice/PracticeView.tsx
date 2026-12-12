@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Volume2, Radio, RotateCcw, Trophy } from 'lucide-react';
-import type { DroneTimbre } from '../../audio/drone';
+import { DRONE_TIMBRE_OPTIONS } from '../../audio/drone';
 import { playChordAudio, playIntervalAudio, playScaleAudio } from '../../audio/synth';
 import { useApp } from '../../context/AppContext';
 import { getChordData } from '../../theory/chords';
@@ -231,32 +231,34 @@ export const PracticeView: React.FC = () => {
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <div className="space-y-2.5 pt-1">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Timbre</div>
-                <div className="flex flex-wrap gap-1">
-                  {(['pad', 'tanpura', 'organ', 'cello'] as DroneTimbre[]).map(t => (
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">
+                  Instrument / Timbre ({DRONE_TIMBRE_OPTIONS.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {DRONE_TIMBRE_OPTIONS.map(t => (
                     <button
-                      key={t}
-                      onClick={() => setDroneTimbre(t)}
-                      className={`px-2 py-1 rounded-lg border text-[11px] capitalize cursor-pointer ${
-                        droneTimbre === t ? 'pill-active' : 'border-slate-700 text-slate-400'
+                      key={t.id}
+                      onClick={() => setDroneTimbre(t.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                        droneTimbre === t.id ? 'pill-active' : 'border-slate-700 text-slate-300 hover:border-cyan-500/40'
                       }`}
                     >
-                      {t}
+                      {t.label}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Harmony</div>
-                <div className="flex flex-wrap gap-1">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Harmony</div>
+                <div className="flex flex-wrap gap-1.5">
                   {(['none', 'major', 'minor'] as const).map(th => (
                     <button
                       key={th}
                       onClick={() => setDroneThird(th)}
-                      className={`px-2 py-1 rounded-lg border text-[11px] capitalize cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] capitalize cursor-pointer ${
                         droneThird === th ? 'pill-active' : 'border-slate-700 text-slate-400'
                       }`}
                     >

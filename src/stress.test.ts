@@ -89,9 +89,9 @@ describe('SONIC.OS Full App Stress Tests', () => {
     }
   });
 
-  it('stress-tests all 144 scale combinations (12 roots x 12 scales) across 15 frets', () => {
+  it('stress-tests all 240 scale combinations (12 roots x 20 scales) across 15 frets', () => {
     const scaleKeys = Object.keys(SCALE_DEFINITIONS);
-    expect(scaleKeys.length).toBe(12);
+    expect(scaleKeys.length).toBe(20);
     for (let root = 0; root < 12; root++) {
       for (const sk of scaleKeys) {
         const s = getScaleNotes(root, sk, false);

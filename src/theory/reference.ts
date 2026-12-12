@@ -73,6 +73,51 @@ export const COMMON_PROGRESSIONS: ProgressionTemplate[] = [
     roman: 'i – VII – VI – V',
     degrees: [{ semi: 0, suffix: 'm' }, { semi: 10, suffix: '' }, { semi: 8, suffix: '' }, { semi: 7, suffix: '' }],
   },
+  {
+    id: 'canon',
+    name: 'Pachelbel Canon Sequence',
+    genre: 'Classical / Pop',
+    roman: 'I – V – vi – iii – IV – I – IV – V',
+    degrees: [
+      { semi: 0, suffix: '' }, { semi: 7, suffix: '' }, { semi: 9, suffix: 'm' }, { semi: 4, suffix: 'm' },
+      { semi: 5, suffix: '' }, { semi: 0, suffix: '' }, { semi: 5, suffix: '' }, { semi: 7, suffix: '' },
+    ],
+  },
+  {
+    id: 'royal-road',
+    name: 'Royal Road (J-Pop / Anime)',
+    genre: 'J-Pop / Emotional',
+    roman: 'IVmaj7 – V7 – iii7 – vi7',
+    degrees: [{ semi: 5, suffix: 'maj7' }, { semi: 7, suffix: '7' }, { semi: 4, suffix: 'm7' }, { semi: 9, suffix: 'm7' }],
+  },
+  {
+    id: 'neosoul-9',
+    name: 'Neo-Soul 9th Progression',
+    genre: 'Neo-Soul / R&B',
+    roman: 'ii9 – V13 – Imaj9 – VI7#9',
+    degrees: [{ semi: 2, suffix: 'm9' }, { semi: 7, suffix: '13' }, { semi: 0, suffix: 'maj9' }, { semi: 9, suffix: '7#9' }],
+  },
+  {
+    id: 'dorian-vamp',
+    name: 'Santana / Funk Dorian Vamp',
+    genre: 'Funk / Latin Rock',
+    roman: 'i7 – IV9',
+    degrees: [{ semi: 0, suffix: 'm7' }, { semi: 5, suffix: '9' }, { semi: 0, suffix: 'm7' }, { semi: 5, suffix: '9' }],
+  },
+  {
+    id: 'bossa-turn',
+    name: 'Bossa Nova Cafe Turnaround',
+    genre: 'Bossa Nova / Jazz',
+    roman: 'Imaj7 – II7 – ii7 – V7',
+    degrees: [{ semi: 0, suffix: 'maj7' }, { semi: 2, suffix: '7' }, { semi: 2, suffix: 'm7' }, { semi: 7, suffix: '7' }],
+  },
+  {
+    id: 'gospel-walk',
+    name: 'Gospel Chromatic Walk',
+    genre: 'Gospel / Soul',
+    roman: 'I – I7 – IV – iv',
+    degrees: [{ semi: 0, suffix: '' }, { semi: 0, suffix: '7' }, { semi: 5, suffix: '' }, { semi: 5, suffix: 'm' }],
+  },
 ];
 
 export function realizeProgression(template: ProgressionTemplate, rootPc: number): string[] {

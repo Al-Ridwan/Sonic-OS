@@ -15,6 +15,7 @@ import {
   Target,
   GraduationCap,
 } from 'lucide-react';
+import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
 import { AppProvider, useApp, type AppTab } from './context/AppContext';
@@ -51,7 +52,17 @@ const NAV_ITEMS: { id: AppTab; label: string; short: string; icon: React.FC<{ cl
 ];
 
 const AppShell: React.FC = () => {
-  const { activeTab, setActiveTab, instrument, setInstrument, metroRunning, droneOn, midiConnected } = useApp();
+  const {
+    activeTab,
+    setActiveTab,
+    instrument,
+    setInstrument,
+    soundVoice,
+    setSoundVoice,
+    metroRunning,
+    droneOn,
+    midiConnected,
+  } = useApp();
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
@@ -71,10 +82,10 @@ const AppShell: React.FC = () => {
           </span>
         </div>
 
-        {/* Synced Instrument Mode Toggle */}
-        <div className="glass-subtle rounded-xl p-2">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 mb-1.5 px-1">
-            <span>Instrument Mode</span>
+        {/* Synced Instrument Mode & Global Sound Voice */}
+        <div className="glass-subtle rounded-xl p-2 space-y-2">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 px-1">
+            <span>View Mode</span>
             <span className="font-mono text-cyan-400">Ctrl+K</span>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -94,6 +105,22 @@ const AppShell: React.FC = () => {
             >
               Piano
             </button>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1 px-1">
+              Playback Sound ({SOUND_VOICE_OPTIONS.length})
+            </div>
+            <select
+              value={soundVoice}
+              onChange={e => setSoundVoice(e.target.value as SoundVoice)}
+              className="w-full bg-[#060912] border border-cyan-500/30 rounded-lg px-2 py-1.5 text-xs text-cyan-200 outline-none"
+            >
+              {SOUND_VOICE_OPTIONS.map(opt => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

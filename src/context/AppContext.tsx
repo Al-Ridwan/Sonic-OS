@@ -7,7 +7,12 @@ import {
   type PolyrhythmMode,
   type Subdivision,
 } from '../audio/metronome';
-import { playSingleNote, type InstrumentMode } from '../audio/synth';
+import {
+  playSingleNote,
+  setGlobalSoundVoice,
+  type InstrumentMode,
+  type SoundVoice,
+} from '../audio/synth';
 import {
   connectGlobalWebMidi,
   type MidiHubConnection,
@@ -58,6 +63,8 @@ interface AppContextValue {
   store: AppStore;
   instrument: InstrumentMode;
   setInstrument: (mode: InstrumentMode) => void;
+  soundVoice: SoundVoice;
+  setSoundVoice: (v: SoundVoice) => void;
   preferFlats: boolean;
   setPreferFlats: (v: boolean) => void;
   a4Hz: number;
@@ -129,6 +136,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [store, setStore] = useState<AppStore>(() => loadStore());
+  const [soundVoice, setSoundVoiceState] = useState<SoundVoice>(() =>
+    loadStore().preferences.instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar'
+  );
   const [activeTab, setActiveTab] = useState<AppTab>('tuner');
   const [beatsPerBar, setBeatsPerBarState] = useState(4);
   const [subdivision, setSubdivisionState] = useState<Subdivision>(1);
@@ -268,8 +278,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [selectedMidiOutputId]
   );
 
+  useEffect(() => {
+    setGlobalSoundVoice(soundVoice);
+  }, [soundVoice]);
+
+  const setSoundVoice = useCallback((v: SoundVoice) => {
+    setSoundVoiceState(v);
+  }, []);
+
   const setInstrument = useCallback((instrument: InstrumentMode) => {
     setStore(prev => ({ ...prev, preferences: { ...prev.preferences, instrument } }));
+    setSoundVoiceState(instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar');
   }, []);
 
   const setPreferFlats = useCallback((preferFlats: boolean) => {
@@ -438,6 +457,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         store,
         instrument: store.preferences.instrument,
         setInstrument,
+        soundVoice,
+        setSoundVoice,
         preferFlats: store.preferences.preferFlats,
         setPreferFlats,
         a4Hz: store.preferences.a4Hz,

@@ -1,10 +1,34 @@
 import { midiToFreq } from '../theory/notes';
 import { getAudioContext } from './context';
 
-export type DroneTimbre = 'tanpura' | 'pad' | 'organ' | 'cello';
+export type DroneTimbre =
+  | 'pad'
+  | 'tanpura'
+  | 'organ'
+  | 'cello'
+  | 'guitar'
+  | 'piano'
+  | 'rhodes'
+  | 'strings'
+  | 'flute'
+  | 'bass';
+
+export const DRONE_TIMBRE_OPTIONS: { id: DroneTimbre; label: string }[] = [
+  { id: 'pad', label: 'Warm Pad' },
+  { id: 'guitar', label: 'Guitar' },
+  { id: 'piano', label: 'Piano' },
+  { id: 'rhodes', label: 'E-Piano' },
+  { id: 'strings', label: 'Strings' },
+  { id: 'organ', label: 'Organ' },
+  { id: 'cello', label: 'Cello' },
+  { id: 'tanpura', label: 'Tanpura' },
+  { id: 'flute', label: 'Flute' },
+  { id: 'bass', label: 'Synth Bass' },
+];
 
 export class DroneEngine {
   private oscs: OscillatorNode[] = [];
+  private lfo: OscillatorNode | null = null;
   private masterGain: GainNode | null = null;
   private running = false;
   private rootPc = 0;
@@ -26,7 +50,8 @@ export class DroneEngine {
 
     const ctx = getAudioContext();
     const t0 = ctx.currentTime;
-    const rootMidi = 36 + ((rootPc % 12) + 12) % 12;
+    const baseOct = timbre === 'flute' ? 60 : timbre === 'bass' ? 24 : timbre === 'piano' || timbre === 'rhodes' || timbre === 'guitar' ? 48 : 36;
+    const rootMidi = baseOct + ((rootPc % 12) + 12) % 12;
 
     const intervals = [0, 7, 12];
     if (includeThird === 'major') intervals.push(16);
@@ -34,40 +59,79 @@ export class DroneEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(
-      timbre === 'tanpura' ? 1400 : timbre === 'cello' ? 920 : timbre === 'organ' ? 1800 : 720,
-      t0
-    );
+    const cutoffMap: Record<DroneTimbre, number> = {
+      pad: 720,
+      tanpura: 1550,
+      organ: 1900,
+      cello: 920,
+      guitar: 1350,
+      piano: 1650,
+      rhodes: 1200,
+      strings: 1450,
+      flute: 2100,
+      bass: 420,
+    };
+    filter.frequency.setValueAtTime(cutoffMap[timbre], t0);
 
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.0001, t0);
-    master.gain.exponentialRampToValueAtTime(Math.max(0.01, volume * 0.34), t0 + 0.55);
+    master.gain.exponentialRampToValueAtTime(Math.max(0.01, volume * 0.34), t0 + 0.5);
     filter.connect(master).connect(ctx.destination);
+
+    // Subtle LFO tremolo/shimmer for Rhodes, Guitar, Piano, and Strings
+    let lfo: OscillatorNode | null = null;
+    if (timbre === 'rhodes' || timbre === 'guitar' || timbre === 'piano' || timbre === 'strings') {
+      lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(
+        timbre === 'rhodes' ? 4.2 : timbre === 'guitar' ? 0.65 : timbre === 'piano' ? 0.5 : 0.85,
+        t0
+      );
+      lfoGain.gain.setValueAtTime(timbre === 'rhodes' ? 180 : 120, t0);
+      lfo.connect(lfoGain).connect(filter.frequency);
+      lfo.start(t0);
+    }
 
     const oscs: OscillatorNode[] = [];
     intervals.forEach((iv, idx) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type =
-        timbre === 'tanpura'
-          ? 'sawtooth'
-          : timbre === 'cello'
-            ? 'sawtooth'
-            : timbre === 'organ'
-              ? 'triangle'
-              : idx === 0
-                ? 'sawtooth'
-                : 'triangle';
-      const detuneCents = timbre === 'pad' ? (idx % 2 === 0 ? -4 : 4) : 0;
-      o.frequency.setValueAtTime(midiToFreq(rootMidi + iv), t0);
-      o.detune.setValueAtTime(detuneCents, t0);
-      g.gain.value = idx === 0 ? 0.5 : idx === 1 ? 0.28 : 0.18;
-      o.connect(g).connect(filter);
-      o.start(t0);
-      oscs.push(o);
+      const freq = midiToFreq(rootMidi + iv);
+      const waveMap: Record<DroneTimbre, OscillatorType> = {
+        pad: idx === 0 ? 'sawtooth' : 'triangle',
+        tanpura: 'sawtooth',
+        organ: 'triangle',
+        cello: 'sawtooth',
+        guitar: idx === 0 ? 'sawtooth' : 'triangle',
+        piano: idx === 0 ? 'triangle' : 'sine',
+        rhodes: 'sine',
+        strings: 'sawtooth',
+        flute: 'sine',
+        bass: idx === 0 ? 'sawtooth' : 'sine',
+      };
+
+      const detuneList =
+        timbre === 'strings' || timbre === 'pad'
+          ? [-6, 6]
+          : timbre === 'guitar' || timbre === 'piano'
+            ? [-2.5, 2.5]
+            : [0];
+
+      detuneList.forEach(detune => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = waveMap[timbre];
+        o.frequency.setValueAtTime(freq, t0);
+        o.detune.setValueAtTime(detune, t0);
+        const baseGain = idx === 0 ? 0.45 : idx === 1 ? 0.24 : 0.16;
+        g.gain.value = baseGain / detuneList.length;
+        o.connect(g).connect(filter);
+        o.start(t0);
+        oscs.push(o);
+      });
     });
 
     this.oscs = oscs;
+    this.lfo = lfo;
     this.masterGain = master;
     this.running = true;
   }
@@ -97,10 +161,12 @@ export class DroneEngine {
       }
       const stopAt = t + 0.32;
       this.oscs.forEach(o => o.stop(stopAt));
+      this.lfo?.stop(stopAt);
     } catch {
       // ignore
     }
     this.oscs = [];
+    this.lfo = null;
     this.masterGain = null;
     this.running = false;
   }
