@@ -137,6 +137,21 @@ export const SongbookView: React.FC = () => {
   };
 
   const renderSheetLine = (line: string, idx: number) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return <div key={idx} className="h-3" />;
+    }
+    const sectionMatch = trimmed.match(/^---\s*(.+?)\s*---$/);
+    if (sectionMatch) {
+      return (
+        <div
+          key={idx}
+          className={`${stageMode ? 'text-sm mt-5 mb-1.5' : 'text-[11px] mt-4 mb-1'} font-bold uppercase tracking-widest text-fuchsia-300 border-b border-fuchsia-500/25 pb-0.5`}
+        >
+          {sectionMatch[1]}
+        </div>
+      );
+    }
     const parts = line.split(/(\[[^\]]+\])/g);
     return (
       <div
