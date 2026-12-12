@@ -10,6 +10,8 @@ import {
   Sparkles,
   GraduationCap,
   CheckCircle2,
+  Award,
+  Lightbulb,
 } from 'lucide-react';
 import { playChordAudio, playSingleNote } from '../../audio/synth';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
@@ -18,174 +20,26 @@ import { identifyChords } from '../../theory/chords';
 import { downloadMidiFile, type MidiChordEvent } from '../../theory/midiExport';
 import { parseMidiFileBytes } from '../../theory/midiImport';
 import { mod12, pitchClassToName } from '../../theory/notes';
+import {
+  PIANO_CURRICULUM,
+  PRO_SECRETS,
+  TIER_META,
+  type CurriculumTier,
+  type LessonStep,
+  type PianoLesson,
+} from '../../theory/pianoCurriculum';
 
-interface LessonStep {
-  midiNotes: number[]; // single note or chord
-  fingers: number[];   // 1 = Thumb .. 5 = Pinky
-  label: string;
-  beats: number;
+const COMPLETED_KEY = 'sonic-os-piano-mastery-v1';
+
+function loadCompletedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(COMPLETED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
-
-interface PianoLesson {
-  id: string;
-  title: string;
-  level: 'Beginner' | 'Easy' | 'Intermediate';
-  tip: string;
-  bpm: number;
-  steps: LessonStep[];
-}
-
-const BUILTIN_LESSONS: PianoLesson[] = [
-  {
-    id: 'lesson-1',
-    title: '1. Middle C Five-Finger Warmup',
-    level: 'Beginner',
-    tip: 'Place Right-Hand Thumb (1) on Middle C (C4), then 2=D, 3=E, 4=F, 5=G. Wait Mode pauses until you press the glowing emerald key!',
-    bpm: 80,
-    steps: [
-      { midiNotes: [60], fingers: [1], label: 'C4 (Thumb)', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4 (Index)', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4 (Middle)', beats: 1 },
-      { midiNotes: [65], fingers: [4], label: 'F4 (Ring)', beats: 1 },
-      { midiNotes: [67], fingers: [5], label: 'G4 (Pinky)', beats: 1 },
-      { midiNotes: [65], fingers: [4], label: 'F4 (Ring)', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4 (Middle)', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4 (Index)', beats: 1 },
-      { midiNotes: [60], fingers: [1], label: 'C4 (Thumb)', beats: 2 },
-    ],
-  },
-  {
-    id: 'lesson-2',
-    title: '2. Ode to Joy (Beethoven)',
-    level: 'Beginner',
-    tip: 'Keep your right hand resting on C4–G4. Every single note in this famous melody uses just 5 fingers!',
-    bpm: 96,
-    steps: [
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1 },
-      { midiNotes: [65], fingers: [4], label: 'F4', beats: 1 },
-      { midiNotes: [67], fingers: [5], label: 'G4', beats: 1 },
-      { midiNotes: [67], fingers: [5], label: 'G4', beats: 1 },
-      { midiNotes: [65], fingers: [4], label: 'F4', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 1 },
-      { midiNotes: [60], fingers: [1], label: 'C4', beats: 1 },
-      { midiNotes: [60], fingers: [1], label: 'C4', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1.5 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 0.5 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 2 },
-    ],
-  },
-  {
-    id: 'lesson-3',
-    title: '3. First 4 Pop Chords (C – G – Am – F)',
-    level: 'Easy',
-    tip: 'Press all 3 keys of each glowing chord together using fingers 1 (Thumb), 3 (Middle), and 5 (Pinky)!',
-    bpm: 84,
-    steps: [
-      { midiNotes: [60, 64, 67], fingers: [1, 3, 5], label: 'C Major (C-E-G)', beats: 4 },
-      { midiNotes: [55, 59, 62], fingers: [1, 3, 5], label: 'G Major (G-B-D)', beats: 4 },
-      { midiNotes: [57, 60, 64], fingers: [1, 3, 5], label: 'A Minor (A-C-E)', beats: 4 },
-      { midiNotes: [53, 57, 60], fingers: [1, 3, 5], label: 'F Major (F-A-C)', beats: 4 },
-      { midiNotes: [60, 64, 67], fingers: [1, 3, 5], label: 'C Major (Resolve)', beats: 4 },
-    ],
-  },
-  {
-    id: 'lesson-4',
-    title: '4. Für Elise Opening Motif',
-    level: 'Easy',
-    tip: 'Use fingers 5 and 4 to alternate smoothly between E5 and D#5, then land on A4.',
-    bpm: 92,
-    steps: [
-      { midiNotes: [76], fingers: [5], label: 'E5', beats: 0.5 },
-      { midiNotes: [75], fingers: [4], label: 'D#5', beats: 0.5 },
-      { midiNotes: [76], fingers: [5], label: 'E5', beats: 0.5 },
-      { midiNotes: [75], fingers: [4], label: 'D#5', beats: 0.5 },
-      { midiNotes: [76], fingers: [5], label: 'E5', beats: 0.5 },
-      { midiNotes: [71], fingers: [2], label: 'B4', beats: 0.5 },
-      { midiNotes: [74], fingers: [4], label: 'D5', beats: 0.5 },
-      { midiNotes: [72], fingers: [3], label: 'C5', beats: 0.5 },
-      { midiNotes: [69], fingers: [1], label: 'A4', beats: 2 },
-    ],
-  },
-  {
-    id: 'lesson-5',
-    title: '5. Lush Neo-Soul Arpeggio (Cmaj9 → Am9)',
-    level: 'Intermediate',
-    tip: 'Roll smoothly from bottom to top — try holding your Sustain Pedal (CC64) if you have one!',
-    bpm: 78,
-    steps: [
-      { midiNotes: [48], fingers: [5], label: 'C3', beats: 0.5 },
-      { midiNotes: [55], fingers: [2], label: 'G3', beats: 0.5 },
-      { midiNotes: [59], fingers: [1], label: 'B3', beats: 0.5 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 0.5 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 1 },
-      { midiNotes: [57], fingers: [1], label: 'A3', beats: 0.5 },
-      { midiNotes: [60], fingers: [2], label: 'C4', beats: 0.5 },
-      { midiNotes: [64], fingers: [3], label: 'E4', beats: 0.5 },
-      { midiNotes: [67], fingers: [4], label: 'G4', beats: 0.5 },
-      { midiNotes: [71], fingers: [5], label: 'B4', beats: 1.5 },
-    ],
-  },
-  {
-    id: 'lesson-6',
-    title: '6. Twinkle Twinkle Little Star',
-    level: 'Beginner',
-    tip: 'Great practice for jumping cleanly from C4 (Thumb) up to G4 (Pinky) and A4!',
-    bpm: 92,
-    steps: [
-      { midiNotes: [60], fingers: [1], label: 'C4', beats: 1 },
-      { midiNotes: [60], fingers: [1], label: 'C4', beats: 1 },
-      { midiNotes: [67], fingers: [4], label: 'G4', beats: 1 },
-      { midiNotes: [67], fingers: [4], label: 'G4', beats: 1 },
-      { midiNotes: [69], fingers: [5], label: 'A4', beats: 1 },
-      { midiNotes: [69], fingers: [5], label: 'A4', beats: 1 },
-      { midiNotes: [67], fingers: [4], label: 'G4', beats: 2 },
-      { midiNotes: [65], fingers: [3], label: 'F4', beats: 1 },
-      { midiNotes: [65], fingers: [3], label: 'F4', beats: 1 },
-      { midiNotes: [64], fingers: [2], label: 'E4', beats: 1 },
-      { midiNotes: [64], fingers: [2], label: 'E4', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 1 },
-      { midiNotes: [62], fingers: [2], label: 'D4', beats: 1 },
-      { midiNotes: [60], fingers: [1], label: 'C4', beats: 2 },
-    ],
-  },
-  {
-    id: 'lesson-7',
-    title: '7. Canon in D Chord Progression',
-    level: 'Easy',
-    tip: 'One of the most famous chord progressions in history — press each 3-note triad cleanly together!',
-    bpm: 76,
-    steps: [
-      { midiNotes: [62, 66, 69], fingers: [1, 3, 5], label: 'D Major', beats: 4 },
-      { midiNotes: [57, 61, 64], fingers: [1, 3, 5], label: 'A Major', beats: 4 },
-      { midiNotes: [59, 62, 66], fingers: [1, 3, 5], label: 'B Minor', beats: 4 },
-      { midiNotes: [54, 57, 61], fingers: [1, 3, 5], label: 'F# Minor', beats: 4 },
-      { midiNotes: [55, 59, 62], fingers: [1, 3, 5], label: 'G Major', beats: 4 },
-      { midiNotes: [62, 66, 69], fingers: [1, 3, 5], label: 'D Major', beats: 4 },
-      { midiNotes: [55, 59, 62], fingers: [1, 3, 5], label: 'G Major', beats: 4 },
-      { midiNotes: [57, 61, 64], fingers: [1, 3, 5], label: 'A Major', beats: 4 },
-    ],
-  },
-  {
-    id: 'lesson-8',
-    title: '8. A Minor Blues Riff',
-    level: 'Intermediate',
-    tip: 'Feel the blues note (Eb5 / D#5) sliding cleanly between D5 and E5!',
-    bpm: 96,
-    steps: [
-      { midiNotes: [57], fingers: [1], label: 'A3', beats: 1 },
-      { midiNotes: [60], fingers: [2], label: 'C4', beats: 1 },
-      { midiNotes: [62], fingers: [3], label: 'D4', beats: 1 },
-      { midiNotes: [63], fingers: [4], label: 'Eb4 (Blue Note)', beats: 1 },
-      { midiNotes: [64], fingers: [5], label: 'E4', beats: 1 },
-      { midiNotes: [67], fingers: [5], label: 'G4', beats: 1 },
-      { midiNotes: [69], fingers: [5], label: 'A4', beats: 2 },
-    ],
-  },
-];
 
 function midiNoteLabel(midi: number): string {
   return `${pitchClassToName(mod12(midi), false)}${Math.floor(midi / 12) - 1}`;
@@ -210,8 +64,10 @@ export const PianoCoachView: React.FC = () => {
   } = useApp();
 
   const [mode, setMode] = useState<'coach' | 'freeplay'>('coach');
-  const [lessons, setLessons] = useState<PianoLesson[]>(BUILTIN_LESSONS);
-  const [lessonId, setLessonId] = useState(BUILTIN_LESSONS[0].id);
+  const [selectedTier, setSelectedTier] = useState<CurriculumTier | 'all'>(1);
+  const [lessons, setLessons] = useState<PianoLesson[]>(PIANO_CURRICULUM);
+  const [lessonId, setLessonId] = useState(PIANO_CURRICULUM[0].id);
+  const [completedIds, setCompletedIds] = useState<string[]>(() => loadCompletedIds());
   const [stepIdx, setStepIdx] = useState(0);
   const [hits, setHits] = useState(0);
   const [completed, setCompleted] = useState(false);
@@ -232,38 +88,49 @@ export const PianoCoachView: React.FC = () => {
   const demoTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const activeLesson = lessons.find(l => l.id === lessonId) ?? lessons[0];
-  const currentStep = activeLesson.steps[stepIdx];
+  useEffect(() => {
+    try {
+      localStorage.setItem(COMPLETED_KEY, JSON.stringify(completedIds));
+    } catch {
+      // ignore
+    }
+  }, [completedIds]);
 
-  // Combine hardware MIDI notes + on-screen clicked notes
+  const tierLessons = useMemo(
+    () => (selectedTier === 'all' ? lessons : lessons.filter(l => l.tier === selectedTier)),
+    [lessons, selectedTier]
+  );
+
+  const activeLesson = lessons.find(l => l.id === lessonId) ?? tierLessons[0] ?? lessons[0];
+  const currentStep = activeLesson.steps[stepIdx];
+  const proSecret = activeLesson.proSecret ?? PRO_SECRETS[activeLesson.id];
+
   const combinedPlayed = useMemo(
     () => Array.from(new Set([...activeMidiNotes, ...clickedNotes])).sort((a, b) => a - b),
     [activeMidiNotes, clickedNotes]
   );
 
-  // Live chord recognition in Free Play mode
   const liveChordMatches = useMemo(() => {
     if (combinedPlayed.length < 2) return [];
     const pcs = combinedPlayed.map(mod12);
     return identifyChords(pcs, mod12(combinedPlayed[0]), false);
   }, [combinedPlayed]);
 
-  // Wait-Mode Coach: advance when all target MIDI notes in currentStep are pressed!
+  // Wait-Mode Coach: advance when all target MIDI notes in currentStep are pressed
   useEffect(() => {
     if (mode !== 'coach' || completed || !currentStep) return;
-    const allHit = currentStep.midiNotes.every(target =>
-      combinedPlayed.includes(target)
-    );
+    const allHit = currentStep.midiNotes.every(target => combinedPlayed.includes(target));
     if (allHit) {
       setHits(h => h + 1);
       if (stepIdx + 1 >= activeLesson.steps.length) {
         setCompleted(true);
+        setCompletedIds(prev => (prev.includes(activeLesson.id) ? prev : [...prev, activeLesson.id]));
       } else {
         setStepIdx(s => s + 1);
       }
       setClickedNotes([]);
     }
-  }, [combinedPlayed, mode, completed, currentStep, stepIdx, activeLesson.steps.length]);
+  }, [combinedPlayed, mode, completed, currentStep, stepIdx, activeLesson]);
 
   // Capture live MIDI events into Recorder when recording
   useEffect(() => {
@@ -284,6 +151,13 @@ export const PianoCoachView: React.FC = () => {
   useEffect(() => {
     return () => stopDemo();
   }, []);
+
+  const selectLesson = (id: string) => {
+    stopDemo();
+    setLessonId(id);
+    setStepIdx(0);
+    setCompleted(false);
+  };
 
   const playDemo = () => {
     stopDemo();
@@ -320,7 +194,7 @@ export const PianoCoachView: React.FC = () => {
     setClickedNotes(prev => (prev.includes(midi) ? prev.filter(m => m !== midi) : [...prev, midi]));
     window.setTimeout(() => {
       setClickedNotes(prev => prev.filter(m => m !== midi));
-    }, 550);
+    }, 650);
   };
 
   const handleImportMidiFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -334,17 +208,17 @@ export const PianoCoachView: React.FC = () => {
         setImportMsg('Could not read notes from that .mid file.');
         return;
       }
-      // Group simultaneous notes (within 0.15 beats) into playable coach steps
       const grouped: LessonStep[] = [];
       for (const n of parsed.notes.slice(0, 120)) {
         const last = grouped[grouped.length - 1];
         if (last && Math.abs(n.startBeat - (grouped.length - 1) * 0.5) < 0.01 && last.midiNotes.length < 4) {
           last.midiNotes.push(n.midi);
+          last.fingers.push('R1');
           last.label = last.midiNotes.map(midiNoteLabel).join(' + ');
         } else {
           grouped.push({
             midiNotes: [n.midi],
-            fingers: [1],
+            fingers: ['R1'],
             label: midiNoteLabel(n.midi),
             beats: Math.min(4, Math.max(0.5, n.durationBeats)),
           });
@@ -352,16 +226,20 @@ export const PianoCoachView: React.FC = () => {
       }
       const customLesson: PianoLesson = {
         id: `mid-${Date.now()}`,
+        tier: 6,
+        tierName: 'Custom MIDI Import',
+        gradeRef: 'Custom .MID',
         title: `Imported: ${file.name}`,
-        level: 'Intermediate',
-        tip: `Loaded ${parsed.notes.length} notes at ${parsed.bpm} BPM from ${file.name}. Play along in Wait Mode!`,
+        hands: 'Both Hands',
+        techniqueFocus: 'Custom repertoire practice',
+        tip: `Loaded ${parsed.notes.length} notes at ${parsed.bpm} BPM from ${file.name}. Practice in Wait Mode!`,
+        proSecret: 'Break any custom song into 4-bar chunks and master each hand slowly before combining both hands.',
         bpm: parsed.bpm,
         steps: grouped.slice(0, 64),
       };
       setLessons(prev => [customLesson, ...prev]);
-      setLessonId(customLesson.id);
-      setStepIdx(0);
-      setCompleted(false);
+      setSelectedTier('all');
+      selectLesson(customLesson.id);
       setExtractedChords(parsed.extractedChords);
       setImportMsg(
         `Imported "${file.name}" (${parsed.notes.length} notes @ ${parsed.bpm} BPM${
@@ -379,13 +257,14 @@ export const PianoCoachView: React.FC = () => {
     downloadMidiFile(events, bpm, `sonic-os-midi-recording-${bpm}bpm.mid`);
   };
 
-  // Highlight target notes (Coach) or played notes (Free Play)
   const highlightedNotes =
     mode === 'coach' && !completed && currentStep
       ? Array.from(new Set([...currentStep.midiNotes, ...combinedPlayed]))
       : combinedPlayed;
 
   const upcomingSteps = activeLesson.steps.slice(stepIdx, stepIdx + 6);
+  const coreCompleted = PIANO_CURRICULUM.filter(l => completedIds.includes(l.id)).length;
+  const masteryPct = Math.round((coreCompleted / PIANO_CURRICULUM.length) * 100);
 
   return (
     <div className="space-y-4">
@@ -394,10 +273,10 @@ export const PianoCoachView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold tracking-wide text-white flex items-center gap-2">
             <GraduationCap className="w-5 h-5 text-cyan-400" />
-            Piano Coach &amp; Global MIDI Studio
+            Piano Mastery Conservatory &amp; Global MIDI Studio
           </h1>
           <p className="text-xs text-slate-400">
-            Beginner Wait-Mode Piano Coach on a full 88-key board &bull; plug in any USB/Bluetooth MIDI keyboard or tap keys on screen
+            6-Tier ABRSM + Berklee curriculum (24 interactive two-hand lessons) with Pro Musician Secrets on a full 88-key board
           </p>
         </div>
 
@@ -411,9 +290,7 @@ export const PianoCoachView: React.FC = () => {
             }`}
           >
             <Usb className="w-3.5 h-3.5" />
-            {midiConnected
-              ? `MIDI Live (${midiInputs.length || 0} in)`
-              : 'Connect Global MIDI'}
+            {midiConnected ? `MIDI Live (${midiInputs.length || 0} in)` : 'Connect Global MIDI'}
           </button>
 
           {midiOutputs.length > 0 && (
@@ -421,7 +298,6 @@ export const PianoCoachView: React.FC = () => {
               value={selectedMidiOutputId}
               onChange={e => setSelectedMidiOutputId(e.target.value)}
               className="bg-[#0d1426] border border-fuchsia-500/40 rounded-xl px-2.5 py-2 text-xs text-fuchsia-200"
-              title="Route MIDI Out to external DAW or synth"
             >
               <option value="">MIDI Out: Internal Synth</option>
               {midiOutputs.map(o => (
@@ -448,6 +324,27 @@ export const PianoCoachView: React.FC = () => {
         </div>
       </div>
 
+      {/* Mastery Progress Bar */}
+      <div className="glass rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Award className="w-5 h-5 text-amber-300" />
+          <div>
+            <div className="text-xs font-semibold text-white">
+              Conservatory Mastery Progress: <span className="font-mono neon-emerald">{coreCompleted} / {PIANO_CURRICULUM.length} Lessons ({masteryPct}%)</span>
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Complete lessons in Wait Mode using your MIDI keyboard (or screen) to unlock your mastery roadmap
+            </div>
+          </div>
+        </div>
+        <div className="w-full sm:w-52 h-2.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+          <div
+            className="h-full bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-emerald-400 transition-all duration-300"
+            style={{ width: `${masteryPct}%` }}
+          />
+        </div>
+      </div>
+
       {midiError && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
           {midiError}
@@ -468,7 +365,7 @@ export const PianoCoachView: React.FC = () => {
         </div>
       )}
 
-      {/* Mode Tabs */}
+      {/* Mode Switch + Keyboard Size */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="glass-subtle rounded-xl p-1 flex gap-1">
           <button
@@ -477,7 +374,7 @@ export const PianoCoachView: React.FC = () => {
               mode === 'coach' ? 'pill-active border' : 'text-slate-400'
             }`}
           >
-            Beginner Piano Coach (Wait Mode)
+            6-Tier Conservatory Curriculum
           </button>
           <button
             onClick={() => setMode('freeplay')}
@@ -512,108 +409,197 @@ export const PianoCoachView: React.FC = () => {
       </div>
 
       {mode === 'coach' ? (
-        <div className="glass rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <select
-              value={lessonId}
-              onChange={e => {
-                stopDemo();
-                setLessonId(e.target.value);
-                setStepIdx(0);
-                setCompleted(false);
-              }}
-              className="bg-[#070b16] border border-cyan-500/40 rounded-xl px-3 py-2 text-xs font-semibold text-cyan-100"
-            >
-              {lessons.map(l => (
-                <option key={l.id} value={l.id}>
-                  [{l.level}] {l.title}
-                </option>
+        <div className="space-y-4">
+          {/* 6-Tier Selector */}
+          <div className="glass rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex flex-wrap gap-1.5">
+              {([1, 2, 3, 4, 5, 6] as CurriculumTier[]).map(t => (
+                <button
+                  key={t}
+                  onClick={() => {
+                    setSelectedTier(t);
+                    const first = lessons.find(l => l.tier === t);
+                    if (first) selectLesson(first.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                    selectedTier === t
+                      ? 'pill-active'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-cyan-500/40'
+                  }`}
+                >
+                  {TIER_META[t].name}
+                </button>
               ))}
-            </select>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={demoPlaying ? stopDemo : playDemo}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                  demoPlaying
-                    ? 'bg-rose-500/20 border border-rose-400/60 text-rose-200'
-                    : 'btn-neon'
-                }`}
-              >
-                {demoPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                {demoPlaying ? 'Stop Demo' : 'Watch & Hear Demo'}
-              </button>
-
-              <button
-                onClick={() => {
-                  stopDemo();
-                  setStepIdx(0);
-                  setCompleted(false);
-                }}
-                className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Restart
-              </button>
             </div>
-          </div>
 
-          <div className="glass-subtle rounded-xl p-3 text-xs text-slate-300">
-            <span className="text-cyan-300 font-semibold">Coach Tip: </span>
-            {activeLesson.tip}
-          </div>
-
-          {/* Falling / Upcoming Notes Queue */}
-          {completed ? (
-            <div className="rounded-2xl border border-emerald-400/50 bg-emerald-500/15 p-5 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-              <div className="text-lg font-bold neon-emerald">Lesson Complete! ({hits} notes nailed)</div>
-              <button
-                onClick={() => {
-                  setStepIdx(0);
-                  setCompleted(false);
-                }}
-                className="btn-neon px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                Play Again
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-mono">
-                <span className="text-emerald-300">
-                  NOW PLAY: {currentStep?.label} — Finger{' '}
-                  {currentStep?.fingers.join(' + ')}
-                </span>
-                <span className="text-slate-400">
-                  Step {stepIdx + 1} / {activeLesson.steps.length}
-                </span>
+            {selectedTier !== 'all' && (
+              <div className="text-[11px] text-slate-400 px-1">
+                {TIER_META[selectedTier].subtitle}
               </div>
+            )}
 
-              {/* Synthesia-style falling note cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-                {upcomingSteps.map((st, idx) => (
-                  <div
-                    key={stepIdx + idx}
-                    className={`rounded-xl p-2.5 border text-center transition ${
-                      idx === 0
-                        ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_16px_rgba(0,255,157,0.3)] scale-[1.03]'
-                        : 'border-slate-800 bg-[#080d1a] opacity-70'
+            {/* Lessons inside Tier */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {tierLessons.map(l => {
+                const isDone = completedIds.includes(l.id);
+                const isSel = l.id === activeLesson.id;
+                return (
+                  <button
+                    key={l.id}
+                    onClick={() => selectLesson(l.id)}
+                    className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
+                      isSel
+                        ? 'border-cyan-400 bg-cyan-500/15'
+                        : 'border-slate-800 bg-[#080d1a] hover:border-cyan-500/40'
                     }`}
                   >
-                    <div className="text-[10px] font-mono text-fuchsia-300">
-                      {idx === 0 ? 'PLAY NOW' : `Next +${idx}`}
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
+                      <span className="text-fuchsia-300">{l.gradeRef} • {l.hands}</span>
+                      {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                     </div>
-                    <div className="text-sm font-black font-mono text-white mt-0.5 truncate">
-                      {st.midiNotes.map(midiNoteLabel).join(' ')}
+                    <div className="text-xs font-semibold text-white mt-0.5 line-clamp-1">
+                      {l.title}
                     </div>
-                    <div className="text-[10px] font-mono text-cyan-300 mt-0.5">
-                      Finger {st.fingers.join('+')}
-                    </div>
-                  </div>
-                ))}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Active Lesson Stage */}
+          <div className="glass rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-white">{activeLesson.title}</h2>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300">
+                    {activeLesson.hands}
+                  </span>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-fuchsia-500/15 border border-fuchsia-500/35 text-fuchsia-300">
+                    {activeLesson.gradeRef} • {activeLesson.bpm} BPM
+                  </span>
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  Focus: <span className="text-slate-200">{activeLesson.techniqueFocus}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={demoPlaying ? stopDemo : playDemo}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                    demoPlaying
+                      ? 'bg-rose-500/20 border border-rose-400/60 text-rose-200'
+                      : 'btn-neon'
+                  }`}
+                >
+                  {demoPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  {demoPlaying ? 'Stop Demo' : 'Watch & Hear Demo'}
+                </button>
+
+                <button
+                  onClick={() => {
+                    stopDemo();
+                    setStepIdx(0);
+                    setCompleted(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restart
+                </button>
               </div>
             </div>
-          )}
+
+            {/* Coach Tip + Pro Musician Secret */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="glass-subtle rounded-xl p-3 text-xs text-slate-300">
+                <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-bold mb-1">
+                  Lesson Technique Guide
+                </div>
+                {activeLesson.tip}
+              </div>
+
+              {proSecret && (
+                <div className="rounded-xl p-3 text-xs text-fuchsia-100 bg-fuchsia-500/10 border border-fuchsia-400/35">
+                  <div className="text-[10px] uppercase tracking-wider text-fuchsia-300 font-bold mb-1 flex items-center gap-1">
+                    <Lightbulb className="w-3.5 h-3.5" /> Pro Musician Secret
+                  </div>
+                  {proSecret}
+                </div>
+              )}
+            </div>
+
+            {/* Wait-Mode Queue */}
+            {completed ? (
+              <div className="rounded-2xl border border-emerald-400/50 bg-emerald-500/15 p-5 text-center space-y-2">
+                <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                <div className="text-lg font-bold neon-emerald">
+                  Lesson Mastered! ({hits} hits logged)
+                </div>
+                <div className="flex justify-center gap-2 pt-1">
+                  <button
+                    onClick={() => {
+                      setStepIdx(0);
+                      setCompleted(false);
+                    }}
+                    className="px-4 py-1.5 rounded-xl border border-slate-700 text-xs text-slate-200 cursor-pointer"
+                  >
+                    Replay Lesson
+                  </button>
+                  {(() => {
+                    const curIdx = lessons.findIndex(l => l.id === activeLesson.id);
+                    const nextLesson = lessons[curIdx + 1];
+                    if (!nextLesson) return null;
+                    return (
+                      <button
+                        onClick={() => {
+                          setSelectedTier(nextLesson.tier);
+                          selectLesson(nextLesson.id);
+                        }}
+                        className="btn-neon px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                      >
+                        Next Lesson: {nextLesson.title} →
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="text-emerald-300">
+                    WAIT MODE — PLAY: {currentStep?.label} ({currentStep?.fingers.join(' + ')})
+                  </span>
+                  <span className="text-slate-400">
+                    Step {stepIdx + 1} / {activeLesson.steps.length}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                  {upcomingSteps.map((st, idx) => (
+                    <div
+                      key={stepIdx + idx}
+                      className={`rounded-xl p-2.5 border text-center transition ${
+                        idx === 0
+                          ? 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_16px_rgba(0,255,157,0.3)] scale-[1.03]'
+                          : 'border-slate-800 bg-[#080d1a] opacity-70'
+                      }`}
+                    >
+                      <div className="text-[10px] font-mono text-fuchsia-300">
+                        {idx === 0 ? 'PLAY NOW' : `Next +${idx}`}
+                      </div>
+                      <div className="text-xs font-black font-mono text-white mt-0.5 truncate">
+                        {st.midiNotes.map(midiNoteLabel).join(' ')}
+                      </div>
+                      <div className="text-[10px] font-mono text-cyan-300 mt-0.5 truncate">
+                        {st.fingers.join('+')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         /* Live Free Play & MIDI Recorder */
