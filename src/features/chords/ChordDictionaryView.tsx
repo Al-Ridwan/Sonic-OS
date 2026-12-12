@@ -20,7 +20,7 @@ import { FLAT_NOTES, mod12, pitchClassToName, SHARP_NOTES } from '../../theory/n
 import { STANDARD_GUITAR_HIGH_TO_LOW } from '../../theory/scales';
 
 export const ChordDictionaryView: React.FC = () => {
-  const { instrument, preferFlats, setPreferFlats, selectedChord, openChord } = useApp();
+  const { instrument, preferFlats, setPreferFlats, selectedChord, openChord, activeMidiNotes } = useApp();
   const [subMode, setSubMode] = useState<'browse' | 'reverse'>('browse');
   const [category, setCategory] = useState<ChordCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,17 +84,16 @@ export const ChordDictionaryView: React.FC = () => {
     return catMatch && textMatch;
   });
 
-  // Reverse Chord Finder computed notes
+  // Reverse Chord Finder computed notes (combines tapped notes + live Global MIDI keys!)
   const reverseNotes = useMemo(() => {
     if (instrument === 'guitar') {
       const midis = revFrets
         .map((f, s) => (f !== null ? STANDARD_GUITAR_HIGH_TO_LOW[s] + f : null))
-        .filter((m): m is number => m !== null)
-        .sort((a, b) => a - b);
-      return midis;
+        .filter((m): m is number => m !== null);
+      return Array.from(new Set([...midis, ...activeMidiNotes])).sort((a, b) => a - b);
     }
-    return [...revPianoMidis].sort((a, b) => a - b);
-  }, [instrument, revFrets, revPianoMidis]);
+    return Array.from(new Set([...revPianoMidis, ...activeMidiNotes])).sort((a, b) => a - b);
+  }, [instrument, revFrets, revPianoMidis, activeMidiNotes]);
 
   const reverseMatches = useMemo(() => {
     if (reverseNotes.length < 2) return [];
@@ -392,11 +391,11 @@ export const ChordDictionaryView: React.FC = () => {
             />
           ) : (
             <PianoKeyboardSVG
-              activeMidiNotes={revPianoMidis}
+              activeMidiNotes={Array.from(new Set([...revPianoMidis, ...activeMidiNotes]))}
               interactive
               onToggleMidi={toggleRevMidi}
-              octaves={2}
-              startOctave={3}
+              startMidi={36}
+              endMidi={84}
               preferFlats={preferFlats}
             />
           )}

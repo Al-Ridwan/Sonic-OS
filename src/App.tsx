@@ -13,6 +13,7 @@ import {
   Layers,
   Gauge,
   Target,
+  GraduationCap,
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
@@ -21,6 +22,7 @@ import { ChordDictionaryView } from './features/chords/ChordDictionaryView';
 import { CircleView } from './features/circle/CircleView';
 import { LooperView } from './features/looper/LooperView';
 import { MetronomeView } from './features/metronome/MetronomeView';
+import { PianoCoachView } from './features/midi/PianoCoachView';
 import { PracticeView } from './features/practice/PracticeView';
 import { ReferenceView } from './features/reference/ReferenceView';
 import { ScaleDictionaryView } from './features/scales/ScaleDictionaryView';
@@ -41,14 +43,15 @@ const NAV_ITEMS: { id: AppTab; label: string; short: string; icon: React.FC<{ cl
   { id: 'looper', label: '4-Track Looper', short: 'Looper', icon: Disc },
   { id: 'songwriter', label: 'Songwriter & MIDI', short: 'Write', icon: Layers },
   { id: 'slowdowner', label: 'Audio Slowdowner', short: 'Slow', icon: Gauge },
-  { id: 'trainer', label: 'Note Trainer & MIDI', short: 'Train', icon: Target },
+  { id: 'midi', label: 'Learn Piano & MIDI', short: 'Learn', icon: GraduationCap },
+  { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
   { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
   { id: 'reference', label: 'Theory Guide', short: 'Theory', icon: BookMarked },
   { id: 'songbook', label: 'Songbook & Stage', short: 'Songs', icon: FileText },
 ];
 
 const AppShell: React.FC = () => {
-  const { activeTab, setActiveTab, instrument, setInstrument, metroRunning, droneOn } = useApp();
+  const { activeTab, setActiveTab, instrument, setInstrument, metroRunning, droneOn, midiConnected } = useApp();
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
@@ -118,6 +121,11 @@ const AppShell: React.FC = () => {
                 {item.id === 'practice' && droneOn && (
                   <span className="w-2 h-2 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#d078ff]" />
                 )}
+                {item.id === 'midi' && midiConnected && (
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                    MIDI
+                  </span>
+                )}
               </button>
             );
           })}
@@ -169,6 +177,7 @@ const AppShell: React.FC = () => {
         {activeTab === 'looper' && <LooperView />}
         {activeTab === 'songwriter' && <SongwriterView />}
         {activeTab === 'slowdowner' && <SlowdownerView />}
+        {activeTab === 'midi' && <PianoCoachView />}
         {activeTab === 'trainer' && <TrainerView />}
         {activeTab === 'practice' && <PracticeView />}
         {activeTab === 'reference' && <ReferenceView />}

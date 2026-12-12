@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { sharedDrone, type DroneTimbre } from '../audio/drone';
 import {
   sharedMetronome,
@@ -7,7 +7,13 @@ import {
   type PolyrhythmMode,
   type Subdivision,
 } from '../audio/metronome';
-import type { InstrumentMode } from '../audio/synth';
+import { playSingleNote, type InstrumentMode } from '../audio/synth';
+import {
+  connectGlobalWebMidi,
+  type MidiHubConnection,
+  type MidiNoteEvent,
+  type MidiOutputInfo,
+} from '../audio/webmidi';
 import {
   loadStore,
   restoreDefaultProgressions,
@@ -28,6 +34,7 @@ export type AppTab =
   | 'songwriter'
   | 'slowdowner'
   | 'trainer'
+  | 'midi'
   | 'practice'
   | 'reference'
   | 'songbook';
@@ -87,6 +94,19 @@ interface AppContextValue {
   setDroneTimbre: (t: DroneTimbre) => void;
   setDroneThird: (t: 'none' | 'major' | 'minor') => void;
   toggleDrone: () => void;
+  // Global Web MIDI Hub
+  midiConnected: boolean;
+  midiInputs: string[];
+  midiOutputs: MidiOutputInfo[];
+  selectedMidiOutputId: string;
+  setSelectedMidiOutputId: (id: string) => void;
+  activeMidiNotes: number[];
+  sustainDown: boolean;
+  lastMidiEvent: MidiNoteEvent | null;
+  midiError: string | null;
+  connectGlobalMidi: () => Promise<void>;
+  disconnectGlobalMidi: () => void;
+  sendChordToMidiOut: (midiNotes: number[], durationMs?: number) => void;
   // Cross-tool navigation targets
   selectedChord: { rootPc: number; qualityId: string };
   openChord: (rootPc: number, qualityId: string) => void;
@@ -139,6 +159,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [droneTimbre, setDroneTimbreState] = useState<DroneTimbre>('pad');
   const [droneThird, setDroneThirdState] = useState<'none' | 'major' | 'minor'>('none');
 
+  // Global Web MIDI Hub state
+  const [midiConnected, setMidiConnected] = useState(false);
+  const [midiInputs, setMidiInputs] = useState<string[]>([]);
+  const [midiOutputs, setMidiOutputs] = useState<MidiOutputInfo[]>([]);
+  const [selectedMidiOutputId, setSelectedMidiOutputId] = useState('');
+  const [activeMidiNotes, setActiveMidiNotes] = useState<number[]>([]);
+  const [sustainDown, setSustainDown] = useState(false);
+  const [lastMidiEvent, setLastMidiEvent] = useState<MidiNoteEvent | null>(null);
+  const [midiError, setMidiError] = useState<string | null>(null);
+  const midiConnRef = useRef<MidiHubConnection | null>(null);
+  const sustainRef = useRef(false);
+  const heldKeysRef = useRef<Set<number>>(new Set());
+  const instrumentRef = useRef(store.preferences.instrument);
+  instrumentRef.current = store.preferences.instrument;
+
   const [selectedChord, setSelectedChord] = useState({ rootPc: 0, qualityId: 'add9' });
   const [selectedScale, setSelectedScale] = useState({ rootPc: 0, scaleKey: 'Major' });
   const [transposerDraft, setTransposerDraft] = useState(
@@ -166,8 +201,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       sharedMetronome.stop();
       sharedDrone.stop();
+      midiConnRef.current?.disconnect();
     };
   }, []);
+
+  const connectGlobalMidi = useCallback(async () => {
+    setMidiError(null);
+    midiConnRef.current?.disconnect();
+    const res = await connectGlobalWebMidi(
+      ev => {
+        setLastMidiEvent(ev);
+        if (ev.type === 'on') {
+          heldKeysRef.current.add(ev.midi);
+          setActiveMidiNotes(prev => Array.from(new Set([...prev, ev.midi])).sort((a, b) => a - b));
+          playSingleNote(ev.midi, instrumentRef.current, 2.6, Math.max(0.06, (ev.velocity / 127) * 0.18));
+        } else {
+          heldKeysRef.current.delete(ev.midi);
+          if (!sustainRef.current) {
+            setActiveMidiNotes(prev => prev.filter(m => m !== ev.midi));
+          }
+        }
+      },
+      ctrl => {
+        if (ctrl.type === 'sustain') {
+          sustainRef.current = ctrl.down;
+          setSustainDown(ctrl.down);
+          if (!ctrl.down) {
+            setActiveMidiNotes(Array.from(heldKeysRef.current).sort((a, b) => a - b));
+          }
+        }
+      },
+      (inputs, outputs) => {
+        setMidiInputs(inputs);
+        setMidiOutputs(outputs);
+      }
+    );
+
+    if (res.ok) {
+      midiConnRef.current = res.connection;
+      setMidiConnected(true);
+      setMidiInputs(res.connection.inputNames);
+      setMidiOutputs(res.connection.outputs);
+    } else {
+      setMidiError(res.error);
+      setMidiConnected(false);
+    }
+  }, []);
+
+  const disconnectGlobalMidi = useCallback(() => {
+    midiConnRef.current?.disconnect();
+    midiConnRef.current = null;
+    heldKeysRef.current.clear();
+    setMidiConnected(false);
+    setMidiInputs([]);
+    setMidiOutputs([]);
+    setActiveMidiNotes([]);
+    setSustainDown(false);
+  }, []);
+
+  const sendChordToMidiOut = useCallback(
+    (midiNotes: number[], durationMs = 1800) => {
+      if (selectedMidiOutputId && midiConnRef.current) {
+        midiConnRef.current.sendChord(selectedMidiOutputId, midiNotes, durationMs);
+      }
+    },
+    [selectedMidiOutputId]
+  );
 
   const setInstrument = useCallback((instrument: InstrumentMode) => {
     setStore(prev => ({ ...prev, preferences: { ...prev.preferences, instrument } }));
@@ -374,6 +473,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setDroneTimbre,
         setDroneThird,
         toggleDrone,
+        midiConnected,
+        midiInputs,
+        midiOutputs,
+        selectedMidiOutputId,
+        setSelectedMidiOutputId,
+        activeMidiNotes,
+        sustainDown,
+        lastMidiEvent,
+        midiError,
+        connectGlobalMidi,
+        disconnectGlobalMidi,
+        sendChordToMidiOut,
         selectedChord,
         openChord,
         selectedScale,
