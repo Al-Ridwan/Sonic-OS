@@ -31,6 +31,7 @@ import {
 export type AppTab =
   | 'tuner'
   | 'chords'
+  | 'chordbook'
   | 'transposer'
   | 'circle'
   | 'scales'

@@ -14,11 +14,13 @@ import {
   Gauge,
   Target,
   GraduationCap,
+  BookHeart,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
 import { AppProvider, useApp, type AppTab } from './context/AppContext';
+import { ChordBookView } from './features/chordbook/ChordBookView';
 import { ChordDictionaryView } from './features/chords/ChordDictionaryView';
 import { CircleView } from './features/circle/CircleView';
 import { LooperView } from './features/looper/LooperView';
@@ -37,6 +39,7 @@ import { TunerView } from './features/tuner/TunerView';
 const NAV_ITEMS: { id: AppTab; label: string; short: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'tuner', label: 'Tuner & Live Chord', short: 'Tuner', icon: Activity },
   { id: 'chords', label: 'Chord Dictionary', short: 'Chords', icon: Music },
+  { id: 'chordbook', label: 'Chord Book & 20 Songs', short: 'Book', icon: BookHeart },
   { id: 'transposer', label: 'Transposer & Band', short: 'Band', icon: ArrowLeftRight },
   { id: 'circle', label: 'Circle of Fifths', short: 'Circle', icon: Compass },
   { id: 'scales', label: 'Scale Dictionary', short: 'Scales', icon: Sliders },
@@ -159,7 +162,7 @@ const AppShell: React.FC = () => {
         </nav>
 
         <div className="text-[10px] text-slate-500 border-t border-slate-800/80 pt-2.5">
-          100% Offline PWA &bull; 13 Pro Studio Tools
+          100% Offline PWA &bull; 15 Pro Studio Tools
         </div>
       </aside>
 
@@ -197,6 +200,7 @@ const AppShell: React.FC = () => {
       <main className="flex-1 min-w-0 p-4 md:p-6 pb-24 md:pb-10 max-w-6xl w-full mx-auto">
         {activeTab === 'tuner' && <TunerView />}
         {activeTab === 'chords' && <ChordDictionaryView />}
+        {activeTab === 'chordbook' && <ChordBookView />}
         {activeTab === 'transposer' && <TransposerView />}
         {activeTab === 'circle' && <CircleView />}
         {activeTab === 'scales' && <ScaleDictionaryView />}

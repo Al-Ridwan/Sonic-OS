@@ -59,7 +59,7 @@ export const ScaleDictionaryView: React.FC = () => {
             Scale Dictionary, CAGED Boxes &amp; Multi-Tuning Explorer
           </h1>
           <p className="text-xs text-slate-400">
-            12 scales &amp; modes across 9 instrument tunings (6/7-str Guitar, Bass, Uke, Mandolin) with chord-tone targeting
+            20 scales &amp; modes across 9 instrument tunings (6/7-str Guitar, Bass, Uke, Mandolin) with chord-tone targeting
           </p>
         </div>
 

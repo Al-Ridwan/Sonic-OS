@@ -15,6 +15,7 @@ interface CommandAction {
 const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'tuner', label: 'Tuner & Spectrum Analyzer' },
   { tab: 'chords', label: 'Chord Dictionary & Reverse Finder' },
+  { tab: 'chordbook', label: 'Personal Chord Book & 20 Public-Domain Songs' },
   { tab: 'transposer', label: 'Transposer, Backing Band & Capo' },
   { tab: 'circle', label: 'Circle of Fifths' },
   { tab: 'scales', label: 'Scale Dictionary (CAGED & Modes)' },
