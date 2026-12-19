@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Volume2, Radio, RotateCcw, Trophy } from 'lucide-react';
 import { DRONE_TIMBRE_OPTIONS } from '../../audio/drone';
 import { playChordAudio, playIntervalAudio, playScaleAudio } from '../../audio/synth';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData } from '../../theory/chords';
 import { SHARP_NOTES } from '../../theory/notes';
 import { INTERVAL_REFERENCE } from '../../theory/reference';
@@ -65,7 +65,7 @@ export const PracticeView: React.FC = () => {
     setDroneTimbre,
     setDroneThird,
     toggleDrone,
-  } = useApp();
+  } = useStudio();
 
   const [earMode, setEarMode] = useState<EarMode>('chord');
   const [question, setQuestion] = useState<EarQuestion>(() => makeQuestion('chord'));

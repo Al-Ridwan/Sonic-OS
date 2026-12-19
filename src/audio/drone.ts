@@ -35,6 +35,7 @@ export class DroneEngine {
   private volume = 0.5;
   private timbre: DroneTimbre = 'pad';
   private includeThird: 'none' | 'major' | 'minor' = 'none';
+  private a4Hz = 440;
 
   start(
     rootPc: number,
@@ -95,7 +96,7 @@ export class DroneEngine {
 
     const oscs: OscillatorNode[] = [];
     intervals.forEach((iv, idx) => {
-      const freq = midiToFreq(rootMidi + iv);
+      const freq = midiToFreq(rootMidi + iv, this.a4Hz);
       const waveMap: Record<DroneTimbre, OscillatorType> = {
         pad: idx === 0 ? 'sawtooth' : 'triangle',
         tanpura: 'sawtooth',
@@ -140,6 +141,15 @@ export class DroneEngine {
     this.rootPc = rootPc;
     if (this.running) {
       this.start(rootPc, this.volume, this.timbre, this.includeThird);
+    }
+  }
+
+  setA4Hz(hz: number): void {
+    const clamped = Math.max(430, Math.min(450, Math.round(hz)));
+    if (this.a4Hz === clamped) return;
+    this.a4Hz = clamped;
+    if (this.running) {
+      this.start(this.rootPc, this.volume, this.timbre, this.includeThird);
     }
   }
 

@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { sharedDrone, type DroneTimbre } from '../audio/drone';
 import {
   sharedMetronome,
@@ -8,7 +16,10 @@ import {
   type Subdivision,
 } from '../audio/metronome';
 import {
-  playSingleNote,
+  allMidiNotesOff,
+  midiNoteOff,
+  midiNoteOn,
+  setGlobalA4Hz,
   setGlobalSoundVoice,
   type InstrumentMode,
   type SoundVoice,
@@ -48,20 +59,24 @@ export type AppTab =
   | 'reference'
   | 'songbook';
 
-interface SpeedTrainerState {
+export interface SpeedTrainerState {
   enabled: boolean;
   stepBpm: number;
   everyBars: number;
   maxBpm: number;
 }
 
-interface GapClickState {
+export interface GapClickState {
   enabled: boolean;
   playBars: number;
   muteBars: number;
 }
 
-interface AppContextValue {
+/* -------------------------------------------------------------------------- */
+/*  Split Context Contracts (Low-Freq Studio vs High-Freq Transport & MIDI)   */
+/* -------------------------------------------------------------------------- */
+
+export interface StudioContextValue {
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
   store: AppStore;
@@ -90,9 +105,6 @@ interface AppContextValue {
   gapClick: GapClickState;
   setGapClick: (g: GapClickState) => void;
   metroRunning: boolean;
-  metroBeat: number;
-  metroMutedBar: boolean;
-  beatPulseKey: number;
   toggleMetronome: () => void;
   // Global Background Drone Pad
   droneOn: boolean;
@@ -105,19 +117,6 @@ interface AppContextValue {
   setDroneTimbre: (t: DroneTimbre) => void;
   setDroneThird: (t: 'none' | 'major' | 'minor') => void;
   toggleDrone: () => void;
-  // Global Web MIDI Hub
-  midiConnected: boolean;
-  midiInputs: string[];
-  midiOutputs: MidiOutputInfo[];
-  selectedMidiOutputId: string;
-  setSelectedMidiOutputId: (id: string) => void;
-  activeMidiNotes: number[];
-  sustainDown: boolean;
-  lastMidiEvent: MidiNoteEvent | null;
-  midiError: string | null;
-  connectGlobalMidi: () => Promise<void>;
-  disconnectGlobalMidi: () => void;
-  sendChordToMidiOut: (midiNotes: number[], durationMs?: number) => void;
   // Cross-tool navigation targets
   selectedChord: { rootPc: number; qualityId: string };
   openChord: (rootPc: number, qualityId: string) => void;
@@ -140,22 +139,54 @@ interface AppContextValue {
   replaceStore: (next: AppStore) => void;
 }
 
-const AppContext = createContext<AppContextValue | null>(null);
+export interface TransportContextValue {
+  metroRunning: boolean;
+  metroBeat: number;
+  metroMutedBar: boolean;
+  beatPulseKey: number;
+}
+
+export interface MidiContextValue {
+  midiConnected: boolean;
+  midiInputs: string[];
+  midiOutputs: MidiOutputInfo[];
+  selectedMidiOutputId: string;
+  setSelectedMidiOutputId: (id: string) => void;
+  activeMidiNotes: number[];
+  sustainDown: boolean;
+  lastMidiEvent: MidiNoteEvent | null;
+  midiError: string | null;
+  connectGlobalMidi: () => Promise<void>;
+  disconnectGlobalMidi: () => void;
+  sendChordToMidiOut: (midiNotes: number[], durationMs?: number) => void;
+}
+
+export type AppContextValue = StudioContextValue & TransportContextValue & MidiContextValue;
+
+const StudioContext = createContext<StudioContextValue | null>(null);
+const TransportContext = createContext<TransportContextValue | null>(null);
+const MidiContext = createContext<MidiContextValue | null>(null);
+
+const SAVE_DEBOUNCE_MS = 250;
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Single synchronous read of localStorage on mount
   const [store, setStore] = useState<AppStore>(() => loadStore());
-  const [soundVoice, setSoundVoiceState] = useState<SoundVoice>(() =>
-    loadStore().preferences.instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar'
-  );
+  const soundVoice: SoundVoice =
+    store.preferences.soundVoice ??
+    (store.preferences.instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar');
+
   const [activeTab, setActiveTabState] = useState<AppTab>('tuner');
   const [tunerPresetId, setTunerPresetId] = useState<string>('guitar-std');
   const [practiceStreak, setPracticeStreak] = useState<PracticeStreak>(() =>
     recordPracticeActivity('tuner')
   );
+
   const setActiveTab = useCallback((tab: AppTab) => {
     setActiveTabState(tab);
     setPracticeStreak(recordPracticeActivity(tab));
   }, []);
+
   const openTunerPreset = useCallback(
     (presetId: string) => {
       setTunerPresetId(presetId);
@@ -163,11 +194,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [setActiveTab]
   );
-  const [beatsPerBar, setBeatsPerBarState] = useState(4);
-  const [subdivision, setSubdivisionState] = useState<Subdivision>(1);
-  const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(['accent', 'normal', 'normal', 'normal']);
-  const [soundPack, setSoundPack] = useState<MetroSoundPack>('click');
-  const [polyrhythm, setPolyrhythm] = useState<PolyrhythmMode>('none');
+
+  // Metronome configuration (persisted in store.preferences)
+  const beatsPerBar = store.preferences.beatsPerBar ?? 4;
+  const subdivision: Subdivision = store.preferences.subdivision ?? 1;
+  const soundPack: MetroSoundPack = store.preferences.soundPack ?? 'click';
+  const polyrhythm: PolyrhythmMode = store.preferences.polyrhythm ?? 'none';
+
+  const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(() =>
+    Array.from({ length: beatsPerBar }, (_, i) => (i === 0 ? 'accent' : 'normal'))
+  );
   const [speedTrainer, setSpeedTrainer] = useState<SpeedTrainerState>({
     enabled: false,
     stepBpm: 4,
@@ -180,19 +216,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     muteBars: 1,
   });
 
+  // High-frequency Transport state
   const [metroRunning, setMetroRunning] = useState(false);
   const [metroBeat, setMetroBeat] = useState(0);
   const [metroMutedBar, setMetroMutedBar] = useState(false);
   const [beatPulseKey, setBeatPulseKey] = useState(0);
+  const metroRunningRef = useRef(false);
 
-  // Global Drone state
+  // Global Drone state (persisted in store.preferences)
   const [droneOn, setDroneOn] = useState(false);
-  const [droneRoot, setDroneRootState] = useState(0);
-  const [droneVol, setDroneVolState] = useState(0.5);
-  const [droneTimbre, setDroneTimbreState] = useState<DroneTimbre>('pad');
-  const [droneThird, setDroneThirdState] = useState<'none' | 'major' | 'minor'>('none');
+  const droneRoot = store.preferences.droneRoot ?? 0;
+  const droneVol = store.preferences.droneVol ?? 0.5;
+  const droneTimbre: DroneTimbre = store.preferences.droneTimbre ?? 'pad';
+  const droneThird: 'none' | 'major' | 'minor' = store.preferences.droneThird ?? 'none';
+  const droneOnRef = useRef(false);
 
-  // Global Web MIDI Hub state
+  // High-frequency Web MIDI Hub state
   const [midiConnected, setMidiConnected] = useState(false);
   const [midiInputs, setMidiInputs] = useState<string[]>([]);
   const [midiOutputs, setMidiOutputs] = useState<MidiOutputInfo[]>([]);
@@ -201,22 +240,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [sustainDown, setSustainDown] = useState(false);
   const [lastMidiEvent, setLastMidiEvent] = useState<MidiNoteEvent | null>(null);
   const [midiError, setMidiError] = useState<string | null>(null);
+
   const midiConnRef = useRef<MidiHubConnection | null>(null);
   const sustainRef = useRef(false);
   const heldKeysRef = useRef<Set<number>>(new Set());
+  const sustainedNotesRef = useRef<Set<number>>(new Set());
   const instrumentRef = useRef(store.preferences.instrument);
   instrumentRef.current = store.preferences.instrument;
 
+  // Cross-tool navigation state
   const [selectedChord, setSelectedChord] = useState({ rootPc: 0, qualityId: 'add9' });
   const [selectedScale, setSelectedScale] = useState({ rootPc: 0, scaleKey: 'Major' });
   const [transposerDraft, setTransposerDraft] = useState(
     () => store.progressions[0]?.content ?? 'C G Am F'
   );
 
+  // Debounced persistence + guaranteed flush on tab hide / close
+  const latestStoreRef = useRef(store);
+  latestStoreRef.current = store;
+
   useEffect(() => {
-    saveStore(store);
+    const timer = window.setTimeout(() => {
+      saveStore(latestStoreRef.current);
+    }, SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
   }, [store]);
 
+  useEffect(() => {
+    const flushStore = () => saveStore(latestStoreRef.current);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushStore();
+    };
+    window.addEventListener('pagehide', flushStore);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushStore);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
+  // Sync metronome config
   useEffect(() => {
     sharedMetronome.configure({
       bpm: store.preferences.bpm,
@@ -228,29 +291,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       speedTrainer,
       gapClick,
     });
-  }, [store.preferences.bpm, beatsPerBar, subdivision, beatAccents, soundPack, polyrhythm, speedTrainer, gapClick]);
+  }, [
+    store.preferences.bpm,
+    beatsPerBar,
+    subdivision,
+    beatAccents,
+    soundPack,
+    polyrhythm,
+    speedTrainer,
+    gapClick,
+  ]);
 
+  // Sync global sound voice
+  useEffect(() => {
+    setGlobalSoundVoice(soundVoice);
+  }, [soundVoice]);
+
+  // Sync A4 calibration to BOTH synth and drone engines
+  useEffect(() => {
+    setGlobalA4Hz(store.preferences.a4Hz);
+    sharedDrone.setA4Hz(store.preferences.a4Hz);
+  }, [store.preferences.a4Hz]);
+
+  // Clean up audio & MIDI hardware on unmount
   useEffect(() => {
     return () => {
       sharedMetronome.stop();
       sharedDrone.stop();
+      allMidiNotesOff();
       midiConnRef.current?.disconnect();
     };
   }, []);
 
+  /* ------------------------------ MIDI Actions ------------------------------ */
+
   const connectGlobalMidi = useCallback(async () => {
     setMidiError(null);
+    allMidiNotesOff();
     midiConnRef.current?.disconnect();
     const res = await connectGlobalWebMidi(
       ev => {
         setLastMidiEvent(ev);
         if (ev.type === 'on') {
           heldKeysRef.current.add(ev.midi);
+          sustainedNotesRef.current.delete(ev.midi);
           setActiveMidiNotes(prev => Array.from(new Set([...prev, ev.midi])).sort((a, b) => a - b));
-          playSingleNote(ev.midi, instrumentRef.current, 2.6, Math.max(0.06, (ev.velocity / 127) * 0.18));
+          midiNoteOn(ev.midi, instrumentRef.current, ev.velocity);
         } else {
           heldKeysRef.current.delete(ev.midi);
-          if (!sustainRef.current) {
+          if (sustainRef.current) {
+            sustainedNotesRef.current.add(ev.midi);
+          } else {
+            midiNoteOff(ev.midi);
             setActiveMidiNotes(prev => prev.filter(m => m !== ev.midi));
           }
         }
@@ -260,6 +352,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sustainRef.current = ctrl.down;
           setSustainDown(ctrl.down);
           if (!ctrl.down) {
+            sustainedNotesRef.current.forEach(m => {
+              if (!heldKeysRef.current.has(m)) midiNoteOff(m);
+            });
+            sustainedNotesRef.current.clear();
             setActiveMidiNotes(Array.from(heldKeysRef.current).sort((a, b) => a - b));
           }
         }
@@ -282,9 +378,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const disconnectGlobalMidi = useCallback(() => {
+    allMidiNotesOff();
     midiConnRef.current?.disconnect();
     midiConnRef.current = null;
     heldKeysRef.current.clear();
+    sustainedNotesRef.current.clear();
     setMidiConnected(false);
     setMidiInputs([]);
     setMidiOutputs([]);
@@ -301,17 +399,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [selectedMidiOutputId]
   );
 
-  useEffect(() => {
-    setGlobalSoundVoice(soundVoice);
-  }, [soundVoice]);
+  /* ----------------------------- Studio Actions ----------------------------- */
 
   const setSoundVoice = useCallback((v: SoundVoice) => {
-    setSoundVoiceState(v);
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, soundVoice: v } }));
   }, []);
 
   const setInstrument = useCallback((instrument: InstrumentMode) => {
-    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, instrument } }));
-    setSoundVoiceState(instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar');
+    const defaultVoice: SoundVoice = instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar';
+    setStore(prev => ({
+      ...prev,
+      preferences: { ...prev.preferences, instrument, soundVoice: defaultVoice },
+    }));
   }, []);
 
   const setPreferFlats = useCallback((preferFlats: boolean) => {
@@ -329,93 +428,110 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setBeatsPerBar = useCallback((b: number) => {
-    setBeatsPerBarState(b);
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, beatsPerBar: b } }));
     setBeatAccents(prev =>
       Array.from({ length: b }, (_, i) => prev[i] ?? (i === 0 ? 'accent' : 'normal'))
     );
   }, []);
 
   const setSubdivision = useCallback((s: Subdivision) => {
-    setSubdivisionState(s);
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, subdivision: s } }));
   }, []);
 
+  const setSoundPack = useCallback((p: MetroSoundPack) => {
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, soundPack: p } }));
+  }, []);
+
+  const setPolyrhythm = useCallback((p: PolyrhythmMode) => {
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, polyrhythm: p } }));
+  }, []);
+
+  // StrictMode-safe: audio side effects happen outside setState updaters
   const toggleMetronome = useCallback(() => {
-    setMetroRunning(prev => {
-      if (prev) {
-        sharedMetronome.stop();
-        setMetroMutedBar(false);
-        return false;
-      } else {
-        sharedMetronome.start(
-          (beat, _isAcc, isMuted) => {
-            setMetroBeat(beat);
-            setMetroMutedBar(isMuted);
-            setBeatPulseKey(k => k + 1);
-          },
-          newBpm => setBpm(newBpm)
-        );
-        return true;
-      }
-    });
+    if (metroRunningRef.current) {
+      metroRunningRef.current = false;
+      sharedMetronome.stop();
+      setMetroRunning(false);
+      setMetroMutedBar(false);
+    } else {
+      metroRunningRef.current = true;
+      sharedMetronome.start(
+        (beat, _isAcc, isMuted) => {
+          setMetroBeat(beat);
+          setMetroMutedBar(isMuted);
+          setBeatPulseKey(k => k + 1);
+        },
+        newBpm => setBpm(newBpm)
+      );
+      setMetroRunning(true);
+    }
   }, [setBpm]);
 
   const setDroneRoot = useCallback(
     (r: number) => {
-      setDroneRootState(r);
-      if (droneOn) sharedDrone.start(r, droneVol, droneTimbre, droneThird);
+      setStore(prev => ({ ...prev, preferences: { ...prev.preferences, droneRoot: r } }));
+      if (droneOnRef.current) sharedDrone.start(r, droneVol, droneTimbre, droneThird);
     },
-    [droneOn, droneVol, droneTimbre, droneThird]
+    [droneVol, droneTimbre, droneThird]
   );
 
-  const setDroneVol = useCallback(
-    (v: number) => {
-      setDroneVolState(v);
-      if (droneOn) sharedDrone.setVolume(v);
-    },
-    [droneOn]
-  );
+  const setDroneVol = useCallback((v: number) => {
+    setStore(prev => ({ ...prev, preferences: { ...prev.preferences, droneVol: v } }));
+    if (droneOnRef.current) sharedDrone.setVolume(v);
+  }, []);
 
   const setDroneTimbre = useCallback(
     (t: DroneTimbre) => {
-      setDroneTimbreState(t);
-      if (droneOn) sharedDrone.start(droneRoot, droneVol, t, droneThird);
+      setStore(prev => ({ ...prev, preferences: { ...prev.preferences, droneTimbre: t } }));
+      if (droneOnRef.current) sharedDrone.start(droneRoot, droneVol, t, droneThird);
     },
-    [droneOn, droneRoot, droneVol, droneThird]
+    [droneRoot, droneVol, droneThird]
   );
 
   const setDroneThird = useCallback(
     (t: 'none' | 'major' | 'minor') => {
-      setDroneThirdState(t);
-      if (droneOn) sharedDrone.start(droneRoot, droneVol, droneTimbre, t);
+      setStore(prev => ({ ...prev, preferences: { ...prev.preferences, droneThird: t } }));
+      if (droneOnRef.current) sharedDrone.start(droneRoot, droneVol, droneTimbre, t);
     },
-    [droneOn, droneRoot, droneVol, droneTimbre]
+    [droneRoot, droneVol, droneTimbre]
   );
 
+  // StrictMode-safe: drone side effects happen outside setState updaters
   const toggleDrone = useCallback(() => {
-    setDroneOn(prev => {
-      if (prev) {
-        sharedDrone.stop();
-        return false;
-      }
+    if (droneOnRef.current) {
+      droneOnRef.current = false;
+      sharedDrone.stop();
+      setDroneOn(false);
+    } else {
+      droneOnRef.current = true;
       sharedDrone.start(droneRoot, droneVol, droneTimbre, droneThird);
-      return true;
-    });
+      setDroneOn(true);
+    }
   }, [droneRoot, droneVol, droneTimbre, droneThird]);
 
-  const openChord = useCallback((rootPc: number, qualityId: string) => {
-    setSelectedChord({ rootPc, qualityId });
-    setActiveTab('chords');
-  }, []);
+  const openChord = useCallback(
+    (rootPc: number, qualityId: string) => {
+      setSelectedChord({ rootPc, qualityId });
+      setActiveTab('chords');
+    },
+    [setActiveTab]
+  );
 
-  const openScale = useCallback((rootPc: number, scaleKey: string) => {
-    setSelectedScale({ rootPc, scaleKey });
-    setActiveTab('scales');
-  }, []);
+  const openScale = useCallback(
+    (rootPc: number, scaleKey: string) => {
+      setSelectedScale({ rootPc, scaleKey });
+      setActiveTab('scales');
+    },
+    [setActiveTab]
+  );
 
-  const sendToTransposer = useCallback((txt: string) => {
-    setTransposerDraft(txt);
-    setActiveTab('transposer');
-  }, []);
+  const sendToTransposer = useCallback(
+    (txt: string) => {
+      setTransposerDraft(txt);
+      setActiveTab('transposer');
+    },
+    [setActiveTab]
+  );
 
   const saveProgression = useCallback((prog: SavedProgression) => {
     setStore(prev => {
@@ -472,90 +588,198 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStore(next);
   }, []);
 
+  /* --------------------------- Memoized Providers --------------------------- */
+
+  const studioValue = useMemo<StudioContextValue>(
+    () => ({
+      activeTab,
+      setActiveTab,
+      store,
+      instrument: store.preferences.instrument,
+      setInstrument,
+      soundVoice,
+      setSoundVoice,
+      preferFlats: store.preferences.preferFlats,
+      setPreferFlats,
+      a4Hz: store.preferences.a4Hz,
+      setA4Hz,
+      bpm: store.preferences.bpm,
+      setBpm,
+      beatsPerBar,
+      setBeatsPerBar,
+      subdivision,
+      setSubdivision,
+      beatAccents,
+      setBeatAccents,
+      soundPack,
+      setSoundPack,
+      polyrhythm,
+      setPolyrhythm,
+      speedTrainer,
+      setSpeedTrainer,
+      gapClick,
+      setGapClick,
+      metroRunning,
+      toggleMetronome,
+      droneOn,
+      droneRoot,
+      droneVol,
+      droneTimbre,
+      droneThird,
+      setDroneRoot,
+      setDroneVol,
+      setDroneTimbre,
+      setDroneThird,
+      toggleDrone,
+      selectedChord,
+      openChord,
+      selectedScale,
+      openScale,
+      transposerDraft,
+      setTransposerDraft,
+      sendToTransposer,
+      tunerPresetId,
+      setTunerPresetId,
+      openTunerPreset,
+      practiceStreak,
+      saveProgression,
+      deleteProgression,
+      restoreBuiltInProgressions,
+      saveSong,
+      deleteSong,
+      updateEarBestStreak,
+      replaceStore,
+    }),
+    [
+      activeTab,
+      setActiveTab,
+      store,
+      setInstrument,
+      soundVoice,
+      setSoundVoice,
+      setPreferFlats,
+      setA4Hz,
+      setBpm,
+      beatsPerBar,
+      setBeatsPerBar,
+      subdivision,
+      setSubdivision,
+      beatAccents,
+      soundPack,
+      setSoundPack,
+      polyrhythm,
+      setPolyrhythm,
+      speedTrainer,
+      gapClick,
+      metroRunning,
+      toggleMetronome,
+      droneOn,
+      droneRoot,
+      droneVol,
+      droneTimbre,
+      droneThird,
+      setDroneRoot,
+      setDroneVol,
+      setDroneTimbre,
+      setDroneThird,
+      toggleDrone,
+      selectedChord,
+      openChord,
+      selectedScale,
+      openScale,
+      transposerDraft,
+      sendToTransposer,
+      tunerPresetId,
+      openTunerPreset,
+      practiceStreak,
+      saveProgression,
+      deleteProgression,
+      restoreBuiltInProgressions,
+      saveSong,
+      deleteSong,
+      updateEarBestStreak,
+      replaceStore,
+    ]
+  );
+
+  const transportValue = useMemo<TransportContextValue>(
+    () => ({
+      metroRunning,
+      metroBeat,
+      metroMutedBar,
+      beatPulseKey,
+    }),
+    [metroRunning, metroBeat, metroMutedBar, beatPulseKey]
+  );
+
+  const midiValue = useMemo<MidiContextValue>(
+    () => ({
+      midiConnected,
+      midiInputs,
+      midiOutputs,
+      selectedMidiOutputId,
+      setSelectedMidiOutputId,
+      activeMidiNotes,
+      sustainDown,
+      lastMidiEvent,
+      midiError,
+      connectGlobalMidi,
+      disconnectGlobalMidi,
+      sendChordToMidiOut,
+    }),
+    [
+      midiConnected,
+      midiInputs,
+      midiOutputs,
+      selectedMidiOutputId,
+      activeMidiNotes,
+      sustainDown,
+      lastMidiEvent,
+      midiError,
+      connectGlobalMidi,
+      disconnectGlobalMidi,
+      sendChordToMidiOut,
+    ]
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        activeTab,
-        setActiveTab,
-        store,
-        instrument: store.preferences.instrument,
-        setInstrument,
-        soundVoice,
-        setSoundVoice,
-        preferFlats: store.preferences.preferFlats,
-        setPreferFlats,
-        a4Hz: store.preferences.a4Hz,
-        setA4Hz,
-        bpm: store.preferences.bpm,
-        setBpm,
-        beatsPerBar,
-        setBeatsPerBar,
-        subdivision,
-        setSubdivision,
-        beatAccents,
-        setBeatAccents,
-        soundPack,
-        setSoundPack,
-        polyrhythm,
-        setPolyrhythm,
-        speedTrainer,
-        setSpeedTrainer,
-        gapClick,
-        setGapClick,
-        metroRunning,
-        metroBeat,
-        metroMutedBar,
-        beatPulseKey,
-        toggleMetronome,
-        droneOn,
-        droneRoot,
-        droneVol,
-        droneTimbre,
-        droneThird,
-        setDroneRoot,
-        setDroneVol,
-        setDroneTimbre,
-        setDroneThird,
-        toggleDrone,
-        midiConnected,
-        midiInputs,
-        midiOutputs,
-        selectedMidiOutputId,
-        setSelectedMidiOutputId,
-        activeMidiNotes,
-        sustainDown,
-        lastMidiEvent,
-        midiError,
-        connectGlobalMidi,
-        disconnectGlobalMidi,
-        sendChordToMidiOut,
-        selectedChord,
-        openChord,
-        selectedScale,
-        openScale,
-        transposerDraft,
-        setTransposerDraft,
-        sendToTransposer,
-        tunerPresetId,
-        setTunerPresetId,
-        openTunerPreset,
-        practiceStreak,
-        saveProgression,
-        deleteProgression,
-        restoreBuiltInProgressions,
-        saveSong,
-        deleteSong,
-        updateEarBestStreak,
-        replaceStore,
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+    <StudioContext.Provider value={studioValue}>
+      <TransportContext.Provider value={transportValue}>
+        <MidiContext.Provider value={midiValue}>{children}</MidiContext.Provider>
+      </TransportContext.Provider>
+    </StudioContext.Provider>
   );
 };
 
-export function useApp(): AppContextValue {
-  const ctx = useContext(AppContext);
-  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+/* -------------------------------------------------------------------------- */
+/*  Granular Hooks (use these to eliminate unnecessary re-renders)            */
+/* -------------------------------------------------------------------------- */
+
+export function useStudio(): StudioContextValue {
+  const ctx = useContext(StudioContext);
+  if (!ctx) throw new Error('useStudio must be used inside AppProvider');
   return ctx;
+}
+
+export function useTransport(): TransportContextValue {
+  const ctx = useContext(TransportContext);
+  if (!ctx) throw new Error('useTransport must be used inside AppProvider');
+  return ctx;
+}
+
+export function useMidi(): MidiContextValue {
+  const ctx = useContext(MidiContext);
+  if (!ctx) throw new Error('useMidi must be used inside AppProvider');
+  return ctx;
+}
+
+/**
+ * Backwards-compatible combined hook.
+ * Prefer `useStudio()` for components that don't need live beat pulses or MIDI notes.
+ */
+export function useApp(): AppContextValue {
+  const studio = useStudio();
+  const transport = useTransport();
+  const midi = useMidi();
+  return useMemo(() => ({ ...studio, ...transport, ...midi }), [studio, transport, midi]);
 }

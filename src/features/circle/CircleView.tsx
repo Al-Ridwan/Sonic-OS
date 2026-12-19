@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { ArrowRight, Volume2, Plus, Trash2 } from 'lucide-react';
 import { playChordAudio } from '../../audio/synth';
 import { CircleOfFifthsSVG } from '../../components/CircleOfFifthsSVG';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData } from '../../theory/chords';
 import { CIRCLE_OF_FIFTHS } from '../../theory/circle';
 import { mod12, pitchClassToName } from '../../theory/notes';
 
 export const CircleView: React.FC = () => {
-  const { instrument, openChord, openScale, sendToTransposer } = useApp();
+  const { instrument, openChord, openScale, sendToTransposer } = useStudio();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedMode, setSelectedMode] = useState<'major' | 'minor'>('major');
   const [wheelQueue, setWheelQueue] = useState<string[]>([]);

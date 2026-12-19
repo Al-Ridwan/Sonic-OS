@@ -5,7 +5,7 @@ import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playReferenceTone } from '../../audio/synth';
 import { SpectrumCanvas } from '../../components/SpectrumCanvas';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { freqToNoteInfo, type NoteInfo } from '../../theory/notes';
 
 interface TuningPreset {
@@ -127,7 +127,7 @@ const TUNING_PRESETS: TuningPreset[] = [
 ];
 
 export const TunerView: React.FC = () => {
-  const { a4Hz, setA4Hz, preferFlats, openChord, tunerPresetId, setTunerPresetId } = useApp();
+  const { a4Hz, setA4Hz, preferFlats, openChord, tunerPresetId, setTunerPresetId } = useStudio();
   const presetId = tunerPresetId;
   const setPresetId = setTunerPresetId;
   const [meterMode, setMeterMode] = useState<'needle' | 'strobe'>('needle');

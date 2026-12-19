@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Volume2, ArrowRight, Play } from 'lucide-react';
 import { playChordAudio, playIntervalAudio } from '../../audio/synth';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData, parseChordSymbol } from '../../theory/chords';
 import { SHARP_NOTES } from '../../theory/notes';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../../theory/reference';
 
 export const ReferenceView: React.FC = () => {
-  const { instrument, openScale, sendToTransposer } = useApp();
+  const { instrument, openScale, sendToTransposer } = useStudio();
   const [progRoot, setProgRoot] = useState(0);
 
   const auditionProgression = (chords: string[]) => {

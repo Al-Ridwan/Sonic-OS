@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Command } from 'lucide-react';
-import { useApp, type AppTab } from '../context/AppContext';
+import { useStudio, type AppTab } from '../context/AppContext';
 import { parseChordSymbol } from '../theory/chords';
 import { normalizePitchClass } from '../theory/notes';
 import { SCALE_DEFINITIONS } from '../theory/scales';
@@ -32,7 +32,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
 ];
 
 export const CommandPalette: React.FC = () => {
-  const { setActiveTab, openChord, openScale, setBpm } = useApp();
+  const { setActiveTab, openChord, openScale, setBpm } = useStudio();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 

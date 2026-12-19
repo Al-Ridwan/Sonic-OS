@@ -1,4 +1,6 @@
-import type { InstrumentMode } from '../audio/synth';
+import type { DroneTimbre } from '../audio/drone';
+import type { MetroSoundPack, PolyrhythmMode, Subdivision } from '../audio/metronome';
+import type { InstrumentMode, SoundVoice } from '../audio/synth';
 
 export interface SavedProgression {
   id: string;
@@ -21,10 +23,19 @@ export interface SongEntry {
 
 export interface AppPreferences {
   instrument: InstrumentMode;
+  soundVoice?: SoundVoice;
   preferFlats: boolean;
   a4Hz: number;
   bpm: number;
   earBestStreak: number;
+  beatsPerBar?: number;
+  subdivision?: Subdivision;
+  soundPack?: MetroSoundPack;
+  polyrhythm?: PolyrhythmMode;
+  droneRoot?: number;
+  droneVol?: number;
+  droneTimbre?: DroneTimbre;
+  droneThird?: 'none' | 'major' | 'minor';
 }
 
 export interface AppStore {

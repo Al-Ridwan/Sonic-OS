@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Play, Trash2, Download, Volume2, VolumeX, AlertTriangle } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { encodeAudioBuffersToWav } from '../../audio/wavExport';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 
 interface LoopTrack {
   id: number;
@@ -37,7 +37,7 @@ function computePeaks(buf: AudioBuffer, bars = 40): number[] {
 }
 
 export const LooperView: React.FC = () => {
-  const { bpm } = useApp();
+  const { bpm } = useStudio();
   const [tracks, setTracks] = useState<LoopTrack[]>(INITIAL_TRACKS);
   const [bars, setBars] = useState<2 | 4 | 8>(4);
   const [recordingTrack, setRecordingTrack] = useState<number | null>(null);

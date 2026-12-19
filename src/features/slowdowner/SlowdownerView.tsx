@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Upload, Play, Pause, Repeat, RotateCcw, Sparkles, Save, ArrowRight } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { analyzeAudioBufferChords, type SongAnalysisResult } from '../../audio/songAnalyzer';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 
 export const SlowdownerView: React.FC = () => {
-  const { sendToTransposer, saveSong, setActiveTab, openChord } = useApp();
+  const { sendToTransposer, saveSong, setActiveTab, openChord } = useStudio();
   const [fileName, setFileName] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [rawFile, setRawFile] = useState<File | null>(null);

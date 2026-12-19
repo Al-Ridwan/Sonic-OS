@@ -22,7 +22,7 @@ import {
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
-import { AppProvider, useApp, type AppTab } from './context/AppContext';
+import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all 16 studio modules for fast initial load + offline PWA precaching
 const TunerView = lazy(() =>
@@ -139,9 +139,9 @@ const AppShell: React.FC = () => {
     setSoundVoice,
     metroRunning,
     droneOn,
-    midiConnected,
     practiceStreak,
-  } = useApp();
+  } = useStudio();
+  const { midiConnected } = useMidi();
 
   const [updateReady, setUpdateReady] = useState(false);
 

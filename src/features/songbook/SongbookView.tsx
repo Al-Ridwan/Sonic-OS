@@ -14,13 +14,13 @@ import {
   Printer,
 } from 'lucide-react';
 import { playChordAudio } from '../../audio/synth';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { exportBackupJson, importBackupJson, type SongEntry } from '../../storage/store';
 import { getChordData, parseChordSymbol } from '../../theory/chords';
 import { transposeText } from '../../theory/transpose';
 
 export const SongbookView: React.FC = () => {
-  const { store, instrument, saveSong, deleteSong, replaceStore, openChord } = useApp();
+  const { store, instrument, saveSong, deleteSong, replaceStore, openChord } = useStudio();
   const [selectedId, setSelectedId] = useState<string>(store.songs[0]?.id ?? '');
   const [editing, setEditing] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);

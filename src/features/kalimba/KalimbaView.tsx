@@ -21,7 +21,7 @@ import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playKalimbaNotes } from '../../audio/synth';
 import { KalimbaSVG } from '../../components/KalimbaSVG';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import {
   KALIMBA_17C_CHORDS,
   KALIMBA_KTAB_SONGS,
@@ -52,7 +52,7 @@ const KALIMBA_QWERTY_KEYS = [
 ];
 
 export const KalimbaView: React.FC = () => {
-  const { a4Hz, openTunerPreset } = useApp();
+  const { a4Hz, openTunerPreset } = useStudio();
   const [layoutId, setLayoutId] = useState<KalimbaLayoutId>('17-c');
   const [subTab, setSubTab] = useState<'chords' | 'lessons' | 'ktab' | 'guide'>('lessons');
   const [lessonTierFilter, setLessonTierFilter] = useState<'All' | KalimbaTier>('All');

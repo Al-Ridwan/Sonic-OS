@@ -3,7 +3,7 @@ import { Play } from 'lucide-react';
 import { playScaleAudio } from '../../audio/synth';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData } from '../../theory/chords';
 import { FLAT_NOTES, SHARP_NOTES } from '../../theory/notes';
 import {
@@ -15,7 +15,7 @@ import {
 } from '../../theory/scales';
 
 export const ScaleDictionaryView: React.FC = () => {
-  const { instrument, preferFlats, setPreferFlats, selectedScale, openScale } = useApp();
+  const { instrument, preferFlats, setPreferFlats, selectedScale, openScale } = useStudio();
   const [labelMode, setLabelMode] = useState<'notes' | 'intervals'>('notes');
   const [tuningId, setTuningId] = useState('guitar-std');
   const [boxFilter, setBoxFilter] = useState<ScaleBoxFilter>('all');

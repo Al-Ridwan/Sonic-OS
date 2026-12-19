@@ -13,7 +13,7 @@ import {
 import { playChordAudio } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData, getGuitarVoicings, getPianoInversions, parseChordSymbol } from '../../theory/chords';
 import {
   PUBLIC_DOMAIN_SONGBOOK,
@@ -36,7 +36,7 @@ function loadChordBook(): ChordBookCollection[] {
 }
 
 export const ChordBookView: React.FC = () => {
-  const { instrument, preferFlats, openChord, sendToTransposer, saveSong, setActiveTab } = useApp();
+  const { instrument, preferFlats, openChord, sendToTransposer, saveSong, setActiveTab } = useStudio();
   const [subTab, setSubTab] = useState<'collections' | 'songs'>('collections');
   const [collections, setCollections] = useState<ChordBookCollection[]>(() => loadChordBook());
   const [selectedColId, setSelectedColId] = useState<string>(() => loadChordBook()[0]?.id ?? 'cb-acoustic');

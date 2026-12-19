@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Square, Plus, Trash2, Download, Sparkles, ArrowRight } from 'lucide-react';
 import { GROOVE_PATTERNS, scheduleGrooveStep, type GrooveId } from '../../audio/drums';
 import { playChordAudio } from '../../audio/synth';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import { getChordData, getQualityDef } from '../../theory/chords';
 import { downloadMidiFile } from '../../theory/midiExport';
 import { mod12, pitchClassToName, SHARP_NOTES, shouldUseFlatsForKey } from '../../theory/notes';
@@ -23,7 +23,7 @@ const INITIAL_TIMELINE: TimelineBar[] = [
 ];
 
 export const SongwriterView: React.FC = () => {
-  const { instrument, bpm, sendToTransposer } = useApp();
+  const { instrument, bpm, sendToTransposer } = useStudio();
   const [keyRoot, setKeyRoot] = useState(0);
   const [section, setSection] = useState<TimelineBar['section']>('Verse');
   const [groove, setGroove] = useState<GrooveId>('pop');

@@ -27,8 +27,14 @@ export const SOUND_VOICE_OPTIONS: { id: SoundVoice; label: string }[] = [
 ];
 
 let activeGlobalVoice: SoundVoice | null = null;
+let globalA4Hz = 440;
+
 export function setGlobalSoundVoice(v: SoundVoice | null): void {
   activeGlobalVoice = v;
+}
+
+export function setGlobalA4Hz(hz: number): void {
+  globalA4Hz = Math.max(430, Math.min(450, Math.round(hz)));
 }
 
 let sharedReverbInput: GainNode | null = null;
@@ -295,8 +301,88 @@ export function playKalimbaNotes(midiNotes: number[], glideMs = 45): void {
   const bus = getMasterBus(ctx);
   const perNoteGain = Math.min(0.18, 0.52 / Math.max(2, midiNotes.length));
   midiNotes.forEach((m, idx) => {
-    playKalimbaPluck(ctx, bus, midiToFreq(m), (idx * glideMs) / 1000, 2.5, perNoteGain);
+    playKalimbaPluck(ctx, bus, midiToFreq(m, globalA4Hz), (idx * glideMs) / 1000, 2.5, perNoteGain);
   });
+}
+
+// Polyphonic real-time MIDI noteOn / noteOff voice pool (respects key hold & sustain pedal)
+const activeMidiVoices = new Map<number, { stop: () => void }>();
+
+export function midiNoteOn(
+  midi: number,
+  instrument: InstrumentMode,
+  velocity = 100
+): void {
+  // Retrigger cleanly if already held
+  const existing = activeMidiVoices.get(midi);
+  if (existing) {
+    existing.stop();
+    activeMidiVoices.delete(midi);
+  }
+  const ctx = getAudioContext();
+  const bus = getMasterBus(ctx);
+  const t0 = ctx.currentTime;
+  const freq = midiToFreq(midi, globalA4Hz);
+  const voice = resolveVoice(instrument);
+  const gainPeak = Math.max(0.05, (velocity / 127) * 0.22);
+
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const g2 = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+
+  osc1.type = voice === 'synth-pad' || voice === 'organ' ? 'sawtooth' : 'triangle';
+  osc2.type = 'sine';
+  osc1.frequency.setValueAtTime(freq, t0);
+  osc2.frequency.setValueAtTime(voice === 'kalimba' ? freq * 2.76 : freq * 2, t0);
+  g2.gain.value = voice === 'epiano' ? 0.3 : voice === 'kalimba' ? 0.25 : 0.22;
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(Math.min(5400, freq * 9), t0);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 2.4), t0 + 1.8);
+
+  const attack = voice === 'synth-pad' ? 0.12 : 0.008;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + attack);
+  gain.gain.exponentialRampToValueAtTime(gainPeak * 0.62, t0 + 0.55);
+
+  osc1.connect(filter);
+  osc2.connect(g2).connect(filter);
+  filter.connect(gain).connect(bus);
+
+  osc1.start(t0);
+  osc2.start(t0);
+
+  let stopped = false;
+  activeMidiVoices.set(midi, {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      const now = ctx.currentTime;
+      try {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0.0001, now, 0.055);
+        osc1.stop(now + 0.25);
+        osc2.stop(now + 0.25);
+      } catch {
+        // ignore already-stopped oscillators
+      }
+    },
+  });
+}
+
+export function midiNoteOff(midi: number): void {
+  const voice = activeMidiVoices.get(midi);
+  if (voice) {
+    voice.stop();
+    activeMidiVoices.delete(midi);
+  }
+}
+
+export function allMidiNotesOff(): void {
+  activeMidiVoices.forEach(v => v.stop());
+  activeMidiVoices.clear();
 }
 
 export function playSingleNote(
@@ -307,7 +393,7 @@ export function playSingleNote(
 ): void {
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
-  triggerVoice(ctx, bus, midiToFreq(midi), 0, durationSec, gainPeak, resolveVoice(instrument));
+  triggerVoice(ctx, bus, midiToFreq(midi, globalA4Hz), 0, durationSec, gainPeak, resolveVoice(instrument));
 }
 
 export function playChordAudio(
@@ -333,7 +419,7 @@ export function playChordAudio(
   const perNoteGain = Math.min(0.14, 0.45 / Math.max(3, ordered.length));
 
   ordered.forEach((m, idx) => {
-    triggerVoice(ctx, bus, midiToFreq(m), idx * step, dur, perNoteGain, voice);
+    triggerVoice(ctx, bus, midiToFreq(m, globalA4Hz), idx * step, dur, perNoteGain, voice);
   });
 }
 
@@ -342,7 +428,7 @@ export function playScaleAudio(midiNotes: number[], instrument: InstrumentMode):
   const bus = getMasterBus(ctx);
   const voice = resolveVoice(instrument);
   midiNotes.forEach((m, idx) => {
-    triggerVoice(ctx, bus, midiToFreq(m), idx * 0.24, 0.85, 0.14, voice);
+    triggerVoice(ctx, bus, midiToFreq(m, globalA4Hz), idx * 0.24, 0.85, 0.14, voice);
   });
 }
 
@@ -350,8 +436,8 @@ export function playIntervalAudio(rootMidi: number, semitones: number, instrumen
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
   const voice = resolveVoice(instrument);
-  triggerVoice(ctx, bus, midiToFreq(rootMidi), 0, 1.45, 0.15, voice);
-  triggerVoice(ctx, bus, midiToFreq(rootMidi + semitones), 0.55, 1.75, 0.15, voice);
+  triggerVoice(ctx, bus, midiToFreq(rootMidi, globalA4Hz), 0, 1.45, 0.15, voice);
+  triggerVoice(ctx, bus, midiToFreq(rootMidi + semitones, globalA4Hz), 0.55, 1.75, 0.15, voice);
 }
 
 export function playReferenceTone(freq: number, durationSec = 2.4): void {
