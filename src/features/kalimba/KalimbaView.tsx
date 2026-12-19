@@ -179,7 +179,6 @@ export const KalimbaView: React.FC = () => {
       return;
     }
     setLayoutId('17-c');
-    setDemoRunning(true);
     playStepsSequence(
       selectedLesson.steps,
       Math.round(selectedLesson.bpm * tempoScale),
@@ -189,6 +188,7 @@ export const KalimbaView: React.FC = () => {
         setStepIdx(0);
       }
     );
+    setDemoRunning(true);
   };
 
   const handlePlayKtab = () => {
@@ -197,7 +197,6 @@ export const KalimbaView: React.FC = () => {
       return;
     }
     if (parsedKtabSteps.length === 0) return;
-    setKtabPlaying(true);
     playStepsSequence(
       parsedKtabSteps,
       ktabBpm,
@@ -207,6 +206,7 @@ export const KalimbaView: React.FC = () => {
         setKtabStepIdx(-1);
       }
     );
+    setKtabPlaying(true);
   };
 
   const handleTuneSweep = () => {
