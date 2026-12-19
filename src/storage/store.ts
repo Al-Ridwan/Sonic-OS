@@ -210,20 +210,110 @@ export function saveStore(store: AppStore): void {
   }
 }
 
+export interface PracticeStreak {
+  currentDays: number;
+  lastActiveDate: string; // YYYY-MM-DD
+  totalSessions: number;
+  lastTab?: string;
+}
+
+const AUX_STORAGE_KEYS = [
+  'sonic-os-chordbook-v1',
+  'sonic-os-piano-mastery-v1',
+  'sonic-os-kalimba-mastery-v1',
+  'sonic-os-kalimba-saved-tabs-v1',
+  'sonic-os-practice-streak-v1',
+] as const;
+
+export const STREAK_STORAGE_KEY = 'sonic-os-practice-streak-v1';
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function loadPracticeStreak(): PracticeStreak {
+  try {
+    const raw = localStorage.getItem(STREAK_STORAGE_KEY);
+    if (!raw) {
+      return { currentDays: 1, lastActiveDate: todayIso(), totalSessions: 1 };
+    }
+    const parsed = JSON.parse(raw) as Partial<PracticeStreak>;
+    return {
+      currentDays: Math.max(1, Number(parsed.currentDays ?? 1)),
+      lastActiveDate: typeof parsed.lastActiveDate === 'string' ? parsed.lastActiveDate : todayIso(),
+      totalSessions: Math.max(1, Number(parsed.totalSessions ?? 1)),
+      lastTab: typeof parsed.lastTab === 'string' ? parsed.lastTab : undefined,
+    };
+  } catch {
+    return { currentDays: 1, lastActiveDate: todayIso(), totalSessions: 1 };
+  }
+}
+
+export function recordPracticeActivity(tabId?: string): PracticeStreak {
+  const prev = loadPracticeStreak();
+  const today = todayIso();
+  let currentDays = prev.currentDays;
+  let totalSessions = prev.totalSessions;
+
+  if (prev.lastActiveDate !== today) {
+    const prevTime = Date.parse(`${prev.lastActiveDate}T00:00:00Z`);
+    const todayTime = Date.parse(`${today}T00:00:00Z`);
+    const diffDays = Math.round((todayTime - prevTime) / 86400000);
+    currentDays = diffDays === 1 ? prev.currentDays + 1 : 1;
+    totalSessions = prev.totalSessions + 1;
+  }
+
+  const next: PracticeStreak = {
+    currentDays,
+    lastActiveDate: today,
+    totalSessions,
+    lastTab: tabId ?? prev.lastTab,
+  };
+  try {
+    localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
 export function exportBackupJson(store: AppStore): string {
-  return JSON.stringify(store, null, 2);
+  const extras: Record<string, string> = {};
+  if (typeof localStorage !== 'undefined') {
+    for (const key of AUX_STORAGE_KEYS) {
+      try {
+        const val = localStorage.getItem(key);
+        if (val !== null) extras[key] = val;
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+  return JSON.stringify({ ...store, extras }, null, 2);
 }
 
 export function importBackupJson(
   raw: string
 ): { ok: true; data: AppStore } | { ok: false; error: string } {
   try {
-    const obj = JSON.parse(raw) as Partial<AppStore>;
+    const obj = JSON.parse(raw) as Partial<AppStore> & { extras?: Record<string, string> };
     if (!obj || typeof obj !== 'object') {
       return { ok: false, error: 'Backup file is not a valid JSON object.' };
     }
     if (!obj.preferences || !Array.isArray(obj.progressions) || !Array.isArray(obj.songs)) {
       return { ok: false, error: 'Backup is missing required preferences, progressions, or songs.' };
+    }
+    if (obj.extras && typeof obj.extras === 'object' && typeof localStorage !== 'undefined') {
+      for (const key of AUX_STORAGE_KEYS) {
+        const v = obj.extras[key];
+        if (typeof v === 'string') {
+          try {
+            localStorage.setItem(key, v);
+          } catch {
+            // ignore quota errors
+          }
+        }
+      }
     }
     const merged: AppStore = {
       version: typeof obj.version === 'number' ? obj.version : 1,

@@ -55,12 +55,21 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   damp.type = 'lowpass';
   damp.frequency.value = 2600;
 
-  input.connect(dry).connect(ctx.destination);
+  // Master soft-knee limiter prevents clipping when Drone + Metronome + Backing Band + Chords stack
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -8;
+  limiter.knee.value = 12;
+  limiter.ratio.value = 8;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.15;
+  limiter.connect(ctx.destination);
+
+  input.connect(dry).connect(limiter);
   input.connect(d1).connect(damp);
   input.connect(d2).connect(damp);
   d1.connect(fb1).connect(d2);
   d2.connect(fb2).connect(d1);
-  damp.connect(wet).connect(ctx.destination);
+  damp.connect(wet).connect(limiter);
 
   sharedReverbInput = input;
   return input;

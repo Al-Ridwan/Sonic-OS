@@ -45,6 +45,26 @@ function midiNoteLabel(midi: number): string {
   return `${pitchClassToName(mod12(midi), false)}${Math.floor(midi / 12) - 1}`;
 }
 
+const PIANO_QWERTY_OFFSETS: Record<string, number> = {
+  a: 0, // C
+  w: 1, // C#
+  s: 2, // D
+  e: 3, // D#
+  d: 4, // E
+  f: 5, // F
+  t: 6, // F#
+  g: 7, // G
+  y: 8, // G#
+  h: 9, // A
+  u: 10, // A#
+  j: 11, // B
+  k: 12, // C+1
+  o: 13, // C#+1
+  l: 14, // D+1
+  p: 15, // D#+1
+  ';': 16, // E+1
+};
+
 export const PianoCoachView: React.FC = () => {
   const {
     bpm,
@@ -74,6 +94,7 @@ export const PianoCoachView: React.FC = () => {
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [pianoRange, setPianoRange] = useState<'88' | '61' | '49'>('88');
   const [clickedNotes, setClickedNotes] = useState<number[]>([]);
+  const [qwertyOctave, setQwertyOctave] = useState<number>(4);
 
   // Live MIDI Recorder state
   const [recording, setRecording] = useState(false);
@@ -181,6 +202,7 @@ export const PianoCoachView: React.FC = () => {
     runStep();
   };
 
+  const handleKeyTapRef = useRef<(midi: number) => void>(() => {});
   const handleKeyTap = (midi: number) => {
     playSingleNote(midi, 'piano', 2.2);
     sendChordToMidiOut([midi], 600);
@@ -196,6 +218,33 @@ export const PianoCoachView: React.FC = () => {
       setClickedNotes(prev => prev.filter(m => m !== midi));
     }, 650);
   };
+  handleKeyTapRef.current = handleKeyTap;
+
+  // Laptop QWERTY piano playability (A–; = C..E, Z/X = octave down/up)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (k === 'z') {
+        setQwertyOctave(o => Math.max(2, o - 1));
+        return;
+      }
+      if (k === 'x') {
+        setQwertyOctave(o => Math.min(6, o + 1));
+        return;
+      }
+      const offset = PIANO_QWERTY_OFFSETS[k];
+      if (offset !== undefined) {
+        e.preventDefault();
+        const midi = (qwertyOctave + 1) * 12 + offset;
+        handleKeyTapRef.current(midi);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qwertyOctave]);
 
   const handleImportMidiFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

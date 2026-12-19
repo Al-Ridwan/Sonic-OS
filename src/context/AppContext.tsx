@@ -21,9 +21,11 @@ import {
 } from '../audio/webmidi';
 import {
   loadStore,
+  recordPracticeActivity,
   restoreDefaultProgressions,
   saveStore,
   type AppStore,
+  type PracticeStreak,
   type SavedProgression,
   type SongEntry,
 } from '../storage/store';
@@ -124,6 +126,10 @@ interface AppContextValue {
   transposerDraft: string;
   setTransposerDraft: (txt: string) => void;
   sendToTransposer: (txt: string) => void;
+  tunerPresetId: string;
+  setTunerPresetId: (presetId: string) => void;
+  openTunerPreset: (presetId: string) => void;
+  practiceStreak: PracticeStreak;
   // Store mutations
   saveProgression: (prog: SavedProgression) => void;
   deleteProgression: (id: string) => void;
@@ -141,7 +147,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [soundVoice, setSoundVoiceState] = useState<SoundVoice>(() =>
     loadStore().preferences.instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar'
   );
-  const [activeTab, setActiveTab] = useState<AppTab>('tuner');
+  const [activeTab, setActiveTabState] = useState<AppTab>('tuner');
+  const [tunerPresetId, setTunerPresetId] = useState<string>('guitar-std');
+  const [practiceStreak, setPracticeStreak] = useState<PracticeStreak>(() =>
+    recordPracticeActivity('tuner')
+  );
+  const setActiveTab = useCallback((tab: AppTab) => {
+    setActiveTabState(tab);
+    setPracticeStreak(recordPracticeActivity(tab));
+  }, []);
+  const openTunerPreset = useCallback(
+    (presetId: string) => {
+      setTunerPresetId(presetId);
+      setActiveTab('tuner');
+    },
+    [setActiveTab]
+  );
   const [beatsPerBar, setBeatsPerBarState] = useState(4);
   const [subdivision, setSubdivisionState] = useState<Subdivision>(1);
   const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(['accent', 'normal', 'normal', 'normal']);
@@ -515,6 +536,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         transposerDraft,
         setTransposerDraft,
         sendToTransposer,
+        tunerPresetId,
+        setTunerPresetId,
+        openTunerPreset,
+        practiceStreak,
         saveProgression,
         deleteProgression,
         restoreBuiltInProgressions,

@@ -13,7 +13,12 @@ import {
   Upload,
   BookmarkPlus,
   Trash2,
+  Mic,
+  MicOff,
+  Keyboard,
 } from 'lucide-react';
+import { getAudioContext } from '../../audio/context';
+import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playKalimbaNotes } from '../../audio/synth';
 import { KalimbaSVG } from '../../components/KalimbaSVG';
 import { useApp } from '../../context/AppContext';
@@ -29,6 +34,7 @@ import {
   type KalimbaTier,
   type KalimbaTine,
 } from '../../theory/kalimba';
+import { freqToNoteInfo } from '../../theory/notes';
 
 const MASTERY_STORAGE_KEY = 'sonic-os-kalimba-mastery-v1';
 const SAVED_KTABS_STORAGE_KEY = 'sonic-os-kalimba-saved-tabs-v1';
@@ -40,13 +46,25 @@ interface SavedKtab {
   tab: string;
 }
 
+// QWERTY keys mapped left-to-right across the 17 tines (A..; + Q..Y for outer high tines)
+const KALIMBA_QWERTY_KEYS = [
+  'q', 'w', 'e', 'r', 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', 'u', 'i', 'o',
+];
+
 export const KalimbaView: React.FC = () => {
-  const { setActiveTab } = useApp();
+  const { a4Hz, openTunerPreset } = useApp();
   const [layoutId, setLayoutId] = useState<KalimbaLayoutId>('17-c');
   const [subTab, setSubTab] = useState<'chords' | 'lessons' | 'ktab' | 'guide'>('lessons');
   const [lessonTierFilter, setLessonTierFilter] = useState<'All' | KalimbaTier>('All');
   const [showNoteNames, setShowNoteNames] = useState(true);
   const [activeIndices, setActiveIndices] = useState<number[]>([]);
+  const [micActive, setMicActive] = useState(false);
+  const [micDetectedLabel, setMicDetectedLabel] = useState<string | null>(null);
+  const [qwertyEnabled, setQwertyEnabled] = useState(true);
+
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micRafRef = useRef<number>(0);
+  const lastMicHitRef = useRef<{ idx: number; ts: number }>({ idx: -1, ts: 0 });
 
   // Chords state
   const [chordCat, setChordCat] = useState<string>('All');
@@ -129,8 +147,12 @@ export const KalimbaView: React.FC = () => {
     });
   };
 
-  const handlePluckTine = (tine: KalimbaTine) => {
-    playKalimbaNotes([tine.midi], 0);
+  const handlePluckRef = useRef<(tine: KalimbaTine, silent?: boolean) => void>(() => {});
+
+  const handlePluckTine = (tine: KalimbaTine, silent = false) => {
+    if (!silent) {
+      playKalimbaNotes([tine.midi], 0);
+    }
     flashTines([tine.index], 340);
 
     // Wait-Mode verification when in Lessons tab
@@ -155,6 +177,83 @@ export const KalimbaView: React.FC = () => {
       }
     }
   };
+  handlePluckRef.current = handlePluckTine;
+
+  // QWERTY laptop keyboard playability for Kalimba
+  useEffect(() => {
+    if (!qwertyEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const idx = KALIMBA_QWERTY_KEYS.indexOf(e.key.toLowerCase());
+      if (idx >= 0 && idx < layout.tines.length) {
+        e.preventDefault();
+        handlePluckRef.current(layout.tines[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qwertyEnabled, layout]);
+
+  const stopKalimbaMic = () => {
+    cancelAnimationFrame(micRafRef.current);
+    micStreamRef.current?.getTracks().forEach(t => t.stop());
+    micStreamRef.current = null;
+    setMicActive(false);
+    setMicDetectedLabel(null);
+  };
+
+  const toggleKalimbaMic = async () => {
+    if (micActive) {
+      stopKalimbaMic();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const ctx = getAudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 4096;
+      src.connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+      setMicActive(true);
+
+      const tick = () => {
+        if (!micStreamRef.current) return;
+        analyser.getFloatTimeDomainData(buf);
+        const pitch = detectPitchFromBuffer(buf, ctx.sampleRate);
+        if (pitch.freq && pitch.rms > 0.02) {
+          const info = freqToNoteInfo(pitch.freq, a4Hz, false);
+          setMicDetectedLabel(`${info.note}${info.octave}`);
+          const matchedTine = KALIMBA_LAYOUTS[layoutId].tines.find(
+            t => Math.abs(t.midi - info.midi) === 0
+          );
+          if (matchedTine && Math.abs(info.cents) < 35) {
+            const now = performance.now();
+            if (
+              lastMicHitRef.current.idx !== matchedTine.index ||
+              now - lastMicHitRef.current.ts > 340
+            ) {
+              lastMicHitRef.current = { idx: matchedTine.index, ts: now };
+              handlePluckRef.current(matchedTine, true);
+            }
+          }
+        }
+        micRafRef.current = requestAnimationFrame(tick);
+      };
+      micRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      stopKalimbaMic();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopKalimbaMic();
+    };
+  }, []);
 
   const playChordVoicing = (chord: KalimbaChordVoicing, glideMs = 55) => {
     setSelectedChord(chord);
@@ -340,6 +439,32 @@ export const KalimbaView: React.FC = () => {
             className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
           >
             {showNoteNames ? 'Numbers + Notes' : 'Numbers Only'}
+          </button>
+
+          <button
+            onClick={toggleKalimbaMic}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+              micActive
+                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                : 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
+            }`}
+            title="Play your real physical kalimba into the mic to advance Wait-Mode lessons hands-free"
+          >
+            {micActive ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+            {micActive ? `Mic Live${micDetectedLabel ? ` (${micDetectedLabel})` : ''}` : 'Real Kalimba Mic'}
+          </button>
+
+          <button
+            onClick={() => setQwertyEnabled(v => !v)}
+            className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${
+              qwertyEnabled
+                ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                : 'border-slate-700 text-slate-400'
+            }`}
+            title="Play kalimba with laptop QWERTY keys (G=C4, F/H=D4/E4, A..; + QWER/UIO)"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+            {qwertyEnabled ? 'QWERTY On' : 'QWERTY Off'}
           </button>
 
           <button
@@ -934,7 +1059,7 @@ export const KalimbaView: React.FC = () => {
               dead or buzzes, wiggle it gently left-to-right to reseat it against the bridge bar.
             </p>
             <button
-              onClick={() => setActiveTab('tuner')}
+              onClick={() => openTunerPreset('kalimba-17c')}
               className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer mt-1"
             >
               Open Kalimba 17-Key Tuner →

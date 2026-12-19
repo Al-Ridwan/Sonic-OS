@@ -127,8 +127,9 @@ const TUNING_PRESETS: TuningPreset[] = [
 ];
 
 export const TunerView: React.FC = () => {
-  const { a4Hz, setA4Hz, preferFlats, openChord } = useApp();
-  const [presetId, setPresetId] = useState('guitar-std');
+  const { a4Hz, setA4Hz, preferFlats, openChord, tunerPresetId, setTunerPresetId } = useApp();
+  const presetId = tunerPresetId;
+  const setPresetId = setTunerPresetId;
   const [meterMode, setMeterMode] = useState<'needle' | 'strobe'>('needle');
   const [micActive, setMicActive] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
