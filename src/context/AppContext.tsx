@@ -167,6 +167,31 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 const TransportContext = createContext<TransportContextValue | null>(null);
 const MidiContext = createContext<MidiContextValue | null>(null);
 
+const VALID_TABS = new Set<AppTab>([
+  'tuner',
+  'chords',
+  'chordbook',
+  'transposer',
+  'circle',
+  'scales',
+  'metronome',
+  'looper',
+  'songwriter',
+  'slowdowner',
+  'trainer',
+  'midi',
+  'kalimba',
+  'practice',
+  'reference',
+  'songbook',
+]);
+
+function readTabFromHash(): AppTab {
+  if (typeof window === 'undefined') return 'tuner';
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as AppTab;
+  return VALID_TABS.has(raw) ? raw : 'tuner';
+}
+
 const SAVE_DEBOUNCE_MS = 250;
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -176,15 +201,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     store.preferences.soundVoice ??
     (store.preferences.instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar');
 
-  const [activeTab, setActiveTabState] = useState<AppTab>('tuner');
+  const [activeTab, setActiveTabState] = useState<AppTab>(() => readTabFromHash());
   const [tunerPresetId, setTunerPresetId] = useState<string>('guitar-std');
   const [practiceStreak, setPracticeStreak] = useState<PracticeStreak>(() =>
-    recordPracticeActivity('tuner')
+    recordPracticeActivity(readTabFromHash())
   );
 
   const setActiveTab = useCallback((tab: AppTab) => {
     setActiveTabState(tab);
     setPracticeStreak(recordPracticeActivity(tab));
+    if (typeof window !== 'undefined' && window.location.hash !== `#/${tab}`) {
+      window.location.hash = `#/${tab}`;
+    }
+  }, []);
+
+  // Sync browser Back/Forward & shared #/tab deep links
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = readTabFromHash();
+      setActiveTabState(next);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const openTunerPreset = useCallback(

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Music,
@@ -18,10 +18,13 @@ import {
   Sparkles,
   Flame,
   RefreshCw,
+  Search,
+  X,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
+import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all 16 studio modules for fast initial load + offline PWA precaching
@@ -81,9 +84,20 @@ interface NavItem {
   icon: React.FC<{ className?: string }>;
 }
 
-const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+interface NavGroup {
+  id: string;
+  title: string;
+  shortTitle: string;
+  icon: React.FC<{ className?: string }>;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
   {
+    id: 'play',
     title: 'Play & Tune',
+    shortTitle: 'Play',
+    icon: Sparkles,
     items: [
       { id: 'tuner', label: 'Tuner & Live Chord', short: 'Tuner', icon: Activity },
       { id: 'kalimba', label: 'Kalimba Studio & Coach', short: 'Kalimba', icon: Sparkles },
@@ -91,7 +105,10 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    id: 'theory',
     title: 'Chords & Theory',
+    shortTitle: 'Theory',
+    icon: Music,
     items: [
       { id: 'chords', label: 'Chord Dictionary', short: 'Chords', icon: Music },
       { id: 'chordbook', label: 'Chord Book & 30 Songs', short: 'Book', icon: BookHeart },
@@ -101,7 +118,10 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    id: 'practice',
     title: 'Learn & Practice',
+    shortTitle: 'Practice',
+    icon: Timer,
     items: [
       { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
       { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
@@ -110,7 +130,10 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    id: 'create',
     title: 'Create & Perform',
+    shortTitle: 'Create',
+    icon: Layers,
     items: [
       { id: 'transposer', label: 'Transposer & Band', short: 'Band', icon: ArrowLeftRight },
       { id: 'looper', label: '4-Track Looper', short: 'Looper', icon: Disc },
@@ -120,7 +143,8 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   },
 ];
 
-const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap(g => g.items);
+// Audio-active modules stay mounted once visited so switching tabs never kills loops/playback
+const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter'];
 
 const ModuleFallback: React.FC = () => (
   <div className="glass rounded-2xl p-8 flex items-center justify-center gap-3 text-xs text-cyan-300 font-mono">
@@ -144,26 +168,45 @@ const AppShell: React.FC = () => {
   const { midiConnected } = useMidi();
 
   const [updateReady, setUpdateReady] = useState(false);
+  const [mobileGroupId, setMobileGroupId] = useState<string | null>(null);
+  const [visitedPersistent, setVisitedPersistent] = useState<Set<AppTab>>(() => new Set());
+  const waitingSwRef = useRef<ServiceWorker | null>(null);
 
-  // Detect new PWA Service Worker updates so users never have to guess Ctrl+Shift+R
+  // Track visited audio-active tabs so they stay mounted in the background once opened
+  useEffect(() => {
+    if (PERSISTENT_AUDIO_TABS.includes(activeTab)) {
+      setVisitedPersistent(prev => {
+        if (prev.has(activeTab)) return prev;
+        const next = new Set(prev);
+        next.add(activeTab);
+        return next;
+      });
+    }
+  }, [activeTab]);
+
+  // Detect new PWA Service Worker updates and activate cleanly via SKIP_WAITING
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
-    let refreshing = false;
+    let reloaded = false;
     const onControllerChange = () => {
-      if (!refreshing) {
-        refreshing = true;
-        setUpdateReady(true);
+      if (!reloaded && waitingSwRef.current) {
+        reloaded = true;
+        window.location.reload();
       }
     };
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     navigator.serviceWorker.getRegistration?.().then(reg => {
       if (!reg) return;
-      if (reg.waiting) setUpdateReady(true);
+      if (reg.waiting) {
+        waitingSwRef.current = reg.waiting;
+        setUpdateReady(true);
+      }
       reg.addEventListener('updatefound', () => {
         const sw = reg.installing;
         if (!sw) return;
         sw.addEventListener('statechange', () => {
           if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+            waitingSwRef.current = sw;
             setUpdateReady(true);
           }
         });
@@ -174,8 +217,28 @@ const AppShell: React.FC = () => {
     };
   }, []);
 
+  const handleApplyPwaUpdate = () => {
+    if (waitingSwRef.current) {
+      waitingSwRef.current.postMessage({ type: 'SKIP_WAITING' });
+      window.setTimeout(() => window.location.reload(), 400);
+    } else {
+      window.location.reload();
+    }
+  };
+
+  const openCommandPalette = () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+  };
+
+  const activeGroupId =
+    NAV_GROUPS.find(g => g.items.some(i => i.id === activeTab))?.id ?? 'play';
+  const openMobileGroup = NAV_GROUPS.find(g => g.id === mobileGroupId) ?? null;
+
   return (
-    <div className="min-h-screen flex flex-col md:flex-row">
+    <div className="min-h-screen flex flex-col md:flex-row relative">
+      {/* GPU-friendly fixed background layer (replaces background-attachment: fixed) */}
+      <div className="sonic-bg-layer" aria-hidden="true" />
+
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md p-4 gap-3 sticky top-0 h-screen">
         <div className="flex items-center justify-between px-1">
@@ -205,7 +268,12 @@ const AppShell: React.FC = () => {
         <div className="glass-subtle rounded-xl p-2 space-y-2">
           <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 px-1">
             <span>View Mode</span>
-            <span className="font-mono text-cyan-400">Ctrl+K</span>
+            <button
+              onClick={openCommandPalette}
+              className="font-mono text-cyan-400 hover:text-cyan-200 cursor-pointer"
+            >
+              Ctrl+K
+            </button>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             <button
@@ -246,7 +314,7 @@ const AppShell: React.FC = () => {
         {/* Grouped Navigation (4 Studio Sections) */}
         <nav className="flex-1 overflow-y-auto space-y-3 pr-1">
           {NAV_GROUPS.map(group => (
-            <div key={group.title} className="space-y-1">
+            <div key={group.id} className="space-y-1">
               <div className="px-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
                 {group.title}
               </div>
@@ -288,32 +356,45 @@ const AppShell: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
-      <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-cyan-500/15 bg-[#070b15]/95 backdrop-blur-md sticky top-0 z-30">
-        <div className="flex items-center gap-2">
-          <span className="text-base font-black tracking-widest neon-cyan">
+      {/* Mobile Top Header (with Command Search + Sound Voice parity!) */}
+      <header className="md:hidden flex items-center justify-between gap-2 px-3 py-2.5 border-b border-cyan-500/15 bg-[#070b15]/96 sticky top-0 z-30">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-sm font-black tracking-widest neon-cyan">
             SONIC<span className="neon-violet">.OS</span>
           </span>
           <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-amber-400/40 bg-amber-400/10 text-amber-300 font-mono">
             {practiceStreak.currentDays}d
           </span>
         </div>
-        <div className="flex gap-1">
-          <button
-            onClick={() => setInstrument('guitar')}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-              instrument === 'guitar' ? 'pill-active' : 'border-slate-700 text-slate-400'
-            }`}
+
+        <div className="flex items-center gap-1.5 min-w-0">
+          <select
+            aria-label="Playback Sound"
+            value={soundVoice}
+            onChange={e => setSoundVoice(e.target.value as SoundVoice)}
+            className="max-w-[118px] truncate bg-[#060912] border border-cyan-500/30 rounded-lg px-1.5 py-1 text-[11px] text-cyan-200 outline-none"
           >
-            Guitar
+            {SOUND_VOICE_OPTIONS.map(v => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setInstrument(instrument === 'guitar' ? 'piano' : 'guitar')}
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold border pill-active shrink-0"
+            title="Toggle Guitar / Piano View"
+          >
+            {instrument === 'guitar' ? 'Gtr' : 'Pno'}
           </button>
+
           <button
-            onClick={() => setInstrument('piano')}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-              instrument === 'piano' ? 'pill-active' : 'border-slate-700 text-slate-400'
-            }`}
+            onClick={openCommandPalette}
+            aria-label="Open Command Search"
+            className="p-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-300 shrink-0"
           >
-            Piano
+            <Search className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
@@ -324,7 +405,7 @@ const AppShell: React.FC = () => {
           <div className="mb-4 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-cyan-100">
             <span>A newer version of SONIC.OS is ready offline!</span>
             <button
-              onClick={() => window.location.reload()}
+              onClick={handleApplyPwaUpdate}
               className="btn-neon px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" />
@@ -333,45 +414,111 @@ const AppShell: React.FC = () => {
           </div>
         )}
 
-        <Suspense fallback={<ModuleFallback />}>
-          {activeTab === 'tuner' && <TunerView />}
-          {activeTab === 'chords' && <ChordDictionaryView />}
-          {activeTab === 'chordbook' && <ChordBookView />}
-          {activeTab === 'transposer' && <TransposerView />}
-          {activeTab === 'circle' && <CircleView />}
-          {activeTab === 'scales' && <ScaleDictionaryView />}
-          {activeTab === 'metronome' && <MetronomeView />}
-          {activeTab === 'looper' && <LooperView />}
-          {activeTab === 'songwriter' && <SongwriterView />}
-          {activeTab === 'slowdowner' && <SlowdownerView />}
-          {activeTab === 'midi' && <PianoCoachView />}
-          {activeTab === 'kalimba' && <KalimbaView />}
-          {activeTab === 'trainer' && <TrainerView />}
-          {activeTab === 'practice' && <PracticeView />}
-          {activeTab === 'reference' && <ReferenceView />}
-          {activeTab === 'songbook' && <SongbookView />}
-        </Suspense>
+        <ModuleErrorBoundary resetKey={activeTab}>
+          <Suspense fallback={<ModuleFallback />}>
+            {/* Persistent Audio-Active Modules (stay mounted once opened so switching tabs never kills audio/state) */}
+            {visitedPersistent.has('looper') && (
+              <div className={activeTab === 'looper' ? 'block' : 'hidden'}>
+                <LooperView />
+              </div>
+            )}
+            {visitedPersistent.has('slowdowner') && (
+              <div className={activeTab === 'slowdowner' ? 'block' : 'hidden'}>
+                <SlowdownerView />
+              </div>
+            )}
+            {visitedPersistent.has('songwriter') && (
+              <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
+                <SongwriterView />
+              </div>
+            )}
+
+            {/* Standard On-Demand Modules */}
+            {activeTab === 'tuner' && <TunerView />}
+            {activeTab === 'chords' && <ChordDictionaryView />}
+            {activeTab === 'chordbook' && <ChordBookView />}
+            {activeTab === 'transposer' && <TransposerView />}
+            {activeTab === 'circle' && <CircleView />}
+            {activeTab === 'scales' && <ScaleDictionaryView />}
+            {activeTab === 'metronome' && <MetronomeView />}
+            {activeTab === 'midi' && <PianoCoachView />}
+            {activeTab === 'kalimba' && <KalimbaView />}
+            {activeTab === 'trainer' && <TrainerView />}
+            {activeTab === 'practice' && <PracticeView />}
+            {activeTab === 'reference' && <ReferenceView />}
+            {activeTab === 'songbook' && <SongbookView />}
+          </Suspense>
+        </ModuleErrorBoundary>
       </main>
 
       {/* Global Overlays */}
       <FloatingMetronome />
       <CommandPalette />
 
-      {/* Mobile Bottom Scrollable Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#070b15]/95 backdrop-blur-md border-t border-cyan-500/20 flex overflow-x-auto px-1.5 py-1.5 gap-1">
-        {ALL_NAV_ITEMS.map(item => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
+      {/* Mobile Floating Group Picker Drawer */}
+      {openMobileGroup && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-black/60 flex items-end"
+          onClick={() => setMobileGroupId(null)}
+        >
+          <div
+            className="w-full bg-[#090f1e] border-t border-cyan-500/35 rounded-t-2xl p-4 pb-20 space-y-3"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-widest text-cyan-300">
+                {openMobileGroup.title}
+              </span>
+              <button
+                onClick={() => setMobileGroupId(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {openMobileGroup.items.map(item => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileGroupId(null);
+                    }}
+                    className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left ${
+                      active
+                        ? 'nav-active'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-200'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile 4-Group Bottom Dock */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-4 px-2 py-1.5 gap-1">
+        {NAV_GROUPS.map(group => {
+          const Icon = group.icon;
+          const isGroupActive = activeGroupId === group.id;
+          const isDrawerOpen = mobileGroupId === group.id;
           return (
             <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`shrink-0 px-2.5 py-1.5 rounded-xl border border-transparent flex flex-col items-center gap-0.5 text-[10px] ${
-                active ? 'nav-active' : 'text-slate-400'
+              key={group.id}
+              onClick={() => setMobileGroupId(isDrawerOpen ? null : group.id)}
+              className={`py-1.5 rounded-xl border border-transparent flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
+                isGroupActive || isDrawerOpen ? 'nav-active' : 'text-slate-400'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{item.short}</span>
+              <Icon className="w-4 h-4" />
+              <span>{group.shortTitle}</span>
             </button>
           );
         })}
