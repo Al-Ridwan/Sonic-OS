@@ -1,0 +1,398 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, Video, Square, Download, Sparkles, Upload } from 'lucide-react';
+import { getAudioContext } from '../../audio/context';
+import { detectPitchFromBuffer } from '../../audio/pitch';
+import { useStudio } from '../../context/AppContext';
+import { freqToNoteInfo, pitchClassToName } from '../../theory/notes';
+
+const RESYNTH_KEYS = Array.from({ length: 15 }, (_, i) => 60 + i); // C4..D5
+
+export const ResynthReelView: React.FC = () => {
+  const { a4Hz, bpm } = useStudio();
+
+  // Granular / Chromatic Resynth state
+  const [recordingSample, setRecordingSample] = useState(false);
+  const [sampleBuffer, setSampleBuffer] = useState<AudioBuffer | null>(null);
+  const [sampleRootMidi, setSampleRootMidi] = useState<number>(60);
+  const [sampleName, setSampleName] = useState<string>('No sample loaded');
+  const [grainMode, setGrainMode] = useState<'chromatic' | 'granular' | 'reverse'>('chromatic');
+  const [grainSpread, setGrainSpread] = useState<number>(0.18);
+
+  // Riff Reel Video Exporter state
+  const [reelRecording, setReelRecording] = useState(false);
+  const [reelTitle, setReelTitle] = useState('My SONIC.OS Riff');
+  const [reelChords, setReelChords] = useState('Cmaj7 • Am7 • Fmaj7 • G13');
+  const [reelDownloadUrl, setReelDownloadUrl] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sampleFileRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const reelRecRef = useRef<MediaRecorder | null>(null);
+  const reelStreamRef = useRef<MediaStream | null>(null);
+  const animRef = useRef<number>(0);
+
+  // Reactive 60fps Neon Visualizer Canvas for Riff Reel
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+    let frame = 0;
+
+    const draw = () => {
+      frame++;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx2d.fillStyle = '#050812';
+      ctx2d.fillRect(0, 0, w, h);
+
+      // Subtle neon grid
+      ctx2d.strokeStyle = 'rgba(0, 240, 255, 0.08)';
+      ctx2d.lineWidth = 1;
+      for (let x = 0; x < w; x += 32) {
+        ctx2d.beginPath();
+        ctx2d.moveTo(x, 0);
+        ctx2d.lineTo(x, h);
+        ctx2d.stroke();
+      }
+
+      // Reactive neon waveform bars
+      const bars = 36;
+      const barW = (w - 80) / bars;
+      for (let i = 0; i < bars; i++) {
+        const phase = frame * 0.08 + i * 0.35;
+        const amp = reelRecording
+          ? 24 + Math.abs(Math.sin(phase) * Math.cos(phase * 0.6)) * 85
+          : 12 + Math.abs(Math.sin(phase * 0.5)) * 32;
+        const x = 40 + i * barW;
+        const grad = ctx2d.createLinearGradient(x, h / 2 - amp, x, h / 2 + amp);
+        grad.addColorStop(0, '#00f0ff');
+        grad.addColorStop(0.5, '#d078ff');
+        grad.addColorStop(1, '#00ff9d');
+        ctx2d.fillStyle = grad;
+        ctx2d.fillRect(x + 2, h / 2 - amp / 2, Math.max(3, barW - 5), amp);
+      }
+
+      // Overlay Header & Chords
+      ctx2d.fillStyle = '#00f0ff';
+      ctx2d.font = 'bold 16px ui-monospace, monospace';
+      ctx2d.fillText(`SONIC.OS  •  ${bpm} BPM`, 24, 30);
+
+      ctx2d.fillStyle = '#ffffff';
+      ctx2d.font = 'bold 20px system-ui, sans-serif';
+      ctx2d.fillText(reelTitle || 'SONIC.OS Riff Reel', 24, h - 42);
+
+      ctx2d.fillStyle = '#d078ff';
+      ctx2d.font = 'bold 14px ui-monospace, monospace';
+      ctx2d.fillText(reelChords, 24, h - 18);
+
+      animRef.current = requestAnimationFrame(draw);
+    };
+
+    animRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [bpm, reelTitle, reelChords, reelRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
+      reelStreamRef.current?.getTracks().forEach(t => t.stop());
+    };
+  }, [reelDownloadUrl]);
+
+  const analyzeSamplePitch = (buf: AudioBuffer) => {
+    const ch = buf.getChannelData(0);
+    const slice = ch.slice(0, Math.min(ch.length, 4096));
+    const pitch = detectPitchFromBuffer(slice, buf.sampleRate);
+    if (pitch.freq) {
+      const info = freqToNoteInfo(pitch.freq, a4Hz, false);
+      setSampleRootMidi(info.midi);
+      return `${info.note}${info.octave}`;
+    }
+    setSampleRootMidi(60);
+    return 'C4 (default)';
+  };
+
+  const handleRecordSample = async () => {
+    if (recordingSample) {
+      mediaRecRef.current?.stop();
+      setRecordingSample(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = e => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        const ab = await blob.arrayBuffer();
+        const decoded = await getAudioContext().decodeAudioData(ab);
+        setSampleBuffer(decoded);
+        const rootLabel = analyzeSamplePitch(decoded);
+        setSampleName(`Mic Sample (${decoded.duration.toFixed(1)}s • Root ${rootLabel})`);
+        setStatusMsg('Sample captured! Tap any key below to play it chromatically or as granular pads.');
+      };
+      mediaRecRef.current = rec;
+      rec.start();
+      setRecordingSample(true);
+      window.setTimeout(() => {
+        if (rec.state === 'recording') {
+          rec.stop();
+          setRecordingSample(false);
+        }
+      }, 2200);
+    } catch {
+      setStatusMsg('Microphone permission required to record a sample.');
+    }
+  };
+
+  const handleUploadSample = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const ab = await file.arrayBuffer();
+      const decoded = await getAudioContext().decodeAudioData(ab);
+      setSampleBuffer(decoded);
+      const rootLabel = analyzeSamplePitch(decoded);
+      setSampleName(`${file.name} (${decoded.duration.toFixed(1)}s • Root ${rootLabel})`);
+    } catch {
+      setStatusMsg('Could not decode audio sample.');
+    }
+    e.target.value = '';
+  };
+
+  const playResynthNote = (targetMidi: number) => {
+    if (!sampleBuffer) return;
+    const ctx = getAudioContext();
+    const rate = Math.pow(2, (targetMidi - sampleRootMidi) / 12);
+
+    const triggerGrain = (delaySec: number, offsetSec: number, durSec: number, gainAmp: number) => {
+      const src = ctx.createBufferSource();
+      if (grainMode === 'reverse') {
+        const rev = ctx.createBuffer(
+          sampleBuffer.numberOfChannels,
+          sampleBuffer.length,
+          sampleBuffer.sampleRate
+        );
+        for (let c = 0; c < sampleBuffer.numberOfChannels; c++) {
+          const orig = sampleBuffer.getChannelData(c);
+          const out = rev.getChannelData(c);
+          for (let i = 0; i < orig.length; i++) out[i] = orig[orig.length - 1 - i];
+        }
+        src.buffer = rev;
+      } else {
+        src.buffer = sampleBuffer;
+      }
+      src.playbackRate.value = rate;
+      const g = ctx.createGain();
+      const t0 = ctx.currentTime + delaySec;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(gainAmp, t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
+      src.connect(g).connect(ctx.destination);
+      src.start(t0, Math.min(offsetSec, Math.max(0, sampleBuffer.duration - 0.05)), durSec);
+    };
+
+    if (grainMode === 'granular') {
+      // 4 overlapping lush micro-grains
+      for (let g = 0; g < 4; g++) {
+        const offset = Math.min(sampleBuffer.duration * 0.5, g * grainSpread);
+        triggerGrain(g * 0.075, offset, 0.55, 0.25);
+      }
+    } else {
+      triggerGrain(0, 0, Math.min(2.4, sampleBuffer.duration / rate), 0.65);
+    }
+  };
+
+  const toggleReelRecording = async () => {
+    if (reelRecording) {
+      reelRecRef.current?.stop();
+      setReelRecording(false);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      reelStreamRef.current = audioStream;
+      const videoStream = canvas.captureStream(30);
+      const combined = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioStream.getAudioTracks(),
+      ]);
+      const rec = new MediaRecorder(combined, { mimeType: 'video/webm' });
+      const chunks: Blob[] = [];
+      rec.ondataavailable = e => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        audioStream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
+        setReelDownloadUrl(URL.createObjectURL(blob));
+        setStatusMsg('Riff Reel rendered offline! Click Download .WEBM Video.');
+      };
+      reelRecRef.current = rec;
+      rec.start();
+      setReelRecording(true);
+    } catch {
+      setStatusMsg('Mic + Canvas capture permission required to record a Riff Reel.');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-bold tracking-wide text-white flex items-center gap-2">
+          <Sparkles className="w-5 h-5 text-fuchsia-400" />
+          Granular Resynth &amp; Zero-Server Riff Reel Video Studio
+        </h1>
+        <p className="text-xs text-slate-400">
+          Record any 2-second kalimba, guitar, or vocal sound and play it polyphonically — or export a 60fps reactive neon Riff Reel video offline
+        </p>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* SECTION 1: GRANULAR / CHROMATIC RESYNTH */}
+      <div className="glass rounded-2xl p-4 space-y-3 border border-fuchsia-500/25">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white">1. Sample-to-Granular Resynthesis Engine</h2>
+            <p className="text-xs text-slate-400">{sampleName}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleRecordSample}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
+                recordingSample ? 'border-rose-400 bg-rose-500/20 text-rose-200' : 'btn-neon'
+              }`}
+            >
+              {recordingSample ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              {recordingSample ? 'Recording 2s...' : 'Record 2s Mic Sample'}
+            </button>
+            <input ref={sampleFileRef} type="file" accept="audio/*" onChange={handleUploadSample} className="hidden" />
+            <button
+              onClick={() => sampleFileRef.current?.click()}
+              className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Load WAV/MP3
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(['chromatic', 'granular', 'reverse'] as const).map(m => (
+            <button
+              key={m}
+              onClick={() => setGrainMode(m)}
+              className={`px-3 py-1 rounded-lg border capitalize cursor-pointer ${
+                grainMode === m ? 'pill-active' : 'border-slate-700 text-slate-400'
+              }`}
+            >
+              {m} Mode
+            </button>
+          ))}
+          {grainMode === 'granular' && (
+            <label className="flex items-center gap-2 text-slate-300 ml-2">
+              <span>Grain Spread: {Math.round(grainSpread * 1000)}ms</span>
+              <input
+                type="range"
+                min={0.04}
+                max={0.4}
+                step={0.02}
+                value={grainSpread}
+                onChange={e => setGrainSpread(Number(e.target.value))}
+                className="accent-fuchsia-400"
+              />
+            </label>
+          )}
+        </div>
+
+        {/* Playable Chromatic Pad Keyboard */}
+        <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-15 gap-1.5">
+          {RESYNTH_KEYS.map(midi => {
+            const label = `${pitchClassToName(midi % 12, false)}${Math.floor(midi / 12) - 1}`;
+            return (
+              <button
+                key={midi}
+                disabled={!sampleBuffer}
+                onClick={() => playResynthNote(midi)}
+                className="py-3 rounded-xl border border-cyan-500/30 bg-[#080d1a] hover:border-cyan-400 hover:bg-cyan-500/20 font-mono text-xs text-cyan-200 cursor-pointer disabled:opacity-35"
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SECTION 2: ZERO-SERVER RIFF REEL VIDEO EXPORTER */}
+      <div className="glass rounded-2xl p-4 space-y-3 border border-cyan-500/25">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
+              <Video className="w-4 h-4 text-cyan-400" />
+              2. Zero-Server &ldquo;Riff Reel&rdquo; Video Exporter
+            </h2>
+            <p className="text-xs text-slate-400">
+              Capture live audio + reactive neon visualizer &amp; chords directly into a downloadable video file in your browser
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={toggleReelRecording}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
+                reelRecording ? 'border-rose-400 bg-rose-500/20 text-rose-200' : 'btn-neon'
+              }`}
+            >
+              {reelRecording ? <Square className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+              {reelRecording ? 'Stop & Render Reel' : 'Record Riff Reel'}
+            </button>
+            {reelDownloadUrl && (
+              <a
+                href={reelDownloadUrl}
+                download={`${reelTitle.toLowerCase().replace(/\s+/g, '-') || 'riff-reel'}.webm`}
+                className="px-3.5 py-2 rounded-xl border border-emerald-400 bg-emerald-500/15 text-xs font-semibold text-emerald-200 flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" /> Download .WEBM
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input
+            value={reelTitle}
+            onChange={e => setReelTitle(e.target.value)}
+            placeholder="Reel Title..."
+            className="rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+          />
+          <input
+            value={reelChords}
+            onChange={e => setReelChords(e.target.value)}
+            placeholder="Chords overlay (e.g. Cmaj7 • Am7 • Fmaj7 • G7)..."
+            className="rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs font-mono text-fuchsia-200 outline-none focus:border-cyan-400"
+          />
+        </div>
+
+        <canvas
+          ref={canvasRef}
+          width={720}
+          height={240}
+          className="w-full rounded-xl border border-cyan-500/30 bg-[#050812]"
+        />
+      </div>
+    </div>
+  );
+};

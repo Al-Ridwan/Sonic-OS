@@ -60,7 +60,11 @@ export type AppTab =
   | 'songbook'
   | 'fxrack'
   | 'transcriber'
-  | 'microtonal';
+  | 'microtonal'
+  | 'resynth'
+  | 'bandsync'
+  | 'telemetry'
+  | 'ailabs';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -190,6 +194,10 @@ const VALID_TABS = new Set<AppTab>([
   'fxrack',
   'transcriber',
   'microtonal',
+  'resynth',
+  'bandsync',
+  'telemetry',
+  'ailabs',
 ]);
 
 function readTabFromHash(): AppTab {

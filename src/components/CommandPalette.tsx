@@ -32,6 +32,10 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'fxrack', label: 'Modular FX Pedalboard, Convolution IR & 3D Binaural' },
   { tab: 'transcriber', label: 'Live Audio-to-MIDI, Guitar TAB & Kalimba Transcriber' },
   { tab: 'microtonal', label: 'Microtonal & Scala (.scl) Tuning Lab' },
+  { tab: 'resynth', label: 'Granular Resynth & Riff Reel Video Exporter' },
+  { tab: 'bandsync', label: 'Zero-Server Band Sync Mesh & Hardware MIDI SysEx' },
+  { tab: 'telemetry', label: 'Groove Extractor, Reactive Jam & Practice Telemetry' },
+  { tab: 'ailabs', label: 'Harmonic Waterfall, RT60, Posture Cam & Modular AI Pack Hub' },
 ];
 
 export const CommandPalette: React.FC = () => {

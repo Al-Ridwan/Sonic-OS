@@ -24,6 +24,10 @@ import {
   Wand2,
   Globe,
   Cpu,
+  Wifi,
+  Video,
+  BarChart3,
+  HardDrive,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -89,6 +93,18 @@ const TranscriberView = lazy(() =>
 const MicrotonalView = lazy(() =>
   import('./features/microtonal/MicrotonalView').then(m => ({ default: m.MicrotonalView }))
 );
+const ResynthReelView = lazy(() =>
+  import('./features/resynth/ResynthReelView').then(m => ({ default: m.ResynthReelView }))
+);
+const BandSyncView = lazy(() =>
+  import('./features/bandsync/BandSyncView').then(m => ({ default: m.BandSyncView }))
+);
+const TelemetryGrooveView = lazy(() =>
+  import('./features/telemetry/TelemetryGrooveView').then(m => ({ default: m.TelemetryGrooveView }))
+);
+const AiLabsView = lazy(() =>
+  import('./features/ailabs/AiLabsView').then(m => ({ default: m.AiLabsView }))
+);
 
 interface NavItem {
   id: AppTab;
@@ -139,7 +155,8 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
       { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
       { id: 'metronome', label: 'Metronome Lab', short: 'Metro', icon: Timer },
-      { id: 'slowdowner', label: 'Audio Slowdowner', short: 'Slow', icon: Gauge },
+      { id: 'slowdowner', label: 'Audio Slowdowner & Stems', short: 'Stems', icon: Gauge },
+      { id: 'telemetry', label: 'Groove & Telemetry Lab', short: 'Groove', icon: BarChart3 },
     ],
   },
   {
@@ -155,6 +172,9 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'fxrack', label: 'FX Pedalboard & 3D', short: 'FX', icon: Cpu },
       { id: 'transcriber', label: 'Audio→MIDI & TAB', short: 'TAB', icon: Wand2 },
       { id: 'microtonal', label: 'Microtonal & .SCL', short: 'Micro', icon: Globe },
+      { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
+      { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
+      { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
     ],
   },
 ];
@@ -202,6 +222,14 @@ const renderModuleView = (tab: AppTab) => {
       return <TranscriberView />;
     case 'microtonal':
       return <MicrotonalView />;
+    case 'resynth':
+      return <ResynthReelView />;
+    case 'bandsync':
+      return <BandSyncView />;
+    case 'telemetry':
+      return <TelemetryGrooveView />;
+    case 'ailabs':
+      return <AiLabsView />;
   }
 };
 
@@ -335,7 +363,7 @@ const AppShell: React.FC = () => {
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              19 Pro Studio Tools
+              23 Pro Studio Tools
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
