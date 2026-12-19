@@ -9,9 +9,11 @@ import {
   Music,
   BookOpen,
   FileCode2,
+  Compass,
 } from 'lucide-react';
 import { playKalimbaNotes } from '../../audio/synth';
 import { KalimbaSVG } from '../../components/KalimbaSVG';
+import { useApp } from '../../context/AppContext';
 import {
   KALIMBA_17C_CHORDS,
   KALIMBA_KTAB_SONGS,
@@ -21,14 +23,17 @@ import {
   type KalimbaChordVoicing,
   type KalimbaLayoutId,
   type KalimbaStep,
+  type KalimbaTier,
   type KalimbaTine,
 } from '../../theory/kalimba';
 
 const MASTERY_STORAGE_KEY = 'sonic-os-kalimba-mastery-v1';
 
 export const KalimbaView: React.FC = () => {
+  const { setActiveTab } = useApp();
   const [layoutId, setLayoutId] = useState<KalimbaLayoutId>('17-c');
-  const [subTab, setSubTab] = useState<'chords' | 'lessons' | 'ktab'>('chords');
+  const [subTab, setSubTab] = useState<'chords' | 'lessons' | 'ktab' | 'guide'>('lessons');
+  const [lessonTierFilter, setLessonTierFilter] = useState<'All' | KalimbaTier>('All');
   const [showNoteNames, setShowNoteNames] = useState(true);
   const [activeIndices, setActiveIndices] = useState<number[]>([]);
 
@@ -244,7 +249,7 @@ export const KalimbaView: React.FC = () => {
             Kalimba Studio &amp; Interactive Coach
           </h1>
           <p className="text-xs text-slate-400">
-            Playable 17-Key &amp; 21-Key thumb piano, glissando chord finder, 8 lessons &amp; KTab player
+            Playable 17-Key &amp; 21-Key thumb piano, 18 glissando chords, 5-tier 20-lesson mastery course, 12 KTab songs &amp; complete guide
           </p>
         </div>
 
@@ -327,7 +332,7 @@ export const KalimbaView: React.FC = () => {
           }`}
         >
           <BookOpen className="w-3.5 h-3.5" />
-          8-Lesson Coach ({completedIds.length}/{KALIMBA_LESSONS.length})
+          20-Lesson Mastery ({completedIds.length}/{KALIMBA_LESSONS.length})
         </button>
         <button
           onClick={() => {
@@ -340,6 +345,18 @@ export const KalimbaView: React.FC = () => {
         >
           <FileCode2 className="w-3.5 h-3.5" />
           12 KTab Songs &amp; Player
+        </button>
+        <button
+          onClick={() => {
+            clearPlaybackTimers();
+            setSubTab('guide');
+          }}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+            subTab === 'guide' ? 'pill-active border' : 'text-slate-400'
+          }`}
+        >
+          <Compass className="w-3.5 h-3.5" />
+          Complete Guide
         </button>
       </div>
 
@@ -450,8 +467,35 @@ export const KalimbaView: React.FC = () => {
               />
             </div>
 
-            <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
-              {KALIMBA_LESSONS.map(lesson => {
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  'All',
+                  'Tier 1: Foundations',
+                  'Tier 2: Chords & Glissando',
+                  'Tier 3: Expression & Rhythm',
+                  'Tier 4: Folk & Ballads',
+                  'Tier 5: Concert Mastery',
+                ] as const
+              ).map(t => (
+                <button
+                  key={t}
+                  onClick={() => setLessonTierFilter(t)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer ${
+                    lessonTierFilter === t
+                      ? 'pill-active'
+                      : 'border-slate-700/80 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t === 'All' ? 'All (20)' : t.split(':')[0]}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5 max-h-[400px] overflow-y-auto pr-1">
+              {KALIMBA_LESSONS.filter(
+                l => lessonTierFilter === 'All' || l.tier === lessonTierFilter
+              ).map(lesson => {
                 const selected = lesson.id === selectedLesson.id;
                 const done = completedIds.includes(lesson.id);
                 return (
@@ -688,6 +732,68 @@ export const KalimbaView: React.FC = () => {
                 Use <code className="text-cyan-300">&apos;</code> or <code className="text-cyan-300">*</code> for high octaves, and <code className="text-cyan-300">(1 3 5)</code> for chords.
               </span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: COMPLETE KALIMBA GUIDE */}
+      {subTab === 'guide' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="glass rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-bold text-cyan-300">
+              1. Holding, Posture &amp; Thumbnail Angle
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Cradle the kalimba lightly between both palms with your index fingers resting along the
+              upper sides and your middle fingers hovering behind the back sound holes. Keep your
+              thumbnails trimmed to <strong>1–2 mm past the fingertip</strong>. Glide downward off
+              the tip of each tine at a slight angle rather than pushing straight down — this
+              produces a pure, ringing bell tone with zero metallic buzz.
+            </p>
+          </div>
+
+          <div className="glass rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-bold text-fuchsia-300">
+              2. Reading Jianpu Number Notation (KTab)
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Kalimba tabs use universal numbers: <code className="text-cyan-200">1=C, 2=D, 3=E, 4=F, 5=G, 6=A, 7=B</code>.
+              One dot (<code className="text-cyan-200">1•</code> or <code className="text-cyan-200">1&apos;</code>) means
+              one octave higher (C5); two dots (<code className="text-cyan-200">1••</code> or <code className="text-cyan-200">1&apos;&apos;</code>)
+              mean two octaves higher (C6). Parentheses like{' '}
+              <code className="text-emerald-300">(1 3 5)</code> mean pluck or glide those tines together as a chord.
+            </p>
+          </div>
+
+          <div className="glass rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-bold text-emerald-300">
+              3. The Alternating-Tine Chord Secret
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Because kalimba tines alternate Left and Right as the scale ascends, every adjacent
+              tine on the <em>same side</em> skips a scale degree (1–3–5–7 on the right, 2–4–6–1• on
+              the left). That means <strong>every diatonic triad is 3 adjacent tines</strong> and{' '}
+              <strong>every 7th chord is 4 adjacent tines</strong> on one thumb! Just sweep your
+              thumb smoothly outward like a miniature harp.
+            </p>
+          </div>
+
+          <div className="glass rounded-2xl p-4 space-y-2">
+            <h2 className="text-sm font-bold text-amber-300">
+              4. Tuning Your Real Kalimba &amp; Fixing Buzz
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Use a small tuning hammer: tap the <strong>top of a tine downward</strong> (making it
+              longer) to <strong>lower</strong> the pitch; tap the <strong>bottom tip upward</strong>{' '}
+              (making it shorter) to <strong>raise</strong> the pitch. If a high outer tine sounds
+              dead or buzzes, wiggle it gently left-to-right to reseat it against the bridge bar.
+            </p>
+            <button
+              onClick={() => setActiveTab('tuner')}
+              className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer mt-1"
+            >
+              Open Kalimba 17-Key Tuner →
+            </button>
           </div>
         </div>
       )}

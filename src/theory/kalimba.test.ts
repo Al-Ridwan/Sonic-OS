@@ -31,7 +31,9 @@ describe('Kalimba Theory, Chords, Lessons & KTab Parser', () => {
       }
     }
 
-    expect(KALIMBA_LESSONS).toHaveLength(8);
+    expect(KALIMBA_LESSONS).toHaveLength(20);
+    const tiers = new Set(KALIMBA_LESSONS.map(l => l.tier));
+    expect(tiers.size).toBe(5);
     for (const lesson of KALIMBA_LESSONS) {
       expect(lesson.steps.length).toBeGreaterThan(0);
       expect(lesson.proSecret.length).toBeGreaterThan(20);
