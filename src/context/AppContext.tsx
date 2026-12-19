@@ -41,6 +41,7 @@ export type AppTab =
   | 'slowdowner'
   | 'trainer'
   | 'midi'
+  | 'kalimba'
   | 'practice'
   | 'reference'
   | 'songbook';

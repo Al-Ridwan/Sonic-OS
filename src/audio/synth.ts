@@ -9,6 +9,7 @@ export type SoundVoice =
   | 'nylon-guitar'
   | 'grand-piano'
   | 'epiano'
+  | 'kalimba'
   | 'synth-pad'
   | 'organ'
   | 'bass';
@@ -19,6 +20,7 @@ export const SOUND_VOICE_OPTIONS: { id: SoundVoice; label: string }[] = [
   { id: 'nylon-guitar', label: 'Nylon Guitar' },
   { id: 'grand-piano', label: 'Grand Piano' },
   { id: 'epiano', label: 'Electric Piano' },
+  { id: 'kalimba', label: 'Kalimba (Thumb Piano)' },
   { id: 'synth-pad', label: 'Neon Synth Pad' },
   { id: 'organ', label: 'B3 Organ' },
   { id: 'bass', label: 'Electric Bass' },
@@ -207,6 +209,55 @@ function resolveVoice(instrument: InstrumentMode): SoundVoice {
   return instrument === 'guitar' ? 'acoustic-guitar' : 'grand-piano';
 }
 
+function playKalimbaPluck(
+  ctx: AudioContext,
+  dest: AudioNode,
+  freq: number,
+  delaySec: number,
+  durationSec: number,
+  gainPeak: number
+): void {
+  const t0 = ctx.currentTime + delaySec;
+  // Pure singing sine fundamental (resonant hollow wood body)
+  const fund = ctx.createOscillator();
+  const fundGain = ctx.createGain();
+  fund.type = 'sine';
+  fund.frequency.setValueAtTime(freq, t0);
+  fundGain.gain.setValueAtTime(0.0001, t0);
+  fundGain.gain.exponentialRampToValueAtTime(gainPeak * 1.15, t0 + 0.006);
+  fundGain.gain.exponentialRampToValueAtTime(gainPeak * 0.45, t0 + 0.35);
+  fundGain.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(2.8, durationSec));
+  fund.connect(fundGain).connect(dest);
+
+  // Characteristic metallic tine overtone (~2.76x inharmonic cantilever mode, decays fast)
+  const chime = ctx.createOscillator();
+  const chimeGain = ctx.createGain();
+  chime.type = 'sine';
+  chime.frequency.setValueAtTime(freq * 2.76, t0);
+  chimeGain.gain.setValueAtTime(0.0001, t0);
+  chimeGain.gain.exponentialRampToValueAtTime(gainPeak * 0.34, t0 + 0.003);
+  chimeGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
+  chime.connect(chimeGain).connect(dest);
+
+  // Warm 2nd harmonic body shimmer
+  const h2 = ctx.createOscillator();
+  const h2Gain = ctx.createGain();
+  h2.type = 'triangle';
+  h2.frequency.setValueAtTime(freq * 2, t0);
+  h2Gain.gain.setValueAtTime(0.0001, t0);
+  h2Gain.gain.exponentialRampToValueAtTime(gainPeak * 0.14, t0 + 0.005);
+  h2Gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+  h2.connect(h2Gain).connect(dest);
+
+  fund.start(t0);
+  chime.start(t0);
+  h2.start(t0);
+  const stopAt = t0 + Math.min(2.85, durationSec + 0.05);
+  fund.stop(stopAt);
+  chime.stop(t0 + 0.18);
+  h2.stop(t0 + 0.5);
+}
+
 function triggerVoice(
   ctx: AudioContext,
   bus: AudioNode,
@@ -222,9 +273,21 @@ function triggerVoice(
     playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.78, 6500);
   } else if (voice === 'nylon-guitar') {
     playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.32, 2900);
+  } else if (voice === 'kalimba') {
+    playKalimbaPluck(ctx, bus, freq, delaySec, durationSec, gainPeak);
   } else {
     playOscVoice(ctx, bus, freq, delaySec, durationSec, gainPeak, voice);
   }
+}
+
+export function playKalimbaNotes(midiNotes: number[], glideMs = 45): void {
+  if (midiNotes.length === 0) return;
+  const ctx = getAudioContext();
+  const bus = getMasterBus(ctx);
+  const perNoteGain = Math.min(0.18, 0.52 / Math.max(2, midiNotes.length));
+  midiNotes.forEach((m, idx) => {
+    playKalimbaPluck(ctx, bus, midiToFreq(m), (idx * glideMs) / 1000, 2.5, perNoteGain);
+  });
 }
 
 export function playSingleNote(

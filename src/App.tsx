@@ -15,6 +15,7 @@ import {
   Target,
   GraduationCap,
   BookHeart,
+  Sparkles,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -23,6 +24,7 @@ import { AppProvider, useApp, type AppTab } from './context/AppContext';
 import { ChordBookView } from './features/chordbook/ChordBookView';
 import { ChordDictionaryView } from './features/chords/ChordDictionaryView';
 import { CircleView } from './features/circle/CircleView';
+import { KalimbaView } from './features/kalimba/KalimbaView';
 import { LooperView } from './features/looper/LooperView';
 import { MetronomeView } from './features/metronome/MetronomeView';
 import { PianoCoachView } from './features/midi/PianoCoachView';
@@ -48,6 +50,7 @@ const NAV_ITEMS: { id: AppTab; label: string; short: string; icon: React.FC<{ cl
   { id: 'songwriter', label: 'Songwriter & MIDI', short: 'Write', icon: Layers },
   { id: 'slowdowner', label: 'Audio Slowdowner', short: 'Slow', icon: Gauge },
   { id: 'midi', label: 'Learn Piano & MIDI', short: 'Learn', icon: GraduationCap },
+  { id: 'kalimba', label: 'Kalimba Studio & Coach', short: 'Kalimba', icon: Sparkles },
   { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
   { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
   { id: 'reference', label: 'Theory Guide', short: 'Theory', icon: BookMarked },
@@ -209,6 +212,7 @@ const AppShell: React.FC = () => {
         {activeTab === 'songwriter' && <SongwriterView />}
         {activeTab === 'slowdowner' && <SlowdownerView />}
         {activeTab === 'midi' && <PianoCoachView />}
+        {activeTab === 'kalimba' && <KalimbaView />}
         {activeTab === 'trainer' && <TrainerView />}
         {activeTab === 'practice' && <PracticeView />}
         {activeTab === 'reference' && <ReferenceView />}

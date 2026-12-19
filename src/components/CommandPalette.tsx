@@ -25,6 +25,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'slowdowner', label: 'Offline Audio Slowdowner & A-B Looper' },
   { tab: 'trainer', label: 'Note Mastery Trainer (88-Key & 22-Fret)' },
   { tab: 'midi', label: 'Learn Piano & Global MIDI Coach' },
+  { tab: 'kalimba', label: 'Kalimba Studio, Chords, 8 Lessons & KTab Player' },
   { tab: 'practice', label: 'Ear Trainer & Key Drone Pad' },
   { tab: 'reference', label: 'Music Theory Quick Reference' },
   { tab: 'songbook', label: 'Songbook & Stage Mode' },

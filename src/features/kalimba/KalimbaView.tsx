@@ -1,0 +1,671 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Sparkles,
+  Play,
+  Square,
+  Volume2,
+  CheckCircle2,
+  RotateCcw,
+  Music,
+  BookOpen,
+  FileCode2,
+} from 'lucide-react';
+import { playKalimbaNotes } from '../../audio/synth';
+import { KalimbaSVG } from '../../components/KalimbaSVG';
+import {
+  KALIMBA_17C_CHORDS,
+  KALIMBA_LAYOUTS,
+  KALIMBA_LESSONS,
+  parseKalimbaTab,
+  type KalimbaChordVoicing,
+  type KalimbaLayoutId,
+  type KalimbaStep,
+  type KalimbaTine,
+} from '../../theory/kalimba';
+
+const MASTERY_STORAGE_KEY = 'sonic-os-kalimba-mastery-v1';
+
+const SAMPLE_KTABS: { label: string; tab: string }[] = [
+  {
+    label: 'Happy Birthday',
+    tab: "5 5 6 5 1' 7 | 5 5 6 5 2' 1' | 5 5 5' 3' 1' 7 6 | 4' 4' 3' 1' 2' 1'",
+  },
+  {
+    label: 'Jingle Bells',
+    tab: "3 3 3 | 3 3 3 | 3 5 1 2 3 | 4 4 4 4 | 4 3 3 3 | 3 2 2 3 2 5",
+  },
+  {
+    label: 'Pop Chord Ballad',
+    tab: "(1 3 5) 5 1' 3' | (5 7 2') 2' 7 5 | (6 1' 3') 3' 1' 6 | (4 6 1') 1' 6 4 | (1 3 5 7)",
+  },
+];
+
+export const KalimbaView: React.FC = () => {
+  const [layoutId, setLayoutId] = useState<KalimbaLayoutId>('17-c');
+  const [subTab, setSubTab] = useState<'chords' | 'lessons' | 'ktab'>('chords');
+  const [showNoteNames, setShowNoteNames] = useState(true);
+  const [activeIndices, setActiveIndices] = useState<number[]>([]);
+
+  // Chords state
+  const [chordCat, setChordCat] = useState<string>('All');
+  const [selectedChord, setSelectedChord] = useState<KalimbaChordVoicing>(KALIMBA_17C_CHORDS[0]);
+
+  // Lessons state
+  const [selectedLessonId, setSelectedLessonId] = useState<string>(KALIMBA_LESSONS[0].id);
+  const [stepIdx, setStepIdx] = useState(0);
+  const [hitInStep, setHitInStep] = useState<Set<number>>(new Set());
+  const [completedIds, setCompletedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(MASTERY_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [demoRunning, setDemoRunning] = useState(false);
+  const [tempoScale, setTempoScale] = useState(1.0);
+
+  // KTab Player state
+  const [ktabText, setKtabText] = useState(SAMPLE_KTABS[0].tab);
+  const [ktabBpm, setKtabBpm] = useState(88);
+  const [ktabPlaying, setKtabPlaying] = useState(false);
+  const [ktabStepIdx, setKtabStepIdx] = useState(-1);
+
+  const timersRef = useRef<number[]>([]);
+
+  const layout = KALIMBA_LAYOUTS[layoutId];
+  const selectedLesson =
+    KALIMBA_LESSONS.find(l => l.id === selectedLessonId) ?? KALIMBA_LESSONS[0];
+  const parsedKtabSteps = useMemo(
+    () => parseKalimbaTab(ktabText, layoutId),
+    [ktabText, layoutId]
+  );
+
+  const clearPlaybackTimers = () => {
+    timersRef.current.forEach(id => window.clearTimeout(id));
+    timersRef.current = [];
+    setDemoRunning(false);
+    setKtabPlaying(false);
+    setKtabStepIdx(-1);
+  };
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach(id => window.clearTimeout(id));
+    };
+  }, []);
+
+  const flashTines = (indices: number[], ms = 420) => {
+    setActiveIndices(indices);
+    const id = window.setTimeout(() => {
+      setActiveIndices(prev => prev.filter(i => !indices.includes(i)));
+    }, ms);
+    timersRef.current.push(id);
+  };
+
+  const markLessonComplete = (id: string) => {
+    setCompletedIds(prev => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      try {
+        localStorage.setItem(MASTERY_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const handlePluckTine = (tine: KalimbaTine) => {
+    playKalimbaNotes([tine.midi], 0);
+    flashTines([tine.index], 340);
+
+    // Wait-Mode verification when in Lessons tab
+    if (subTab === 'lessons' && !demoRunning && layoutId === '17-c') {
+      const target = selectedLesson.steps[stepIdx];
+      if (!target) return;
+      if (target.tineIndices.includes(tine.index)) {
+        const nextHit = new Set(hitInStep);
+        nextHit.add(tine.index);
+        const allHit = target.tineIndices.every(req => nextHit.has(req));
+        if (allHit) {
+          setHitInStep(new Set());
+          if (stepIdx + 1 >= selectedLesson.steps.length) {
+            markLessonComplete(selectedLesson.id);
+            setStepIdx(0);
+          } else {
+            setStepIdx(stepIdx + 1);
+          }
+        } else {
+          setHitInStep(nextHit);
+        }
+      }
+    }
+  };
+
+  const playChordVoicing = (chord: KalimbaChordVoicing, glideMs = 55) => {
+    setSelectedChord(chord);
+    const midis = chord.tineIndices
+      .map(i => layout.tines[i]?.midi)
+      .filter((m): m is number => m !== undefined);
+    playKalimbaNotes(midis, glideMs);
+    flashTines(chord.tineIndices, 750);
+  };
+
+  const playStepsSequence = (
+    steps: KalimbaStep[],
+    bpm: number,
+    onStep: (idx: number) => void,
+    onFinish: () => void
+  ) => {
+    clearPlaybackTimers();
+    const beatMs = (60 / Math.max(40, bpm)) * 1000;
+    let cursorMs = 0;
+
+    steps.forEach((st, idx) => {
+      const tid = window.setTimeout(() => {
+        onStep(idx);
+        const midis = st.tineIndices
+          .map(i => layout.tines[i]?.midi)
+          .filter((m): m is number => m !== undefined);
+        playKalimbaNotes(midis, st.tineIndices.length > 1 ? 45 : 0);
+        flashTines(st.tineIndices, Math.max(260, st.beats * beatMs * 0.85));
+      }, cursorMs);
+      timersRef.current.push(tid);
+      cursorMs += st.beats * beatMs;
+    });
+
+    const endId = window.setTimeout(() => {
+      onFinish();
+    }, cursorMs + 250);
+    timersRef.current.push(endId);
+  };
+
+  const handlePlayLessonDemo = () => {
+    if (demoRunning) {
+      clearPlaybackTimers();
+      return;
+    }
+    setLayoutId('17-c');
+    setDemoRunning(true);
+    playStepsSequence(
+      selectedLesson.steps,
+      Math.round(selectedLesson.bpm * tempoScale),
+      idx => setStepIdx(idx),
+      () => {
+        setDemoRunning(false);
+        setStepIdx(0);
+      }
+    );
+  };
+
+  const handlePlayKtab = () => {
+    if (ktabPlaying) {
+      clearPlaybackTimers();
+      return;
+    }
+    if (parsedKtabSteps.length === 0) return;
+    setKtabPlaying(true);
+    playStepsSequence(
+      parsedKtabSteps,
+      ktabBpm,
+      idx => setKtabStepIdx(idx),
+      () => {
+        setKtabPlaying(false);
+        setKtabStepIdx(-1);
+      }
+    );
+  };
+
+  const handleTuneSweep = () => {
+    clearPlaybackTimers();
+    layout.tines.forEach((t, i) => {
+      const id = window.setTimeout(() => {
+        playKalimbaNotes([t.midi], 0);
+        flashTines([t.index], 260);
+      }, i * 165);
+      timersRef.current.push(id);
+    });
+  };
+
+  // Determine which tines should glow in cyan as guides
+  const highlightedIndices = useMemo(() => {
+    if (subTab === 'chords' && layoutId === '17-c') {
+      return selectedChord.tineIndices;
+    }
+    if (subTab === 'lessons' && layoutId === '17-c') {
+      return selectedLesson.steps[stepIdx]?.tineIndices ?? [];
+    }
+    if (subTab === 'ktab' && ktabStepIdx >= 0) {
+      return parsedKtabSteps[ktabStepIdx]?.tineIndices ?? [];
+    }
+    return [];
+  }, [subTab, layoutId, selectedChord, selectedLesson, stepIdx, ktabStepIdx, parsedKtabSteps]);
+
+  const filteredChords = useMemo(() => {
+    if (chordCat === 'All') return KALIMBA_17C_CHORDS;
+    return KALIMBA_17C_CHORDS.filter(c => c.category === chordCat);
+  }, [chordCat]);
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-wide text-white flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-cyan-400" />
+            Kalimba Studio &amp; Interactive Coach
+          </h1>
+          <p className="text-xs text-slate-400">
+            Playable 17-Key &amp; 21-Key thumb piano, glissando chord finder, 8 lessons &amp; KTab player
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={layoutId}
+            onChange={e => {
+              clearPlaybackTimers();
+              setLayoutId(e.target.value as KalimbaLayoutId);
+            }}
+            className="bg-[#080d1a] border border-cyan-500/35 rounded-xl px-3 py-1.5 text-xs text-cyan-200 outline-none"
+          >
+            {Object.values(KALIMBA_LAYOUTS).map(l => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setShowNoteNames(v => !v)}
+            className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
+          >
+            {showNoteNames ? 'Numbers + Notes' : 'Numbers Only'}
+          </button>
+
+          <button
+            onClick={handleTuneSweep}
+            className="px-3 py-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-xs text-fuchsia-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            Tune Sweep
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Kalimba Board */}
+      <div className="glass rounded-2xl p-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-300">
+            Tap any tine to pluck &bull;{' '}
+            <span className="text-cyan-300 font-semibold">Cyan = Target / Chord Tines</span> &bull;{' '}
+            <span className="text-emerald-300 font-semibold">Green = Plucked</span>
+          </span>
+          <span className="font-mono text-[11px] text-fuchsia-300">
+            {layout.keyLabel} • {layout.tines.length} Tines
+          </span>
+        </div>
+
+        <KalimbaSVG
+          tines={layout.tines}
+          highlightedIndices={highlightedIndices}
+          activeIndices={activeIndices}
+          onPluckTine={handlePluckTine}
+          showNoteNames={showNoteNames}
+        />
+      </div>
+
+      {/* Sub-tab Switcher */}
+      <div className="glass-subtle rounded-xl p-1 inline-flex flex-wrap gap-1">
+        <button
+          onClick={() => {
+            clearPlaybackTimers();
+            setSubTab('chords');
+          }}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+            subTab === 'chords' ? 'pill-active border' : 'text-slate-400'
+          }`}
+        >
+          <Music className="w-3.5 h-3.5" />
+          Chords &amp; Glissando ({KALIMBA_17C_CHORDS.length})
+        </button>
+        <button
+          onClick={() => {
+            clearPlaybackTimers();
+            setSubTab('lessons');
+          }}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+            subTab === 'lessons' ? 'pill-active border' : 'text-slate-400'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          8-Lesson Coach ({completedIds.length}/{KALIMBA_LESSONS.length})
+        </button>
+        <button
+          onClick={() => {
+            clearPlaybackTimers();
+            setSubTab('ktab');
+          }}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+            subTab === 'ktab' ? 'pill-active border' : 'text-slate-400'
+          }`}
+        >
+          <FileCode2 className="w-3.5 h-3.5" />
+          KTab Player &amp; Importer
+        </button>
+      </div>
+
+      {/* SUB-TAB 1: CHORDS & GLISSANDO FINDER */}
+      {subTab === 'chords' && (
+        <div className="space-y-4">
+          {/* Active Chord Detail Card */}
+          <div className="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/25">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-lg font-black text-cyan-300">{selectedChord.symbol}</span>
+                <span className="text-sm font-semibold text-white">{selectedChord.name}</span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-fuchsia-500/15 border border-fuchsia-500/35 text-fuchsia-200 font-semibold">
+                  {selectedChord.thumbTechnique}
+                </span>
+              </div>
+              <div className="text-xs font-mono text-emerald-300">
+                Jianpu Tines: {selectedChord.jianpu} &nbsp;|&nbsp; Notes:{' '}
+                {selectedChord.tineIndices
+                  .map(i => KALIMBA_LAYOUTS['17-c'].tines[i]?.noteName)
+                  .join(' – ')}
+              </div>
+              <p className="text-xs text-slate-300 max-w-2xl">{selectedChord.tip}</p>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => playChordVoicing(selectedChord, 48)}
+                className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Glide Chord
+              </button>
+              <button
+                onClick={() => playChordVoicing(selectedChord, 175)}
+                className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
+              >
+                Slow Arpeggio
+              </button>
+            </div>
+          </div>
+
+          {/* Category Filters */}
+          <div className="flex flex-wrap gap-1.5">
+            {['All', 'Triad', '7th & Lush', 'Sus & Add9', 'Split-Thumb'].map(cat => (
+              <button
+                key={cat}
+                onClick={() => setChordCat(cat)}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                  chordCat === cat
+                    ? 'pill-active'
+                    : 'border-slate-700/80 text-slate-400 hover:text-white'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Chord Cards Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {filteredChords.map(chord => {
+              const active = chord.id === selectedChord.id;
+              return (
+                <button
+                  key={chord.id}
+                  onClick={() => {
+                    if (layoutId !== '17-c') setLayoutId('17-c');
+                    playChordVoicing(chord, 52);
+                  }}
+                  className={`text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                    active
+                      ? 'border-cyan-400 bg-cyan-500/12 shadow-[0_0_16px_rgba(0,240,255,0.18)]'
+                      : 'glass border-slate-800 hover:border-cyan-500/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-base font-black text-white">{chord.symbol}</span>
+                    <span className="text-[10px] font-mono text-fuchsia-300">{chord.category}</span>
+                  </div>
+                  <div className="text-xs font-mono text-cyan-300 mt-1">{chord.jianpu}</div>
+                  <div className="text-[11px] text-slate-400 mt-1">{chord.thumbTechnique}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: 8-LESSON INTERACTIVE KALIMBA COACH */}
+      {subTab === 'lessons' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Lesson Selector */}
+          <div className="glass rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Progressive Curriculum
+              </h2>
+              <span className="text-[11px] font-mono text-emerald-300">
+                {Math.round((completedIds.length / KALIMBA_LESSONS.length) * 100)}% Mastered
+              </span>
+            </div>
+
+            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all"
+                style={{ width: `${(completedIds.length / KALIMBA_LESSONS.length) * 100}%` }}
+              />
+            </div>
+
+            <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+              {KALIMBA_LESSONS.map(lesson => {
+                const selected = lesson.id === selectedLesson.id;
+                const done = completedIds.includes(lesson.id);
+                return (
+                  <button
+                    key={lesson.id}
+                    onClick={() => {
+                      clearPlaybackTimers();
+                      setLayoutId('17-c');
+                      setSelectedLessonId(lesson.id);
+                      setStepIdx(0);
+                      setHitInStep(new Set());
+                    }}
+                    className={`w-full text-left rounded-xl p-2.5 border transition cursor-pointer ${
+                      selected
+                        ? 'border-cyan-400 bg-cyan-500/12'
+                        : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] uppercase tracking-wider text-fuchsia-300 font-semibold">
+                        {lesson.tier}
+                      </span>
+                      {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                    </div>
+                    <div className="text-xs font-bold text-white mt-0.5">{lesson.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Active Lesson Workspace */}
+          <div className="lg:col-span-2 glass rounded-2xl p-4 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white">{selectedLesson.title}</h2>
+                <p className="text-xs text-slate-400 mt-0.5">{selectedLesson.subtitle}</p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={tempoScale}
+                  onChange={e => setTempoScale(Number(e.target.value))}
+                  className="bg-[#080d1a] border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value={0.6}>60% Slow</option>
+                  <option value={0.8}>80% Practice</option>
+                  <option value={1.0}>100% Tempo</option>
+                  <option value={1.2}>120% Fast</option>
+                </select>
+                <button
+                  onClick={handlePlayLessonDemo}
+                  className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {demoRunning ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  {demoRunning ? 'Stop Demo' : 'Watch & Hear Demo'}
+                </button>
+                <button
+                  onClick={() => {
+                    clearPlaybackTimers();
+                    setStepIdx(0);
+                    setHitInStep(new Set());
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-300 cursor-pointer"
+                  title="Restart Wait Mode"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Wait-Mode Live Step Strip */}
+            <div className="rounded-xl bg-[#060a14] border border-cyan-500/25 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-cyan-300 font-semibold">
+                  Wait Mode: Step {stepIdx + 1} of {selectedLesson.steps.length} — Pluck the glowing cyan tine(s) above!
+                </span>
+                <span className="font-mono text-fuchsia-300">
+                  {selectedLesson.steps[stepIdx]?.hint}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {selectedLesson.steps.map((st, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => {
+                      setStepIdx(idx);
+                      setHitInStep(new Set());
+                      const midis = st.tineIndices
+                        .map(i => layout.tines[i]?.midi)
+                        .filter((m): m is number => m !== undefined);
+                      playKalimbaNotes(midis, 45);
+                      flashTines(st.tineIndices, 400);
+                    }}
+                    className={`px-2 py-1 rounded-lg font-mono text-xs border cursor-pointer transition ${
+                      idx === stepIdx
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 font-bold'
+                        : idx < stepIdx
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : 'border-slate-800 bg-slate-900/60 text-slate-400'
+                    }`}
+                  >
+                    {st.jianpu}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* KTab Sheet */}
+            <div className="rounded-xl bg-slate-900/60 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                Kalimba Number Notation (KTab)
+              </div>
+              <div className="font-mono text-xs text-slate-200 leading-relaxed">
+                {selectedLesson.ktab}
+              </div>
+            </div>
+
+            {/* Pro Kalimba Secret */}
+            <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">
+                Pro Kalimba Secret
+              </div>
+              <p className="text-xs text-amber-100/90 leading-relaxed">
+                {selectedLesson.proSecret}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: KTAB PLAYER & CONVERTER */}
+      {subTab === 'ktab' && (
+        <div className="glass rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                Universal KTab Number-Notation Player
+              </h2>
+              <p className="text-xs text-slate-400">
+                Paste any numbered kalimba tab from the web (e.g. <code className="text-cyan-300">1 3 5 1&apos; (1 3 5)</code> or note names like <code className="text-cyan-300">C4 E4 G4</code>) to hear &amp; watch it animate live!
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {SAMPLE_KTABS.map(s => (
+                <button
+                  key={s.label}
+                  onClick={() => {
+                    clearPlaybackTimers();
+                    setKtabText(s.tab);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-cyan-400 text-[11px] text-slate-200 cursor-pointer"
+                >
+                  Load: {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <textarea
+            value={ktabText}
+            onChange={e => {
+              clearPlaybackTimers();
+              setKtabText(e.target.value);
+            }}
+            rows={4}
+            placeholder="Paste kalimba numbers here: 1 2 3 5 1' (1 3 5)..."
+            className="w-full rounded-xl bg-[#060a14] border border-cyan-500/30 p-3 font-mono text-sm text-cyan-100 outline-none"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handlePlayKtab}
+                disabled={parsedKtabSteps.length === 0}
+                className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+              >
+                {ktabPlaying ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {ktabPlaying ? 'Stop KTab' : `Play & Animate (${parsedKtabSteps.length} steps)`}
+              </button>
+
+              <label className="text-xs text-slate-300 flex items-center gap-2">
+                <span>BPM: {ktabBpm}</span>
+                <input
+                  type="range"
+                  min={50}
+                  max={160}
+                  value={ktabBpm}
+                  onChange={e => setKtabBpm(Number(e.target.value))}
+                  className="accent-cyan-400"
+                />
+              </label>
+            </div>
+
+            <span className="text-[11px] text-slate-400">
+              Use <code className="text-cyan-300">&apos;</code> or <code className="text-cyan-300">*</code> for high octaves, and <code className="text-cyan-300">(1 3 5)</code> for chords.
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
