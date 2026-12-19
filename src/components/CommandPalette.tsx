@@ -28,7 +28,10 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'kalimba', label: 'Kalimba Studio, Chords, 8 Lessons & KTab Player' },
   { tab: 'practice', label: 'Ear Trainer & Key Drone Pad' },
   { tab: 'reference', label: 'Music Theory Quick Reference' },
-  { tab: 'songbook', label: 'Songbook & Stage Mode' },
+  { tab: 'songbook', label: 'Songbook & OLED Stage Mode' },
+  { tab: 'fxrack', label: 'Modular FX Pedalboard, Convolution IR & 3D Binaural' },
+  { tab: 'transcriber', label: 'Live Audio-to-MIDI, Guitar TAB & Kalimba Transcriber' },
+  { tab: 'microtonal', label: 'Microtonal & Scala (.scl) Tuning Lab' },
 ];
 
 export const CommandPalette: React.FC = () => {

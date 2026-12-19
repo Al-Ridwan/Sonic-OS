@@ -21,6 +21,9 @@ import {
   Search,
   X,
   Columns2,
+  Wand2,
+  Globe,
+  Cpu,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -76,6 +79,15 @@ const ReferenceView = lazy(() =>
 );
 const SongbookView = lazy(() =>
   import('./features/songbook/SongbookView').then(m => ({ default: m.SongbookView }))
+);
+const FxRackView = lazy(() =>
+  import('./features/fxrack/FxRackView').then(m => ({ default: m.FxRackView }))
+);
+const TranscriberView = lazy(() =>
+  import('./features/transcriber/TranscriberView').then(m => ({ default: m.TranscriberView }))
+);
+const MicrotonalView = lazy(() =>
+  import('./features/microtonal/MicrotonalView').then(m => ({ default: m.MicrotonalView }))
 );
 
 interface NavItem {
@@ -140,6 +152,9 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'looper', label: '4-Track Looper', short: 'Looper', icon: Disc },
       { id: 'songwriter', label: 'Songwriter & MIDI', short: 'Write', icon: Layers },
       { id: 'songbook', label: 'Songbook & Stage', short: 'Songs', icon: FileText },
+      { id: 'fxrack', label: 'FX Pedalboard & 3D', short: 'FX', icon: Cpu },
+      { id: 'transcriber', label: 'Audio→MIDI & TAB', short: 'TAB', icon: Wand2 },
+      { id: 'microtonal', label: 'Microtonal & .SCL', short: 'Micro', icon: Globe },
     ],
   },
 ];
@@ -181,6 +196,12 @@ const renderModuleView = (tab: AppTab) => {
       return <ReferenceView />;
     case 'songbook':
       return <SongbookView />;
+    case 'fxrack':
+      return <FxRackView />;
+    case 'transcriber':
+      return <TranscriberView />;
+    case 'microtonal':
+      return <MicrotonalView />;
   }
 };
 
@@ -314,7 +335,7 @@ const AppShell: React.FC = () => {
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              16 Pro Studio Tools
+              19 Pro Studio Tools
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">

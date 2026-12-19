@@ -57,7 +57,10 @@ export type AppTab =
   | 'kalimba'
   | 'practice'
   | 'reference'
-  | 'songbook';
+  | 'songbook'
+  | 'fxrack'
+  | 'transcriber'
+  | 'microtonal';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -184,6 +187,9 @@ const VALID_TABS = new Set<AppTab>([
   'practice',
   'reference',
   'songbook',
+  'fxrack',
+  'transcriber',
+  'microtonal',
 ]);
 
 function readTabFromHash(): AppTab {

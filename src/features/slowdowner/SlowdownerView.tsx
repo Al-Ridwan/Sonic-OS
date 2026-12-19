@@ -1,8 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, Play, Pause, Repeat, RotateCcw, Sparkles, Save, ArrowRight } from 'lucide-react';
+import {
+  Upload,
+  Play,
+  Pause,
+  Repeat,
+  RotateCcw,
+  Sparkles,
+  Save,
+  ArrowRight,
+  Sliders,
+} from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { analyzeAudioBufferChords, type SongAnalysisResult } from '../../audio/songAnalyzer';
+import {
+  attachStemMixerToAudioElement,
+  DEFAULT_STEM_LEVELS,
+  STEM_PRESETS,
+  type StemId,
+  type StemLevels,
+  type StemMixerHandle,
+} from '../../audio/stemSeparator';
 import { useStudio } from '../../context/AppContext';
+
+const STEM_META: { id: StemId; label: string; sub: string; accent: string }[] = [
+  { id: 'vocals', label: 'Vocals / Lead', sub: 'Center Mid (220Hz–4.2kHz)', accent: 'accent-fuchsia-400' },
+  { id: 'bass', label: 'Bass / Sub', sub: 'Low End (<220Hz)', accent: 'accent-emerald-400' },
+  { id: 'instruments', label: 'Guitar / Keys', sub: 'Stereo Sides (Backing)', accent: 'accent-cyan-400' },
+  { id: 'drums', label: 'Drums / Air', sub: 'Highs & Cymbals (>4.2kHz)', accent: 'accent-amber-400' },
+];
 
 export const SlowdownerView: React.FC = () => {
   const { sendToTransposer, saveSong, setActiveTab, openChord } = useStudio();
@@ -22,8 +47,41 @@ export const SlowdownerView: React.FC = () => {
   const [analysis, setAnalysis] = useState<SongAnalysisResult | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
+  // Offline 4-Stem Isolator state
+  const [stemLevels, setStemLevels] = useState<StemLevels>(DEFAULT_STEM_LEVELS);
+  const [soloStem, setSoloStem] = useState<StemId | null>(null);
+  const stemMixerRef = useRef<StemMixerHandle | null>(null);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const ensureStemMixer = () => {
+    if (!stemMixerRef.current && audioRef.current) {
+      try {
+        stemMixerRef.current = attachStemMixerToAudioElement(audioRef.current, stemLevels);
+      } catch {
+        // ignore if already attached
+      }
+    }
+  };
+
+  useEffect(() => {
+    const effective: StemLevels = soloStem
+      ? {
+          vocals: soloStem === 'vocals' ? Math.max(1, stemLevels.vocals) : 0,
+          bass: soloStem === 'bass' ? Math.max(1, stemLevels.bass) : 0,
+          instruments: soloStem === 'instruments' ? Math.max(1, stemLevels.instruments) : 0,
+          drums: soloStem === 'drums' ? Math.max(1, stemLevels.drums) : 0,
+        }
+      : stemLevels;
+    stemMixerRef.current?.setLevels(effective);
+  }, [stemLevels, soloStem]);
+
+  useEffect(() => {
+    return () => {
+      stemMixerRef.current?.destroy();
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -75,10 +133,12 @@ export const SlowdownerView: React.FC = () => {
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el || !audioUrl) return;
+    ensureStemMixer();
     if (playing) {
       el.pause();
       setPlaying(false);
     } else {
+      getAudioContext().resume().catch(() => {});
       el.play().catch(() => {});
       setPlaying(true);
     }
@@ -123,10 +183,10 @@ export const SlowdownerView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-wide text-white">
-            Offline Audio Slowdowner &amp; Song-to-Chord Analyzer
+            Offline Audio Slowdowner, 4-Stem Isolator &amp; Chord Analyzer
           </h1>
           <p className="text-xs text-slate-400">
-            Load any local MP3/WAV song to slow down solos (50%–150%), loop A–B sections, and extract timestamped chords offline
+            Load any local MP3/WAV to isolate/mute stems in real time (0 MB offline DSP), slow down solos (50%–150%), loop A–B, and extract chords
           </p>
         </div>
 
@@ -291,6 +351,111 @@ export const SlowdownerView: React.FC = () => {
                 {Math.round(s * 100)}%
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Real-Time Offline 4-Stem Isolator & Mixer (Zero-Bloat Mid/Side + 3-Band Crossover) */}
+        <div className="glass-subtle rounded-xl p-4 space-y-3 border border-cyan-500/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5" />
+                Offline 4-Stem Isolator &amp; Mixer (Real-Time DSP)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Mute vocals for karaoke, cut stereo backing guitars to jam along, or solo the bassline — 100% offline with zero downloads
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {STEM_PRESETS.map(p => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    ensureStemMixer();
+                    setSoloStem(null);
+                    setStemLevels(p.levels);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-cyan-400 text-[11px] text-slate-200 cursor-pointer"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {STEM_META.map(stem => {
+              const val = stemLevels[stem.id];
+              const isSolo = soloStem === stem.id;
+              const isMuted = val === 0 || (soloStem !== null && !isSolo);
+              return (
+                <div
+                  key={stem.id}
+                  className={`rounded-xl p-3 border space-y-2 ${
+                    isSolo
+                      ? 'border-emerald-400/60 bg-emerald-500/10'
+                      : isMuted
+                        ? 'border-slate-800 bg-slate-950/60 opacity-65'
+                        : 'border-slate-800 bg-[#070c18]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1">
+                    <div>
+                      <div className="text-xs font-bold text-white">{stem.label}</div>
+                      <div className="text-[10px] text-slate-400">{stem.sub}</div>
+                    </div>
+                    <span className="font-mono text-xs text-cyan-300">
+                      {Math.round(val * 100)}%
+                    </span>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    value={val}
+                    onChange={e => {
+                      ensureStemMixer();
+                      setStemLevels(prev => ({ ...prev, [stem.id]: Number(e.target.value) }));
+                    }}
+                    className={`w-full cursor-pointer ${stem.accent}`}
+                  />
+
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => {
+                        ensureStemMixer();
+                        setStemLevels(prev => ({
+                          ...prev,
+                          [stem.id]: prev[stem.id] === 0 ? 1 : 0,
+                        }));
+                      }}
+                      className={`flex-1 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        val === 0
+                          ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                          : 'border-slate-700 text-slate-300 hover:border-rose-400/40'
+                      }`}
+                    >
+                      {val === 0 ? 'MUTED' : 'M'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        ensureStemMixer();
+                        setSoloStem(prev => (prev === stem.id ? null : stem.id));
+                      }}
+                      className={`flex-1 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                        isSolo
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                          : 'border-slate-700 text-slate-300 hover:border-emerald-400/40'
+                      }`}
+                    >
+                      {isSolo ? 'SOLO' : 'S'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
