@@ -570,6 +570,118 @@ export const KALIMBA_LESSONS: KalimbaLesson[] = [
   },
 ];
 
+export interface KalimbaTabSong {
+  id: string;
+  title: string;
+  genre: string;
+  difficulty: 'Easy' | 'Intermediate' | 'Showcase';
+  bpm: number;
+  tab: string;
+}
+
+/**
+ * 12 Classic Public-Domain Kalimba KTab Songs (17-Key C Major Jianpu Notation)
+ * Combined with the 8 Coach Lessons = 20 total playable Kalimba pieces offline!
+ */
+export const KALIMBA_KTAB_SONGS: KalimbaTabSong[] = [
+  {
+    id: 'kt-happy-birthday',
+    title: 'Happy Birthday',
+    genre: 'Classic / Celebration',
+    difficulty: 'Easy',
+    bpm: 92,
+    tab: "5 5 6 5 1' 7 | 5 5 6 5 2' 1' | 5 5 5' 3' 1' 7 6 | 4' 4' 3' 1' 2' 1'",
+  },
+  {
+    id: 'kt-jingle-bells',
+    title: 'Jingle Bells',
+    genre: 'Holiday / Classic',
+    difficulty: 'Easy',
+    bpm: 112,
+    tab: "3 3 3 | 3 3 3 | 3 5 1 2 3 | 4 4 4 4 | 4 3 3 3 | 3 2 2 3 2 5 | 3 3 3 | 3 3 3 | 3 5 1 2 3 | 4 4 4 4 | 4 3 3 3 | 5 5 4 2 1",
+  },
+  {
+    id: 'kt-greensleeves',
+    title: 'Greensleeves (Full Melody)',
+    genre: 'Renaissance / Folk',
+    difficulty: 'Intermediate',
+    bpm: 84,
+    tab: "(6 1') 1' 2' 3' 4' 3' 2' 7 5 6 7 1' 6 6 5 6 7 5 | 6 1' 2' 3' 4' 3' 2' 7 5 6 7 1' 7 6 5 6 | (5' 1') 5' 4' 3' 2' 7 5 6 7 1' 6",
+  },
+  {
+    id: 'kt-brahms-lullaby',
+    title: "Brahms' Lullaby (Cradle Song)",
+    genre: 'Classical / Lullaby',
+    difficulty: 'Easy',
+    bpm: 74,
+    tab: "3 3 (5 1) 3 3 (5 1) | 3 5 1' 7 6 6 5 | 2 3 4 2 2 3 4 | 2 4 7 6 5 7 1' | 1 1 (1' 3 5) 6 4 5 | 3 1 4 5 6 (5 1 3)",
+  },
+  {
+    id: 'kt-fur-elise',
+    title: 'Für Elise (Theme in A Minor)',
+    genre: 'Classical / Beethoven',
+    difficulty: 'Intermediate',
+    bpm: 96,
+    tab: "3' 2' 3' 2' 3' 7 2' 1' (6 1) | 1 3 6 7 | 3 5 7 1' | 3 3' 2' 3' 2' 3' 7 2' 1' (6 1) | 1 3 6 7 | 3 1' 7 (6 1)",
+  },
+  {
+    id: 'kt-auld-lang-syne',
+    title: 'Auld Lang Syne',
+    genre: 'Scottish Folk',
+    difficulty: 'Easy',
+    bpm: 82,
+    tab: "5 (1' 3) 1' 1' 3' | (2' 5) 1' 2' 3' | (1' 4 6) 1' 3' 5' | (6' 4 6) | 6' 5' 3' 3' 1' | 2' 1' 2' 3' | 1' 6 6 5 | (1' 3 5)",
+  },
+  {
+    id: 'kt-minuet-g',
+    title: 'Minuet in G (Adapted to C)',
+    genre: 'Classical / Bach',
+    difficulty: 'Intermediate',
+    bpm: 100,
+    tab: "5' 1' 2' 3' 4' | 5' 1' 1' | 6' 4' 5' 6' 7' | 1'' 1' 1' | 4' 5' 4' 3' 2' | 3' 4' 3' 2' 1' | 7 1' 2' 3' 1' | 2'",
+  },
+  {
+    id: 'kt-danny-boy',
+    title: 'Danny Boy (Londonderry Air)',
+    genre: 'Celtic / Ballad',
+    difficulty: 'Intermediate',
+    bpm: 68,
+    tab: "7 1' 2' (3' 1 5) 2' 3' 6' 5' 3' 2' 1' | (6 4) 1' 3' 4' (5' 1 3) 6' 5' 3' 1' 3' (2' 5 7) | 7 1' 2' (3' 1 5) 2' 3' 6' 5' 3' 2' 1' | (6 4) 7 1' 2' 1'",
+  },
+  {
+    id: 'kt-aura-lee',
+    title: 'Aura Lee (Classic Ballad)',
+    genre: 'Folk / Ballad',
+    difficulty: 'Easy',
+    bpm: 76,
+    tab: "5 1' 7 1' 2' 6 2' | 1' 7 6 7 (1' 3 5) | 5 1' 7 1' 2' 6 2' | 1' 7 6 7 (1' 3 5) | (3' 1) 3' 3' 3' | (3' 6) 3' 3' | 3' 2' 1' 2' 3' 2' 1'",
+  },
+  {
+    id: 'kt-house-rising-sun',
+    title: 'House of the Rising Sun',
+    genre: 'Folk / Blues',
+    difficulty: 'Intermediate',
+    bpm: 78,
+    tab: "6 (6 1' 3') 1' 2' 3' | (1' 3' 5') 3' 1' | (2' 4' 6') 4' 2' | (4 6 1') 6 4 | (6 1' 3') 3' 1' 6 | (5 7 2') 7 5 | (6 1' 3')",
+  },
+  {
+    id: 'kt-shenandoah',
+    title: 'Shenandoah',
+    genre: 'American Folk',
+    difficulty: 'Easy',
+    bpm: 70,
+    tab: "5 (1' 3) 1' 1' 2' 3' 4' 5' (6' 4) | 5' 3' (5' 1) 4' 3' 2' 3' | 3' 4' 3' 2' 1' 6 (5 1 3) | 5 1' 2' 3' 2' 1'",
+  },
+  {
+    id: 'kt-pop-chords',
+    title: 'Dreamy Pop Ballad Arpeggio (C–G–Am–F)',
+    genre: 'Ambient / Lofi',
+    difficulty: 'Showcase',
+    bpm: 72,
+    tab: "(1 3 5) 5 1' 3' | (5 7 2') 2' 7 5 | (6 1' 3') 3' 1' 6 | (4 6 1') 1' 6 4 | (1 3 5 7) 1' 3' 5' 1''",
+  },
+];
+
 /**
  * Parse user-pasted Kalimba Number Notation (KTab) into playable steps.
  * Supports:

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   KALIMBA_17C_CHORDS,
+  KALIMBA_KTAB_SONGS,
   KALIMBA_LAYOUTS,
   KALIMBA_LESSONS,
   parseKalimbaTab,
@@ -54,5 +55,13 @@ describe('Kalimba Theory, Chords, Lessons & KTab Parser', () => {
     expect(steps[4].tineIndices).toEqual([8, 9, 10]); // (1 3 5) chord
     expect(steps[5].tineIndices).toEqual([8]); // C4
     expect(steps[6].tineIndices).toEqual([10]); // G4
+  });
+
+  it('parses all 12 bundled public-domain KTab songs cleanly', () => {
+    expect(KALIMBA_KTAB_SONGS).toHaveLength(12);
+    for (const song of KALIMBA_KTAB_SONGS) {
+      const steps = parseKalimbaTab(song.tab, '17-c');
+      expect(steps.length).toBeGreaterThanOrEqual(15);
+    }
   });
 });
