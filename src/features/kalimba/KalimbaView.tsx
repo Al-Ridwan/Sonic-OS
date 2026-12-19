@@ -10,6 +10,9 @@ import {
   BookOpen,
   FileCode2,
   Compass,
+  Upload,
+  BookmarkPlus,
+  Trash2,
 } from 'lucide-react';
 import { playKalimbaNotes } from '../../audio/synth';
 import { KalimbaSVG } from '../../components/KalimbaSVG';
@@ -28,6 +31,14 @@ import {
 } from '../../theory/kalimba';
 
 const MASTERY_STORAGE_KEY = 'sonic-os-kalimba-mastery-v1';
+const SAVED_KTABS_STORAGE_KEY = 'sonic-os-kalimba-saved-tabs-v1';
+
+interface SavedKtab {
+  id: string;
+  title: string;
+  bpm: number;
+  tab: string;
+}
 
 export const KalimbaView: React.FC = () => {
   const { setActiveTab } = useApp();
@@ -62,6 +73,16 @@ export const KalimbaView: React.FC = () => {
   const [ktabBpm, setKtabBpm] = useState(KALIMBA_KTAB_SONGS[0].bpm);
   const [ktabPlaying, setKtabPlaying] = useState(false);
   const [ktabStepIdx, setKtabStepIdx] = useState(-1);
+  const [savedKtabs, setSavedKtabs] = useState<SavedKtab[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_KTABS_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as SavedKtab[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [ktabNotice, setKtabNotice] = useState<string | null>(null);
+  const ktabFileRef = useRef<HTMLInputElement | null>(null);
 
   const timersRef = useRef<number[]>([]);
 
@@ -207,6 +228,51 @@ export const KalimbaView: React.FC = () => {
       }
     );
     setKtabPlaying(true);
+  };
+
+  const persistSavedKtabs = (next: SavedKtab[]) => {
+    setSavedKtabs(next);
+    try {
+      localStorage.setItem(SAVED_KTABS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSaveCurrentKtab = () => {
+    const cleanTab = ktabText.trim();
+    if (!cleanTab) return;
+    const title = ktabTitle.trim() || `My Kalimba Tab ${savedKtabs.length + 1}`;
+    const entry: SavedKtab = {
+      id: `user-ktab-${Date.now()}`,
+      title,
+      bpm: ktabBpm,
+      tab: cleanTab,
+    };
+    persistSavedKtabs([entry, ...savedKtabs]);
+    setKtabNotice(`Saved "${title}" offline to My Saved Tabs!`);
+  };
+
+  const handleDeleteSavedKtab = (id: string) => {
+    persistSavedKtabs(savedKtabs.filter(t => t.id !== id));
+  };
+
+  const handleImportKtabFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result ?? '').trim();
+      if (content) {
+        clearPlaybackTimers();
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        setKtabTitle(baseName);
+        setKtabText(content);
+        setKtabNotice(`Imported "${file.name}" — ready to play or save!`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handleTuneSweep = () => {
@@ -628,84 +694,78 @@ export const KalimbaView: React.FC = () => {
         </div>
       )}
 
-      {/* SUB-TAB 3: 12-SONG KTAB LIBRARY & UNIVERSAL PLAYER */}
+      {/* SUB-TAB 3: 25-SONG KTAB LIBRARY & UNIVERSAL PLAYER */}
       {subTab === 'ktab' && (
         <div className="space-y-4">
-          {/* 25 Public-Domain KTab Song Cards */}
-          <div className="glass rounded-2xl p-4 space-y-3">
+          {/* Universal KTab Player, File Importer & Save-Offline Bar (at top for instant visibility) */}
+          <div className="glass rounded-2xl p-4 space-y-3 border border-cyan-500/25">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white">
-                  25 Famous Public-Domain Kalimba KTab Songs
+                  Universal KTab Player &amp; Importer
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Click any song to load its Jianpu number tab and animate it live on the 17-key board (45 total Kalimba pieces with the 20 Coach lessons)
+                  Paste numbered tabs (e.g. <code className="text-cyan-300">1 3 5 1&apos; (1 3 5)</code>) or import a <code className="text-cyan-300">.txt</code> file, then save them offline!
                 </p>
               </div>
-              <span className="text-[11px] font-mono text-cyan-300">
-                Loaded: {ktabTitle}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={ktabFileRef}
+                  type="file"
+                  accept=".txt,.ktab,.tab,.md"
+                  onChange={handleImportKtabFile}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => ktabFileRef.current?.click()}
+                  className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import .txt File
+                </button>
+                <button
+                  onClick={handleSaveCurrentKtab}
+                  disabled={!ktabText.trim()}
+                  className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  Save Tab Offline
+                </button>
+              </div>
+            </div>
+
+            {ktabNotice && (
+              <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+                {ktabNotice}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={ktabTitle}
+                onChange={e => setKtabTitle(e.target.value)}
+                placeholder="Song title..."
+                className="flex-1 min-w-[180px] rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
+              />
+              <span className="text-[11px] text-slate-400">
+                Use <code className="text-cyan-300">&apos;</code> or <code className="text-cyan-300">*</code> for high octaves, <code className="text-cyan-300">(1 3 5)</code> for chords.
               </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {KALIMBA_KTAB_SONGS.map(song => {
-                const active = song.title === ktabTitle;
-                return (
-                  <button
-                    key={song.id}
-                    onClick={() => {
-                      clearPlaybackTimers();
-                      setLayoutId('17-c');
-                      setKtabTitle(song.title);
-                      setKtabText(song.tab);
-                      setKtabBpm(song.bpm);
-                    }}
-                    className={`text-left rounded-xl p-3 border transition cursor-pointer ${
-                      active
-                        ? 'border-cyan-400 bg-cyan-500/12'
-                        : 'border-slate-800 bg-slate-900/50 hover:border-cyan-500/40'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{song.title}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 shrink-0">
-                        {song.difficulty}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      {song.genre} &bull; {song.bpm} BPM
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* KTab Editor & Live Animator */}
-          <div className="glass rounded-2xl p-4 space-y-3">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Universal KTab Number-Notation Player ({ktabTitle})
-              </h2>
-              <p className="text-xs text-slate-400">
-                Edit or paste any numbered kalimba tab from the web (e.g. <code className="text-cyan-300">1 3 5 1&apos; (1 3 5)</code> or note names like <code className="text-cyan-300">C4 E4 G4</code>) to hear &amp; watch it animate live!
-              </p>
             </div>
 
             <textarea
               value={ktabText}
               onChange={e => {
                 clearPlaybackTimers();
-                setKtabTitle('Custom KTab');
                 setKtabText(e.target.value);
               }}
-              rows={4}
+              rows={3}
               placeholder="Paste kalimba numbers here: 1 2 3 5 1' (1 3 5)..."
               className="w-full rounded-xl bg-[#060a14] border border-cyan-500/30 p-3 font-mono text-sm text-cyan-100 outline-none"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   onClick={handlePlayKtab}
                   disabled={parsedKtabSteps.length === 0}
@@ -727,10 +787,95 @@ export const KalimbaView: React.FC = () => {
                   />
                 </label>
               </div>
+            </div>
+          </div>
 
-              <span className="text-[11px] text-slate-400">
-                Use <code className="text-cyan-300">&apos;</code> or <code className="text-cyan-300">*</code> for high octaves, and <code className="text-cyan-300">(1 3 5)</code> for chords.
+          {/* My Saved Offline KTabs */}
+          {savedKtabs.length > 0 && (
+            <div className="glass rounded-2xl p-4 space-y-2.5 border border-emerald-500/25">
+              <h2 className="text-sm font-bold text-emerald-300">
+                My Saved Kalimba Tabs ({savedKtabs.length})
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {savedKtabs.map(saved => (
+                  <div
+                    key={saved.id}
+                    className="rounded-xl p-3 border border-emerald-500/30 bg-emerald-500/5 flex items-center justify-between gap-2"
+                  >
+                    <button
+                      onClick={() => {
+                        clearPlaybackTimers();
+                        setLayoutId('17-c');
+                        setKtabTitle(saved.title);
+                        setKtabText(saved.tab);
+                        setKtabBpm(saved.bpm);
+                      }}
+                      className="text-left flex-1 cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-white">{saved.title}</div>
+                      <div className="text-[11px] text-slate-400">{saved.bpm} BPM &bull; Saved Offline</div>
+                    </button>
+                    <button
+                      onClick={() => handleDeleteSavedKtab(saved.id)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 cursor-pointer"
+                      title="Delete saved tab"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 25 Public-Domain KTab Song Cards */}
+          <div className="glass rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  25 Famous Public-Domain Kalimba KTab Songs
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Click any song to load its Jianpu number tab into the player above (45 total Kalimba pieces with the 20 Coach lessons)
+                </p>
+              </div>
+              <span className="text-[11px] font-mono text-cyan-300">
+                Loaded: {ktabTitle}
               </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {KALIMBA_KTAB_SONGS.map(song => {
+                const active = song.title === ktabTitle;
+                return (
+                  <button
+                    key={song.id}
+                    onClick={() => {
+                      clearPlaybackTimers();
+                      setLayoutId('17-c');
+                      setKtabTitle(song.title);
+                      setKtabText(song.tab);
+                      setKtabBpm(song.bpm);
+                      setKtabNotice(null);
+                    }}
+                    className={`text-left rounded-xl p-3 border transition cursor-pointer ${
+                      active
+                        ? 'border-cyan-400 bg-cyan-500/12'
+                        : 'border-slate-800 bg-slate-900/50 hover:border-cyan-500/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{song.title}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 shrink-0">
+                        {song.difficulty}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {song.genre} &bull; {song.bpm} BPM
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
