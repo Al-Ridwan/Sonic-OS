@@ -12,21 +12,38 @@ import {
   Maximize2,
   Minimize2,
   Printer,
+  Radio,
+  Zap,
 } from 'lucide-react';
 import { playChordAudio } from '../../audio/synth';
-import { useStudio } from '../../context/AppContext';
+import { useStudio, useTransport } from '../../context/AppContext';
 import { exportBackupJson, importBackupJson, type SongEntry } from '../../storage/store';
 import { getChordData, parseChordSymbol } from '../../theory/chords';
+import { normalizePitchClass } from '../../theory/notes';
 import { transposeText } from '../../theory/transpose';
 
 export const SongbookView: React.FC = () => {
-  const { store, instrument, saveSong, deleteSong, replaceStore, openChord } = useStudio();
+  const {
+    store,
+    instrument,
+    saveSong,
+    deleteSong,
+    replaceStore,
+    openChord,
+    setBpm,
+    setDroneRoot,
+    droneOn,
+    toggleDrone,
+  } = useStudio();
+  const { metroRunning, metroBeat, beatPulseKey } = useTransport();
   const [selectedId, setSelectedId] = useState<string>(store.songs[0]?.id ?? '');
   const [editing, setEditing] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const [scrollSpeed, setScrollSpeed] = useState(2);
   const [sheetTranspose, setSheetTranspose] = useState(0);
   const [stageMode, setStageMode] = useState(false);
+  const [silentStrobe, setSilentStrobe] = useState(false);
+  const [strobeFlash, setStrobeFlash] = useState(false);
   const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -79,6 +96,42 @@ export const SongbookView: React.FC = () => {
     }, 55);
     return () => window.clearInterval(id);
   }, [autoScroll, scrollSpeed]);
+
+  // Silent visual beat strobe for OLED Stage Mode (syncs to active metronome or song BPM)
+  useEffect(() => {
+    if (!stageMode || !silentStrobe) {
+      setStrobeFlash(false);
+      return;
+    }
+    if (metroRunning) {
+      setStrobeFlash(true);
+      const t = window.setTimeout(() => setStrobeFlash(false), 110);
+      return () => window.clearTimeout(t);
+    }
+    const ms = Math.max(250, Math.round((60 / Math.max(40, activeSong?.bpm ?? 100)) * 1000));
+    const id = window.setInterval(() => {
+      setStrobeFlash(true);
+      window.setTimeout(() => setStrobeFlash(false), 110);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [stageMode, silentStrobe, metroRunning, beatPulseKey, activeSong?.bpm]);
+
+  const handleSyncSongToStudio = () => {
+    if (!activeSong) return;
+    if (activeSong.bpm >= 30 && activeSong.bpm <= 240) {
+      setBpm(activeSong.bpm);
+    }
+    const keyToken = activeSong.key.trim().split(/\s+/)[0];
+    const pc = normalizePitchClass(keyToken);
+    if (pc !== null) {
+      setDroneRoot(pc);
+      if (!droneOn) toggleDrone();
+    }
+    setBackupMsg({
+      ok: true,
+      text: `Synced Studio to ${activeSong.title}: ${activeSong.bpm} BPM & Drone Key ${activeSong.key}.`,
+    });
+  };
 
   const transposedContent = useMemo(() => {
     if (!activeSong) return '';
@@ -186,7 +239,19 @@ export const SongbookView: React.FC = () => {
   };
 
   return (
-    <div className={stageMode ? 'fixed inset-0 z-50 bg-[#04060c] p-6 flex flex-col gap-4' : 'space-y-4'}>
+    <div
+      className={
+        stageMode
+          ? `fixed inset-0 z-50 bg-black p-6 flex flex-col gap-4 transition-shadow duration-75 ${
+              strobeFlash
+                ? metroBeat === 0
+                  ? 'ring-4 ring-inset ring-emerald-400'
+                  : 'ring-4 ring-inset ring-cyan-400/80'
+                : ''
+            }`
+          : 'space-y-4'
+      }
+    >
       {!stageMode && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -360,6 +425,31 @@ export const SongbookView: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Cross-module Context Piping: sync global BPM + Drone Key to this song */}
+                    <button
+                      onClick={handleSyncSongToStudio}
+                      className="px-2.5 py-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-xs font-semibold text-fuchsia-200 flex items-center gap-1 cursor-pointer"
+                      title="Sync Metronome BPM & Background Drone Key to this song"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      Sync BPM + Drone
+                    </button>
+
+                    {stageMode && (
+                      <button
+                        onClick={() => setSilentStrobe(v => !v)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                          silentStrobe
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-700 text-slate-300'
+                        }`}
+                        title="Silent screen-edge visual beat strobe for OLED Stage Mode"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        {silentStrobe ? 'Strobe On' : 'Visual Strobe'}
+                      </button>
+                    )}
+
                     {/* In-sheet live transpose */}
                     <div className="glass-subtle rounded-xl px-1.5 py-1 flex items-center gap-1 text-xs font-mono">
                       <button

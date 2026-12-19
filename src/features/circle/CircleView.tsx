@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Volume2, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, Volume2, Plus, Trash2, Radio } from 'lucide-react';
 import { playChordAudio } from '../../audio/synth';
 import { CircleOfFifthsSVG } from '../../components/CircleOfFifthsSVG';
 import { useStudio } from '../../context/AppContext';
@@ -8,7 +8,15 @@ import { CIRCLE_OF_FIFTHS } from '../../theory/circle';
 import { mod12, pitchClassToName } from '../../theory/notes';
 
 export const CircleView: React.FC = () => {
-  const { instrument, openChord, openScale, sendToTransposer } = useStudio();
+  const {
+    instrument,
+    openChord,
+    openScale,
+    sendToTransposer,
+    droneOn,
+    setDroneRoot,
+    toggleDrone,
+  } = useStudio();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedMode, setSelectedMode] = useState<'major' | 'minor'>('major');
   const [wheelQueue, setWheelQueue] = useState<string[]>([]);
@@ -80,13 +88,24 @@ export const CircleView: React.FC = () => {
                 </span>
               </div>
             </div>
-            <div className="text-right">
+            <div className="text-right space-y-1.5">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">
                 {selectedMode === 'major' ? 'Relative Minor' : 'Relative Major'}
               </div>
               <div className="text-lg font-mono font-bold text-fuchsia-300">
                 {selectedMode === 'major' ? keyDef.minorName : `${keyDef.majorName} Maj`}
               </div>
+              <button
+                onClick={() => {
+                  setDroneRoot(activeRoot);
+                  if (!droneOn) toggleDrone();
+                }}
+                className="px-2.5 py-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-[11px] font-semibold text-fuchsia-200 inline-flex items-center gap-1 cursor-pointer"
+                title="Start Background Drone Pad in this key"
+              >
+                <Radio className="w-3 h-3" />
+                Drone in Key
+              </button>
             </div>
           </div>
 

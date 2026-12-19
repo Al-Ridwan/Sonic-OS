@@ -1,30 +1,121 @@
-import React from 'react';
-import { Square, Minus, Plus, Radio } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import React, { useState } from 'react';
+import { Square, Minus, Plus, Radio, SlidersHorizontal, Play, X } from 'lucide-react';
+import { getMasterSynthVolume, setMasterSynthVolume } from '../audio/synth';
+import { useStudio, useTransport } from '../context/AppContext';
 import { SHARP_NOTES } from '../theory/notes';
 
 export const FloatingMetronome: React.FC = () => {
   const {
-    metroRunning,
     activeTab,
     bpm,
     setBpm,
     toggleMetronome,
     setActiveTab,
-    metroBeat,
-    beatPulseKey,
     droneOn,
     droneRoot,
+    droneVol,
+    setDroneVol,
     toggleDrone,
-  } = useApp();
+  } = useStudio();
+  const { metroRunning, metroBeat, beatPulseKey } = useTransport();
+
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [synthVol, setSynthVol] = useState(() => getMasterSynthVolume());
 
   const showMetro = metroRunning && activeTab !== 'metronome';
   const showDrone = droneOn && activeTab !== 'practice';
 
-  if (!showMetro && !showDrone) return null;
+  const handleSynthVol = (v: number) => {
+    setSynthVol(v);
+    setMasterSynthVolume(v);
+  };
 
   return (
     <div className="fixed bottom-20 md:bottom-5 right-4 z-50 flex flex-col items-end gap-2">
+      {/* Live Global Studio Mixer Drawer */}
+      {mixerOpen && (
+        <div
+          className="glass rounded-2xl p-3.5 w-64 border-cyan-400/50 space-y-3"
+          style={{ boxShadow: '0 10px 32px rgba(0,0,0,0.7), 0 0 22px rgba(0,240,255,0.2)' }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-cyan-300 flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Global Studio Mixer
+            </span>
+            <button
+              onClick={() => setMixerOpen(false)}
+              className="p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Close Studio Mixer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Master Synth / Chords Volume */}
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] text-slate-300">
+              <span>Synth &amp; Chords</span>
+              <span className="font-mono text-cyan-300">{Math.round(synthVol * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.02}
+              value={synthVol}
+              onChange={e => handleSynthVol(Number(e.target.value))}
+              className="w-full accent-cyan-400"
+            />
+          </div>
+
+          {/* Background Drone Pad */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-300">
+              <span>Drone ({SHARP_NOTES[droneRoot]})</span>
+              <button
+                onClick={toggleDrone}
+                className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                  droneOn
+                    ? 'border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'border-slate-700 text-slate-400'
+                }`}
+              >
+                {droneOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <input
+              type="range"
+              min={0.05}
+              max={1}
+              step={0.05}
+              value={droneVol}
+              onChange={e => setDroneVol(Number(e.target.value))}
+              className="w-full accent-fuchsia-400"
+            />
+          </div>
+
+          {/* Metronome Quick Toggle */}
+          <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
+            <span className="font-mono text-cyan-200">{bpm} BPM</span>
+            <button
+              onClick={toggleMetronome}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border cursor-pointer ${
+                metroRunning
+                  ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                  : 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {metroRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              {metroRunning ? 'Stop Click' : 'Start Click'}
+            </button>
+          </div>
+          <div className="text-[10px] text-slate-500 font-mono">
+            Hotkeys: Alt+M Metro &bull; Alt+D Drone &bull; Alt+S Split
+          </div>
+        </div>
+      )}
+
       {showDrone && (
         <div
           className="glass rounded-2xl px-3.5 py-2 border-fuchsia-400/50 flex items-center gap-3"
@@ -51,55 +142,71 @@ export const FloatingMetronome: React.FC = () => {
         </div>
       )}
 
-      {showMetro && (
-        <div
-          className="glass rounded-2xl px-3.5 py-2.5 border-cyan-400/50 flex items-center gap-3"
-          style={{ boxShadow: '0 8px 28px rgba(0,0,0,0.6), 0 0 20px rgba(0,240,255,0.22)' }}
-        >
+      <div className="flex items-center gap-2">
+        {showMetro && (
           <div
-            key={beatPulseKey}
-            className={`w-3.5 h-3.5 rounded-full animate-beat ${
-              metroBeat === 0
-                ? 'bg-fuchsia-400 shadow-[0_0_12px_#d078ff]'
-                : 'bg-emerald-400 shadow-[0_0_12px_#00ff9d]'
-            }`}
-          />
-          <button
-            onClick={() => setActiveTab('metronome')}
-            className="text-left hover:opacity-90 transition cursor-pointer"
-            title="Open Metronome"
+            className="glass rounded-2xl px-3.5 py-2.5 border-cyan-400/50 flex items-center gap-3"
+            style={{ boxShadow: '0 8px 28px rgba(0,0,0,0.6), 0 0 20px rgba(0,240,255,0.22)' }}
           >
-            <div className="text-[10px] uppercase tracking-wider text-slate-400 leading-none">
-              Metronome
-            </div>
-            <div className="text-sm font-mono font-bold neon-cyan leading-tight">{bpm} BPM</div>
-          </button>
+            <div
+              key={beatPulseKey}
+              className={`w-3.5 h-3.5 rounded-full animate-beat ${
+                metroBeat === 0
+                  ? 'bg-fuchsia-400 shadow-[0_0_12px_#d078ff]'
+                  : 'bg-emerald-400 shadow-[0_0_12px_#00ff9d]'
+              }`}
+            />
+            <button
+              onClick={() => setActiveTab('metronome')}
+              className="text-left hover:opacity-90 transition cursor-pointer"
+              title="Open Metronome"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 leading-none">
+                Metronome
+              </div>
+              <div className="text-sm font-mono font-bold neon-cyan leading-tight">{bpm} BPM</div>
+            </button>
 
-          <div className="flex items-center gap-1 border-l border-slate-700/80 pl-2.5">
-            <button
-              onClick={() => setBpm(bpm - 5)}
-              className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
-              aria-label="Decrease BPM by 5"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setBpm(bpm + 5)}
-              className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
-              aria-label="Increase BPM by 5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={toggleMetronome}
-              className="ml-0.5 px-2.5 h-7 rounded-lg bg-rose-500/20 border border-rose-400/50 text-rose-300 hover:bg-rose-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer"
-              aria-label="Stop Metronome"
-            >
-              <Square className="w-3 h-3 fill-current" /> Stop
-            </button>
+            <div className="flex items-center gap-1 border-l border-slate-700/80 pl-2.5">
+              <button
+                onClick={() => setBpm(bpm - 5)}
+                className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
+                aria-label="Decrease BPM by 5"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setBpm(bpm + 5)}
+                className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
+                aria-label="Increase BPM by 5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={toggleMetronome}
+                className="ml-1 w-7 h-7 rounded-lg bg-rose-500/20 border border-rose-400/50 hover:bg-rose-500/30 flex items-center justify-center text-rose-300 cursor-pointer"
+                aria-label="Stop Metronome"
+              >
+                <Square className="w-3 h-3 fill-current" />
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* Compact Studio Mixer Toggle Pill */}
+        <button
+          onClick={() => setMixerOpen(o => !o)}
+          className={`glass rounded-full p-2.5 border transition cursor-pointer ${
+            mixerOpen
+              ? 'border-cyan-400 text-cyan-200 shadow-[0_0_16px_rgba(0,240,255,0.35)]'
+              : 'border-cyan-500/35 text-slate-300 hover:text-cyan-200'
+          }`}
+          title="Open Global Studio Mixer (Synth / Drone / Metronome)"
+          aria-label="Toggle Global Studio Mixer"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

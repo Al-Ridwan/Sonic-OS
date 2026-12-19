@@ -38,6 +38,27 @@ export function setGlobalA4Hz(hz: number): void {
 }
 
 let sharedReverbInput: GainNode | null = null;
+let sharedMasterGain: GainNode | null = null;
+let masterSynthVolume = 0.85;
+
+export function setMasterSynthVolume(vol: number): void {
+  masterSynthVolume = Math.max(0, Math.min(1, vol));
+  if (sharedMasterGain) {
+    try {
+      sharedMasterGain.gain.setTargetAtTime(
+        masterSynthVolume,
+        sharedMasterGain.context.currentTime,
+        0.04
+      );
+    } catch {
+      sharedMasterGain.gain.value = masterSynthVolume;
+    }
+  }
+}
+
+export function getMasterSynthVolume(): number {
+  return masterSynthVolume;
+}
 
 function getMasterBus(ctx: AudioContext): AudioNode {
   if (sharedReverbInput && sharedReverbInput.context === ctx) {
@@ -61,23 +82,26 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   damp.type = 'lowpass';
   damp.frequency.value = 2600;
 
-  // Master soft-knee limiter prevents clipping when Drone + Metronome + Backing Band + Chords stack
+  // Master soft-knee limiter + volume fader prevents clipping when Drone + Metronome + Backing Band + Chords stack
+  const masterOut = ctx.createGain();
+  masterOut.gain.value = masterSynthVolume;
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -8;
   limiter.knee.value = 12;
   limiter.ratio.value = 8;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
-  limiter.connect(ctx.destination);
+  masterOut.connect(limiter).connect(ctx.destination);
 
-  input.connect(dry).connect(limiter);
+  input.connect(dry).connect(masterOut);
   input.connect(d1).connect(damp);
   input.connect(d2).connect(damp);
   d1.connect(fb1).connect(d2);
   d2.connect(fb2).connect(d1);
-  damp.connect(wet).connect(limiter);
+  damp.connect(wet).connect(masterOut);
 
   sharedReverbInput = input;
+  sharedMasterGain = masterOut;
   return input;
 }
 

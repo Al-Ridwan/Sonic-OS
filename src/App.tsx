@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   X,
+  Columns2,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -146,6 +147,45 @@ const NAV_GROUPS: NavGroup[] = [
 // Audio-active modules stay mounted once visited so switching tabs never kills loops/playback
 const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter'];
 
+const renderModuleView = (tab: AppTab) => {
+  switch (tab) {
+    case 'tuner':
+      return <TunerView />;
+    case 'chords':
+      return <ChordDictionaryView />;
+    case 'chordbook':
+      return <ChordBookView />;
+    case 'transposer':
+      return <TransposerView />;
+    case 'circle':
+      return <CircleView />;
+    case 'scales':
+      return <ScaleDictionaryView />;
+    case 'metronome':
+      return <MetronomeView />;
+    case 'looper':
+      return <LooperView />;
+    case 'songwriter':
+      return <SongwriterView />;
+    case 'slowdowner':
+      return <SlowdownerView />;
+    case 'midi':
+      return <PianoCoachView />;
+    case 'kalimba':
+      return <KalimbaView />;
+    case 'trainer':
+      return <TrainerView />;
+    case 'practice':
+      return <PracticeView />;
+    case 'reference':
+      return <ReferenceView />;
+    case 'songbook':
+      return <SongbookView />;
+  }
+};
+
+const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap(g => g.items);
+
 const ModuleFallback: React.FC = () => (
   <div className="glass rounded-2xl p-8 flex items-center justify-center gap-3 text-xs text-cyan-300 font-mono">
     <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping" />
@@ -162,15 +202,42 @@ const AppShell: React.FC = () => {
     soundVoice,
     setSoundVoice,
     metroRunning,
+    toggleMetronome,
     droneOn,
+    toggleDrone,
     practiceStreak,
   } = useStudio();
   const { midiConnected } = useMidi();
 
   const [updateReady, setUpdateReady] = useState(false);
   const [mobileGroupId, setMobileGroupId] = useState<string | null>(null);
+  const [splitTab, setSplitTab] = useState<AppTab | null>(null);
   const [visitedPersistent, setVisitedPersistent] = useState<Set<AppTab>>(() => new Set());
   const waitingSwRef = useRef<ServiceWorker | null>(null);
+
+  const toggleSplitView = () => {
+    setSplitTab(prev => (prev ? null : activeTab === 'chords' ? 'scales' : 'chords'));
+  };
+
+  // Global Hands-Free Stage Hotkeys (Alt+M Metronome, Alt+D Drone, Alt+S Split Workbench)
+  useEffect(() => {
+    const onHotkey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'm') {
+        e.preventDefault();
+        toggleMetronome();
+      } else if (k === 'd') {
+        e.preventDefault();
+        toggleDrone();
+      } else if (k === 's') {
+        e.preventDefault();
+        setSplitTab(prev => (prev ? null : activeTab === 'chords' ? 'scales' : 'chords'));
+      }
+    };
+    window.addEventListener('keydown', onHotkey);
+    return () => window.removeEventListener('keydown', onHotkey);
+  }, [toggleMetronome, toggleDrone, activeTab]);
 
   // Track visited audio-active tabs so they stay mounted in the background once opened
   useEffect(() => {
@@ -309,6 +376,18 @@ const AppShell: React.FC = () => {
               ))}
             </select>
           </div>
+          <button
+            onClick={toggleSplitView}
+            className={`w-full py-1.5 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              splitTab
+                ? 'pill-active'
+                : 'border-slate-700/80 text-slate-300 hover:border-cyan-500/40'
+            }`}
+            title="Pin two studio modules side-by-side (Alt+S)"
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+            {splitTab ? 'Close Split View' : 'Split Workbench (Alt+S)'}
+          </button>
         </div>
 
         {/* Grouped Navigation (4 Studio Sections) */}
@@ -400,7 +479,11 @@ const AppShell: React.FC = () => {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 p-4 md:p-6 pb-24 md:pb-10 max-w-6xl w-full mx-auto">
+      <main
+        className={`flex-1 min-w-0 p-4 md:p-6 pb-24 md:pb-10 w-full mx-auto ${
+          splitTab ? 'max-w-[1640px]' : 'max-w-6xl'
+        }`}
+      >
         {updateReady && (
           <div className="mb-4 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-cyan-100">
             <span>A newer version of SONIC.OS is ready offline!</span>
@@ -414,41 +497,69 @@ const AppShell: React.FC = () => {
           </div>
         )}
 
-        <ModuleErrorBoundary resetKey={activeTab}>
-          <Suspense fallback={<ModuleFallback />}>
-            {/* Persistent Audio-Active Modules (stay mounted once opened so switching tabs never kills audio/state) */}
-            {visitedPersistent.has('looper') && (
-              <div className={activeTab === 'looper' ? 'block' : 'hidden'}>
-                <LooperView />
-              </div>
-            )}
-            {visitedPersistent.has('slowdowner') && (
-              <div className={activeTab === 'slowdowner' ? 'block' : 'hidden'}>
-                <SlowdownerView />
-              </div>
-            )}
-            {visitedPersistent.has('songwriter') && (
-              <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
-                <SongwriterView />
-              </div>
-            )}
+        <div className={splitTab ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 items-start' : ''}>
+          <div className="min-w-0">
+            <ModuleErrorBoundary resetKey={activeTab}>
+              <Suspense fallback={<ModuleFallback />}>
+                {/* Persistent Audio-Active Modules (stay mounted once opened so switching tabs never kills audio/state) */}
+                {visitedPersistent.has('looper') && (
+                  <div className={activeTab === 'looper' ? 'block' : 'hidden'}>
+                    <LooperView />
+                  </div>
+                )}
+                {visitedPersistent.has('slowdowner') && (
+                  <div className={activeTab === 'slowdowner' ? 'block' : 'hidden'}>
+                    <SlowdownerView />
+                  </div>
+                )}
+                {visitedPersistent.has('songwriter') && (
+                  <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
+                    <SongwriterView />
+                  </div>
+                )}
 
-            {/* Standard On-Demand Modules */}
-            {activeTab === 'tuner' && <TunerView />}
-            {activeTab === 'chords' && <ChordDictionaryView />}
-            {activeTab === 'chordbook' && <ChordBookView />}
-            {activeTab === 'transposer' && <TransposerView />}
-            {activeTab === 'circle' && <CircleView />}
-            {activeTab === 'scales' && <ScaleDictionaryView />}
-            {activeTab === 'metronome' && <MetronomeView />}
-            {activeTab === 'midi' && <PianoCoachView />}
-            {activeTab === 'kalimba' && <KalimbaView />}
-            {activeTab === 'trainer' && <TrainerView />}
-            {activeTab === 'practice' && <PracticeView />}
-            {activeTab === 'reference' && <ReferenceView />}
-            {activeTab === 'songbook' && <SongbookView />}
-          </Suspense>
-        </ModuleErrorBoundary>
+                {/* Standard On-Demand Modules */}
+                {!PERSISTENT_AUDIO_TABS.includes(activeTab) && renderModuleView(activeTab)}
+              </Suspense>
+            </ModuleErrorBoundary>
+          </div>
+
+          {/* Secondary Dual-Pane Workbench Slot (Desktop / Wide Tablet) */}
+          {splitTab && (
+            <div className="hidden xl:block min-w-0 border-l border-cyan-500/20 pl-5 space-y-3">
+              <div className="glass-subtle rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-cyan-300 font-semibold">
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span>Pinned Pane:</span>
+                  <select
+                    value={splitTab}
+                    onChange={e => setSplitTab(e.target.value as AppTab)}
+                    className="bg-[#060912] border border-cyan-500/35 rounded-lg px-2 py-1 text-xs text-white outline-none"
+                  >
+                    {ALL_NAV_ITEMS.filter(i => i.id !== activeTab).map(i => (
+                      <option key={i.id} value={i.id}>
+                        {i.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  onClick={() => setSplitTab(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                  title="Close Split Pane"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <ModuleErrorBoundary resetKey={`split-${splitTab}`}>
+                <Suspense fallback={<ModuleFallback />}>
+                  {renderModuleView(splitTab)}
+                </Suspense>
+              </ModuleErrorBoundary>
+            </div>
+          )}
+        </div>
       </main>
 
       {/* Global Overlays */}
