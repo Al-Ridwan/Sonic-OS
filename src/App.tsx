@@ -41,7 +41,7 @@ import { TunerView } from './features/tuner/TunerView';
 const NAV_ITEMS: { id: AppTab; label: string; short: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'tuner', label: 'Tuner & Live Chord', short: 'Tuner', icon: Activity },
   { id: 'chords', label: 'Chord Dictionary', short: 'Chords', icon: Music },
-  { id: 'chordbook', label: 'Chord Book & 20 Songs', short: 'Book', icon: BookHeart },
+  { id: 'chordbook', label: 'Chord Book & 30 Songs', short: 'Book', icon: BookHeart },
   { id: 'transposer', label: 'Transposer & Band', short: 'Band', icon: ArrowLeftRight },
   { id: 'circle', label: 'Circle of Fifths', short: 'Circle', icon: Compass },
   { id: 'scales', label: 'Scale Dictionary', short: 'Scales', icon: Sliders },

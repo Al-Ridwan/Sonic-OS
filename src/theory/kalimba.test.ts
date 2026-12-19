@@ -59,8 +59,8 @@ describe('Kalimba Theory, Chords, Lessons & KTab Parser', () => {
     expect(steps[6].tineIndices).toEqual([10]); // G4
   });
 
-  it('parses all 12 bundled public-domain KTab songs cleanly', () => {
-    expect(KALIMBA_KTAB_SONGS).toHaveLength(12);
+  it('parses all 25 bundled public-domain KTab songs cleanly', () => {
+    expect(KALIMBA_KTAB_SONGS).toHaveLength(25);
     for (const song of KALIMBA_KTAB_SONGS) {
       const steps = parseKalimbaTab(song.tab, '17-c');
       expect(steps.length).toBeGreaterThanOrEqual(15);

@@ -249,7 +249,7 @@ export const KalimbaView: React.FC = () => {
             Kalimba Studio &amp; Interactive Coach
           </h1>
           <p className="text-xs text-slate-400">
-            Playable 17-Key &amp; 21-Key thumb piano, 18 glissando chords, 5-tier 20-lesson mastery course, 12 KTab songs &amp; complete guide
+            Playable 17-Key &amp; 21-Key thumb piano, 18 glissando chords, 5-tier 20-lesson mastery course, 25 KTab songs &amp; complete guide
           </p>
         </div>
 
@@ -344,7 +344,7 @@ export const KalimbaView: React.FC = () => {
           }`}
         >
           <FileCode2 className="w-3.5 h-3.5" />
-          12 KTab Songs &amp; Player
+          25 KTab Songs &amp; Player
         </button>
         <button
           onClick={() => {
@@ -631,15 +631,15 @@ export const KalimbaView: React.FC = () => {
       {/* SUB-TAB 3: 12-SONG KTAB LIBRARY & UNIVERSAL PLAYER */}
       {subTab === 'ktab' && (
         <div className="space-y-4">
-          {/* 12 Public-Domain KTab Song Cards */}
+          {/* 25 Public-Domain KTab Song Cards */}
           <div className="glass rounded-2xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white">
-                  12 Public-Domain Kalimba KTab Songs
+                  25 Famous Public-Domain Kalimba KTab Songs
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Click any song to load its Jianpu number tab and animate it live on the 17-key board (20 total Kalimba pieces with the 8 Coach lessons)
+                  Click any song to load its Jianpu number tab and animate it live on the 17-key board (45 total Kalimba pieces with the 20 Coach lessons)
                 </p>
               </div>
               <span className="text-[11px] font-mono text-cyan-300">

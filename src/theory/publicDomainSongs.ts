@@ -825,6 +825,256 @@ Down by the [D7]riverside, gonna study war no [G]more`,
 [F]Oh! Susanna, oh [C]don't you cry for [G7]me
 [C]For I come from Alabama with my [G7]banjo on my [C]knee`,
   },
+  {
+    id: 'pd-saints',
+    title: 'When the Saints Go Marching In',
+    artist: 'Traditional New Orleans Jazz',
+    genre: 'Jazz / Gospel',
+    key: 'C Major',
+    bpm: 118,
+    capo: 0,
+    updatedAt: 1700000100021,
+    content: `--- Verse 1 ---
+[C]Oh when the saints go marching in
+Oh when the saints go marching [G7]in
+Oh Lord, I [C]want to be in that [F]number
+When the [C]saints go [G7]marching [C]in
+
+--- Verse 2 ---
+[C]And when the sun begins to shine
+And when the sun begins to [G7]shine
+Oh Lord, I [C]want to be in that [F]number
+When the [C]sun begins [G7]to [C]shine
+
+--- Verse 3 ---
+[C]Oh when the trumpet sounds its call
+Oh when the trumpet sounds its [G7]call
+Oh Lord, I [C]want to be in that [F]number
+When the [C]saints go [G7]marching [C]in`,
+  },
+  {
+    id: 'pd-bella-ciao',
+    title: 'Bella Ciao',
+    artist: 'Traditional Italian Folk',
+    genre: 'Folk / Anthem',
+    key: 'A Minor',
+    bpm: 118,
+    capo: 0,
+    updatedAt: 1700000100022,
+    content: `--- Verse 1 ---
+[Am]Una mattina mi son svegliato
+O bella ciao, bella ciao, bella ciao ciao ciao
+Una mat[Dm]tina mi son sve[Am]gliato
+E ho tro[E7]vato l'inva[Am]sor
+
+--- Verse 2 ---
+[Am]O partigiano portami via
+O bella ciao, bella ciao, bella ciao ciao ciao
+O parti[Dm]giano portami [Am]via
+Ché mi [E7]sento di mo[Am]rir
+
+--- Verse 3 ---
+[Am]E se io muoio da partigiano
+O bella ciao, bella ciao, bella ciao ciao ciao
+E se io [Dm]muoio da parti[Am]giano
+Tu mi [E7]devi seppel[Am]lir`,
+  },
+  {
+    id: 'pd-la-bamba',
+    title: 'La Bamba',
+    artist: 'Traditional Mexican Folk',
+    genre: 'Latin / Rock & Roll',
+    key: 'C Major',
+    bpm: 136,
+    capo: 0,
+    updatedAt: 1700000100023,
+    content: `--- Verse 1 ---
+[C]Para bai[F]lar la [G]Bamba
+[C]Para bai[F]lar la [G]Bamba se nece[C]sita
+Una [F]poca de [G]gracia
+[C]Una [F]poca de [G]gracia pa' mi pa' [C]ti
+Ay ar[F]riba y ar[G]riba
+
+--- Chorus ---
+[C]Ay ar[F]riba y ar[G]riba, por ti se[C]ré
+Por ti se[F]ré, por ti se[G]ré
+[C]Yo no [F]soy mari[G]nero
+[C]Yo no [F]soy mari[G]nero, soy capi[C]tán
+Soy capi[F]tán, soy capi[G]tán
+
+--- Verse 2 ---
+[C]Bamba, [F]Bamba [G]
+[C]Bamba, [F]Bamba [G]
+[C]Bamba, [F]Bamba [G]
+[C]Para bai[F]lar la [G]Bamba se nece[C]sita`,
+  },
+  {
+    id: 'pd-silent-night',
+    title: 'Silent Night',
+    artist: 'Franz Xaver Gruber (1818)',
+    genre: 'Holiday / Classic',
+    key: 'C Major',
+    bpm: 72,
+    capo: 0,
+    updatedAt: 1700000100024,
+    content: `--- Verse 1 ---
+[C]Silent night, holy night
+[G7]All is calm, [C]all is bright
+[F]Round yon virgin [C]mother and child
+[F]Holy infant so [C]tender and mild
+[G7]Sleep in heavenly [C]peace
+[C]Sleep in [G7]heavenly [C]peace
+
+--- Verse 2 ---
+[C]Silent night, holy night
+[G7]Shepherds quake [C]at the sight
+[F]Glories stream from [C]heaven afar
+[F]Heavenly hosts sing [C]Alleluia
+[G7]Christ the Savior is [C]born
+[C]Christ the [G7]Savior is [C]born
+
+--- Verse 3 ---
+[C]Silent night, holy night
+[G7]Son of God, [C]love's pure light
+[F]Radiant beams from [C]Thy holy face
+[F]With the dawn of re[C]deeming grace
+[G7]Jesus, Lord, at Thy [C]birth
+[C]Jesus, [G7]Lord, at Thy [C]birth`,
+  },
+  {
+    id: 'pd-jingle-bells',
+    title: 'Jingle Bells',
+    artist: 'James Lord Pierpont (1857)',
+    genre: 'Holiday / Campfire',
+    key: 'G Major',
+    bpm: 118,
+    capo: 0,
+    updatedAt: 1700000100025,
+    content: `--- Verse 1 ---
+[G]Dashing through the snow in a one-horse open [C]sleigh
+[D7]O'er the fields we go, laughing all the [G]way
+[G]Bells on bobtail ring, making spirits [C]bright
+What [D7]fun it is to ride and sing a sleighing song to[G]night!
+
+--- Chorus ---
+[G]Jingle bells, jingle bells, jingle all the way
+[C]Oh what fun it [G]is to ride in a [A7]one-horse open [D7]sleigh, hey!
+[G]Jingle bells, jingle bells, jingle all the way
+[C]Oh what fun it [G]is to ride in a [D7]one-horse open [G]sleigh
+
+--- Verse 2 ---
+[G]A day or two ago I thought I'd take a [C]ride
+And [D7]soon Miss Fanny Bright was seated by my [G]side
+The [G]horse was lean and lank, misfortune seemed his [C]lot
+He [D7]got into a drifted bank and then we got up[G]sot`,
+  },
+  {
+    id: 'pd-merry-christmas',
+    title: 'We Wish You a Merry Christmas',
+    artist: 'Traditional English Carol',
+    genre: 'Holiday / Classic',
+    key: 'G Major',
+    bpm: 114,
+    capo: 0,
+    updatedAt: 1700000100026,
+    content: `--- Chorus ---
+We [G]wish you a Merry [C]Christmas
+We [A7]wish you a Merry [D]Christmas
+We [B7]wish you a Merry [Em]Christmas
+And a [C]Happy [D7]New [G]Year
+
+--- Verse 1 ---
+Good [G]tidings we [D]bring to [Em]you and your [D]kin
+Good [G]tidings for [D]Christmas and a [C]Happy [D7]New [G]Year
+
+--- Verse 2 ---
+Oh [G]bring us some figgy [C]pudding
+Oh [A7]bring us some figgy [D]pudding
+Oh [B7]bring us some figgy [Em]pudding
+And [C]bring it [D7]right [G]here`,
+  },
+  {
+    id: 'pd-joy-to-world',
+    title: 'Joy to the World',
+    artist: 'Isaac Watts & Lowell Mason',
+    genre: 'Holiday / Gospel',
+    key: 'D Major',
+    bpm: 108,
+    capo: 0,
+    updatedAt: 1700000100027,
+    content: `--- Verse 1 ---
+[D]Joy to the world, the [A7]Lord is [D]come
+Let [G]earth re[A7]ceive her [D]King
+Let every heart prepare Him room
+And heaven and nature sing
+And [A7]heaven and nature sing
+And [D]heaven, and [G]heaven, and [D]na[A7]ture [D]sing
+
+--- Verse 2 ---
+[D]Joy to the earth, the [A7]Savior [D]reigns
+Let [G]men their [A7]songs em[D]ploy
+While fields and floods, rocks, hills and plains
+Repeat the sounding joy
+Re[A7]peat the sounding joy
+Re[D]peat, re[G]peat the [D]sound[A7]ing [D]joy`,
+  },
+  {
+    id: 'pd-ball-game',
+    title: 'Take Me Out to the Ball Game',
+    artist: 'Jack Norworth & Albert Von Tilzer (1908)',
+    genre: 'American Classic',
+    key: 'C Major',
+    bpm: 120,
+    capo: 0,
+    updatedAt: 1700000100028,
+    content: `--- Chorus ---
+[C]Take me out to the ball game
+[G7]Take me out with the [C]crowd
+[A7]Buy me some peanuts and [Dm]Cracker Jack
+[D7]I don't care if I [G7]never get back
+Let me [C]root, root, root for the home team
+If they [F]don't win it's a [Dm]shame
+For it's [C]one, two, [A7]three strikes you're [Dm]out
+At the [G7]old ball [C]game!`,
+  },
+  {
+    id: 'pd-cielito-lindo',
+    title: 'Cielito Lindo',
+    artist: 'Quirino Mendoza y Cortés (1882)',
+    genre: 'Latin / Folk Classic',
+    key: 'C Major',
+    bpm: 112,
+    capo: 0,
+    updatedAt: 1700000100029,
+    content: `--- Verse 1 ---
+[C]De la Sierra Morena, Cielito [G7]Lindo, vienen bajando
+Un par de ojitos negros, Cielito [C]Lindo, de contrabando
+
+--- Chorus ---
+[C7]Ay, ay, ay, [F]ay!
+[G7]Canta y no [C]llores
+Porque can[A7]tando se a[Dm]legran
+Cielito [G7]Lindo, los cora[C]zones
+
+--- Verse 2 ---
+[C]Ese lunar que tienes, Cielito [G7]Lindo, junto a la boca
+No se lo des a nadie, Cielito [C]Lindo, que a mí me toca`,
+  },
+  {
+    id: 'pd-happy-birthday',
+    title: 'Happy Birthday to You',
+    artist: 'Patty & Mildred Hill (1893)',
+    genre: 'Classic / Celebration',
+    key: 'G Major',
+    bpm: 100,
+    capo: 0,
+    updatedAt: 1700000100030,
+    content: `--- Verse 1 ---
+Happy [G]birthday to [D7]you
+Happy birthday to [G]you
+Happy [G7]birthday, dear [C]friend
+Happy [G]birthday [D7]to [G]you!`,
+  },
 ];
 
 export interface ChordBookItem {

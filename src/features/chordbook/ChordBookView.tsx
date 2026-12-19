@@ -117,7 +117,7 @@ export const ChordBookView: React.FC = () => {
             Personal Chord Book &amp; Public-Domain Songbook
           </h1>
           <p className="text-xs text-slate-400">
-            Visual chord-diagram collections + 20 bundled public-domain songs ready offline
+            Visual chord-diagram collections + 30 bundled public-domain songs ready offline
           </p>
         </div>
 
@@ -309,7 +309,7 @@ export const ChordBookView: React.FC = () => {
             <input
               value={songQuery}
               onChange={e => setSongQuery(e.target.value)}
-              placeholder="Search 20 public-domain songs by title, genre (Blues, Gospel, Celtic, Folk), or key..."
+              placeholder="Search 30 public-domain songs by title, genre (Blues, Gospel, Holiday, Latin, Folk), or key..."
               className="flex-1 bg-transparent outline-none text-xs text-white placeholder-slate-500"
             />
           </div>
