@@ -28,15 +28,21 @@ import {
   Video,
   BarChart3,
   HardDrive,
+  Home,
+  Disc3,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
 import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
+import { ReactiveStudioBackdrop } from './components/ReactiveStudioBackdrop';
 import { StudioTransportBar } from './components/StudioTransportBar';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
-// Code-split all 16 studio modules for fast initial load + offline PWA precaching
+// Code-split all studio modules for fast initial load + offline PWA precaching
+const StudioDashboardView = lazy(() =>
+  import('./features/home/StudioDashboardView').then(m => ({ default: m.StudioDashboardView }))
+);
 const TunerView = lazy(() =>
   import('./features/tuner/TunerView').then(m => ({ default: m.TunerView }))
 );
@@ -106,6 +112,9 @@ const TelemetryGrooveView = lazy(() =>
 const AiLabsView = lazy(() =>
   import('./features/ailabs/AiLabsView').then(m => ({ default: m.AiLabsView }))
 );
+const DrumMachineView = lazy(() =>
+  import('./features/drummachine/DrumMachineView').then(m => ({ default: m.DrumMachineView }))
+);
 
 interface NavItem {
   id: AppTab;
@@ -129,6 +138,7 @@ const NAV_GROUPS: NavGroup[] = [
     shortTitle: 'Play',
     icon: Sparkles,
     items: [
+      { id: 'home', label: 'Studio Cockpit (Home)', short: 'Home', icon: Home },
       { id: 'tuner', label: 'Tuner & Live Chord', short: 'Tuner', icon: Activity },
       { id: 'kalimba', label: 'Kalimba Studio & Coach', short: 'Kalimba', icon: Sparkles },
       { id: 'midi', label: 'Learn Piano & MIDI', short: 'Piano', icon: GraduationCap },
@@ -168,6 +178,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'transposer', label: 'Transposer & Band', short: 'Band', icon: ArrowLeftRight },
       { id: 'looper', label: '4-Track Looper', short: 'Looper', icon: Disc },
+      { id: 'drummachine', label: 'Drum Machine & Pads', short: 'Drums', icon: Disc3 },
       { id: 'songwriter', label: 'Songwriter & MIDI', short: 'Write', icon: Layers },
       { id: 'songbook', label: 'Songbook & Stage', short: 'Songs', icon: FileText },
       { id: 'fxrack', label: 'FX Pedalboard & 3D', short: 'FX', icon: Cpu },
@@ -180,11 +191,13 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-// Audio-active modules stay mounted once visited so switching tabs never kills loops/playback
-const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter'];
+// Audio-active modules stay mounted once visited so switching tabs never kills loops/beats/playback
+const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter', 'drummachine'];
 
 const renderModuleView = (tab: AppTab) => {
   switch (tab) {
+    case 'home':
+      return <StudioDashboardView />;
     case 'tuner':
       return <TunerView />;
     case 'chords':
@@ -231,6 +244,8 @@ const renderModuleView = (tab: AppTab) => {
       return <TelemetryGrooveView />;
     case 'ailabs':
       return <AiLabsView />;
+    case 'drummachine':
+      return <DrumMachineView />;
   }
 };
 
@@ -353,8 +368,8 @@ const AppShell: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row relative">
-      {/* GPU-friendly fixed background layer (replaces background-attachment: fixed) */}
-      <div className="sonic-bg-layer" aria-hidden="true" />
+      {/* Live 60fps Beat-Reactive Aurora & Perspective Synth Grid Backdrop */}
+      <ReactiveStudioBackdrop />
 
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md p-4 gap-3 sticky top-0 h-screen">
@@ -364,7 +379,7 @@ const AppShell: React.FC = () => {
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              23 Pro Studio Tools
+              24 Pro Studio Tools
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -567,6 +582,11 @@ const AppShell: React.FC = () => {
                 {visitedPersistent.has('songwriter') && (
                   <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
                     <SongwriterView />
+                  </div>
+                )}
+                {visitedPersistent.has('drummachine') && (
+                  <div className={activeTab === 'drummachine' ? 'block' : 'hidden'}>
+                    <DrumMachineView />
                   </div>
                 )}
 

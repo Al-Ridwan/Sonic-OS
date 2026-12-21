@@ -83,18 +83,24 @@ export const StudioTransportBar: React.FC = () => {
           <span>Click</span>
         </button>
 
-        {/* Beat LED */}
-        <div
-          key={beatPulseKey}
-          className={`w-2.5 h-2.5 rounded-full ${
-            metroRunning
-              ? metroBeat === 0
-                ? 'bg-fuchsia-400 animate-beat'
-                : 'bg-emerald-400 animate-beat'
-              : 'bg-slate-700'
-          }`}
-          title="Live Beat LED"
-        />
+        {/* 4-Beat Hardware Sequencer LEDs */}
+        <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-black/50 border border-slate-800" title="Live Beat Sequencer">
+          {[0, 1, 2, 3].map(idx => {
+            const lit = metroRunning && metroBeat % 4 === idx;
+            return (
+              <span
+                key={`${idx}-${lit ? beatPulseKey : 'off'}`}
+                className={`w-2.5 h-3.5 rounded-sm transition-all ${
+                  lit
+                    ? idx === 0
+                      ? 'bg-fuchsia-400 shadow-[0_0_10px_#d078ff]'
+                      : 'bg-emerald-400 shadow-[0_0_10px_#00ff9d]'
+                    : 'bg-slate-800'
+                }`}
+              />
+            );
+          })}
+        </div>
 
         {/* LCD BPM Readout */}
         <div className="flex items-center gap-1 bg-black/50 border border-slate-800 rounded-xl px-2 py-0.5">

@@ -42,6 +42,7 @@ import {
 } from '../storage/store';
 
 export type AppTab =
+  | 'home'
   | 'tuner'
   | 'chords'
   | 'chordbook'
@@ -64,7 +65,8 @@ export type AppTab =
   | 'resynth'
   | 'bandsync'
   | 'telemetry'
-  | 'ailabs';
+  | 'ailabs'
+  | 'drummachine';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -175,6 +177,7 @@ const TransportContext = createContext<TransportContextValue | null>(null);
 const MidiContext = createContext<MidiContextValue | null>(null);
 
 const VALID_TABS = new Set<AppTab>([
+  'home',
   'tuner',
   'chords',
   'chordbook',
@@ -198,12 +201,13 @@ const VALID_TABS = new Set<AppTab>([
   'bandsync',
   'telemetry',
   'ailabs',
+  'drummachine',
 ]);
 
 function readTabFromHash(): AppTab {
-  if (typeof window === 'undefined') return 'tuner';
+  if (typeof window === 'undefined') return 'home';
   const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as AppTab;
-  return VALID_TABS.has(raw) ? raw : 'tuner';
+  return VALID_TABS.has(raw) ? raw : 'home';
 }
 
 const SAVE_DEBOUNCE_MS = 250;

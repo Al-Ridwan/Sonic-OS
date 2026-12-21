@@ -13,6 +13,7 @@ interface CommandAction {
 }
 
 const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
+  { tab: 'home', label: 'Studio Cockpit Dashboard (Home)' },
   { tab: 'tuner', label: 'Tuner & Spectrum Analyzer' },
   { tab: 'chords', label: 'Chord Dictionary & Reverse Finder' },
   { tab: 'chordbook', label: 'Personal Chord Book & 30 Public-Domain Songs' },
@@ -36,6 +37,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'bandsync', label: 'Zero-Server Band Sync Mesh & Hardware MIDI SysEx' },
   { tab: 'telemetry', label: 'Groove Extractor, Reactive Jam & Practice Telemetry' },
   { tab: 'ailabs', label: 'Harmonic Waterfall, RT60, Posture Cam & Modular AI Pack Hub' },
+  { tab: 'drummachine', label: 'Drum Machine, MPC Beat Pads & Acoustic Drum Kit' },
 ];
 
 export const CommandPalette: React.FC = () => {
