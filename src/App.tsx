@@ -33,6 +33,7 @@ import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
 import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
+import { StudioTransportBar } from './components/StudioTransportBar';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all 16 studio modules for fast initial load + offline PWA precaching
@@ -533,6 +534,8 @@ const AppShell: React.FC = () => {
           splitTab ? 'max-w-[1640px]' : 'max-w-6xl'
         }`}
       >
+        <StudioTransportBar />
+
         {updateReady && (
           <div className="mb-4 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-cyan-100">
             <span>A newer version of SONIC.OS is ready offline!</span>
@@ -568,7 +571,11 @@ const AppShell: React.FC = () => {
                 )}
 
                 {/* Standard On-Demand Modules */}
-                {!PERSISTENT_AUDIO_TABS.includes(activeTab) && renderModuleView(activeTab)}
+                {!PERSISTENT_AUDIO_TABS.includes(activeTab) && (
+                  <div key={activeTab} className="panel-enter">
+                    {renderModuleView(activeTab)}
+                  </div>
+                )}
               </Suspense>
             </ModuleErrorBoundary>
           </div>

@@ -1,50 +1,116 @@
 @import "tailwindcss";
 
+:root,
+html[data-theme="cyber"] {
+  --sonic-bg: #060912;
+  --sonic-accent: #00f0ff;
+  --sonic-accent-rgb: 0, 240, 255;
+  --sonic-accent2: #d078ff;
+  --sonic-accent2-rgb: 208, 120, 255;
+  --sonic-card-top: rgba(15, 22, 41, 0.92);
+  --sonic-card-bot: rgba(10, 15, 29, 0.96);
+  --sonic-card-top-desk: rgba(15, 22, 41, 0.82);
+  --sonic-card-bot-desk: rgba(9, 14, 27, 0.88);
+}
+
+html[data-theme="analog"] {
+  --sonic-bg: #0c0806;
+  --sonic-accent: #ffb020;
+  --sonic-accent-rgb: 255, 176, 32;
+  --sonic-accent2: #ff6b35;
+  --sonic-accent2-rgb: 255, 107, 53;
+  --sonic-card-top: rgba(34, 22, 15, 0.93);
+  --sonic-card-bot: rgba(20, 13, 9, 0.96);
+  --sonic-card-top-desk: rgba(34, 22, 15, 0.84);
+  --sonic-card-bot-desk: rgba(18, 11, 8, 0.9);
+}
+
+html[data-theme="emerald"] {
+  --sonic-bg: #040c0a;
+  --sonic-accent: #00ff9d;
+  --sonic-accent-rgb: 0, 255, 157;
+  --sonic-accent2: #38bdf8;
+  --sonic-accent2-rgb: 56, 189, 248;
+  --sonic-card-top: rgba(10, 28, 24, 0.93);
+  --sonic-card-bot: rgba(6, 18, 16, 0.96);
+  --sonic-card-top-desk: rgba(10, 28, 24, 0.84);
+  --sonic-card-bot-desk: rgba(6, 17, 15, 0.9);
+}
+
+html[data-theme="oled"] {
+  --sonic-bg: #000000;
+  --sonic-accent: #00f0ff;
+  --sonic-accent-rgb: 0, 240, 255;
+  --sonic-accent2: #ffffff;
+  --sonic-accent2-rgb: 255, 255, 255;
+  --sonic-card-top: rgba(10, 10, 12, 0.98);
+  --sonic-card-bot: rgba(4, 4, 6, 0.99);
+  --sonic-card-top-desk: rgba(10, 10, 12, 0.98);
+  --sonic-card-bot-desk: rgba(4, 4, 6, 0.99);
+}
+
 @layer base {
   html, body {
-    background-color: #060912;
+    background-color: var(--sonic-bg);
     color: #e6f1ff;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.975);
+  }
 }
 
-/* GPU-friendly fixed background layer (eliminates mobile background-attachment: fixed repaints) */
+/* GPU-friendly fixed background layer (adapts to active studio theme) */
 .sonic-bg-layer {
   position: fixed;
   inset: 0;
   z-index: -10;
   pointer-events: none;
-  background-color: #060912;
+  background-color: var(--sonic-bg);
   background-image:
-    radial-gradient(circle at 12% 8%, rgba(0, 240, 255, 0.11), transparent 40%),
-    radial-gradient(circle at 88% 85%, rgba(208, 120, 255, 0.11), transparent 44%),
-    linear-gradient(rgba(0, 240, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 240, 255, 0.025) 1px, transparent 1px);
+    radial-gradient(circle at 12% 8%, rgba(var(--sonic-accent-rgb), 0.12), transparent 42%),
+    radial-gradient(circle at 88% 85%, rgba(var(--sonic-accent2-rgb), 0.11), transparent 44%),
+    linear-gradient(rgba(var(--sonic-accent-rgb), 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--sonic-accent-rgb), 0.025) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
 }
 
+html[data-theme="oled"] .sonic-bg-layer {
+  background-image: none;
+}
+
+/* Machined studio hardware panel with specular top rim highlight */
 .glass {
-  background: linear-gradient(180deg, rgba(15, 22, 41, 0.92), rgba(10, 15, 29, 0.95));
-  border: 1px solid rgba(0, 240, 255, 0.2);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), 0 0 18px rgba(0, 240, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: linear-gradient(180deg, var(--sonic-card-top), var(--sonic-card-bot));
+  border: 1px solid rgba(var(--sonic-accent-rgb), 0.22);
+  box-shadow:
+    0 10px 32px rgba(0, 0, 0, 0.5),
+    0 0 18px rgba(var(--sonic-accent-rgb), 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
 }
 
 /* Gate heavy backdrop-filter blur to desktop/tablet so mobile Web Audio stays crackle-free */
 @media (min-width: 768px) {
   .glass {
-    background: linear-gradient(180deg, rgba(15, 22, 41, 0.84), rgba(10, 15, 29, 0.88));
+    background: linear-gradient(180deg, var(--sonic-card-top-desk), var(--sonic-card-bot-desk));
     backdrop-filter: blur(14px);
   }
 }
 
 .glass-subtle {
   background: rgba(9, 14, 27, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .neon-cyan {
-  color: #00f0ff;
-  text-shadow: 0 0 10px rgba(0, 240, 255, 0.5);
+  color: var(--sonic-accent);
+  text-shadow: 0 0 10px rgba(var(--sonic-accent-rgb), 0.48);
 }
 
 .neon-emerald {
@@ -53,39 +119,105 @@
 }
 
 .neon-violet {
-  color: #d078ff;
-  text-shadow: 0 0 10px rgba(208, 120, 255, 0.48);
+  color: var(--sonic-accent2);
+  text-shadow: 0 0 10px rgba(var(--sonic-accent2-rgb), 0.45);
 }
 
 .btn-neon {
-  background: linear-gradient(135deg, rgba(0, 240, 255, 0.2), rgba(208, 120, 255, 0.2));
-  border: 1px solid rgba(0, 240, 255, 0.5);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--sonic-accent-rgb), 0.22),
+    rgba(var(--sonic-accent2-rgb), 0.2)
+  );
+  border: 1px solid rgba(var(--sonic-accent-rgb), 0.55);
   color: #f0f9ff;
-  box-shadow: 0 0 12px rgba(0, 240, 255, 0.18);
+  box-shadow: 0 0 12px rgba(var(--sonic-accent-rgb), 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   transition: all 0.15s ease;
 }
 
 .btn-neon:hover {
-  background: linear-gradient(135deg, rgba(0, 240, 255, 0.3), rgba(208, 120, 255, 0.28));
-  box-shadow: 0 0 18px rgba(0, 240, 255, 0.34);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--sonic-accent-rgb), 0.32),
+    rgba(var(--sonic-accent2-rgb), 0.28)
+  );
+  box-shadow: 0 0 20px rgba(var(--sonic-accent-rgb), 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .nav-active {
-  background: linear-gradient(90deg, rgba(0, 240, 255, 0.18), rgba(208, 120, 255, 0.1));
-  border-color: rgba(0, 240, 255, 0.6) !important;
-  color: #00f0ff !important;
-  box-shadow: 0 0 14px rgba(0, 240, 255, 0.2);
+  background: linear-gradient(
+    90deg,
+    rgba(var(--sonic-accent-rgb), 0.18),
+    rgba(var(--sonic-accent2-rgb), 0.1)
+  );
+  border-color: rgba(var(--sonic-accent-rgb), 0.65) !important;
+  color: var(--sonic-accent) !important;
+  box-shadow: 0 0 14px rgba(var(--sonic-accent-rgb), 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .pill-active {
-  background: rgba(0, 240, 255, 0.2);
-  border-color: #00f0ff !important;
-  color: #7df9ff !important;
-  box-shadow: 0 0 12px rgba(0, 240, 255, 0.28);
+  background: rgba(var(--sonic-accent-rgb), 0.2);
+  border-color: var(--sonic-accent) !important;
+  color: #f0f9ff !important;
+  box-shadow: 0 0 12px rgba(var(--sonic-accent-rgb), 0.28);
 }
 
 .svg-glow {
-  filter: drop-shadow(0 0 5px rgba(0, 240, 255, 0.18));
+  filter: drop-shadow(0 0 5px rgba(var(--sonic-accent-rgb), 0.18));
+}
+
+/* Custom Hardware Tactile Range Faders */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.9));
+  border: 1px solid rgba(var(--sonic-accent-rgb), 0.25);
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 35%, #ffffff, var(--sonic-accent));
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 10px rgba(var(--sonic-accent-rgb), 0.65);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 35%, #ffffff, var(--sonic-accent));
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 10px rgba(var(--sonic-accent-rgb), 0.65);
+  cursor: pointer;
+}
+
+/* Smooth Module Panel Entrance */
+@keyframes panelIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.panel-enter {
+  animation: panelIn 0.18s ease-out;
 }
 
 @keyframes beatPulse {
@@ -98,5 +230,5 @@
 }
 
 ::-webkit-scrollbar { height: 6px; width: 6px; }
-::-webkit-scrollbar-track { background: #070b15; }
-::-webkit-scrollbar-thumb { background: rgba(0, 240, 255, 0.28); border-radius: 999px; }
+::-webkit-scrollbar-track { background: var(--sonic-bg); }
+::-webkit-scrollbar-thumb { background: rgba(var(--sonic-accent-rgb), 0.3); border-radius: 999px; }
