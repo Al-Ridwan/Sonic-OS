@@ -105,6 +105,8 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   return input;
 }
 
+type GuitarBodyStyle = 'acoustic' | 'electric' | 'nylon';
+
 function playKarplusStrongPluck(
   ctx: AudioContext,
   dest: AudioNode,
@@ -112,29 +114,44 @@ function playKarplusStrongPluck(
   delaySec: number,
   durationSec: number,
   gainPeak: number,
-  brightness = 0.55,
-  maxCutoff = 5600
+  brightness = 0.72,
+  maxCutoff = 7600,
+  style: GuitarBodyStyle = 'acoustic'
 ): void {
   const sr = ctx.sampleRate;
-  // Exact Karplus-Strong tuning: 2-point average 0.5*(cur+next) adds a 0.5-sample phase delay,
-  // so effective resonant period is (periodSamples + 0.5) samples. Compensate via playbackRate for 0.0-cent accuracy!
+  // Acoustic steel strings lose less high-end per cycle than nylon.
+  // 2-point filter (blend*cur + (1-blend)*next) adds exact (1 - blend) sample phase delay;
+  // compensate via playbackRate for 0.0-cent concert pitch accuracy!
+  const blend = style === 'acoustic' ? 0.58 : style === 'electric' ? 0.52 : 0.46;
+  const filterDelay = 1 - blend;
   const exactPeriod = sr / freq;
-  const periodSamples = Math.max(8, Math.round(exactPeriod - 0.5));
-  const rateComp = (periodSamples + 0.5) / exactPeriod;
+  const periodSamples = Math.max(8, Math.round(exactPeriod - filterDelay));
+  const rateComp = (periodSamples + filterDelay) / exactPeriod;
   const totalSamples = Math.floor(sr * durationSec * Math.max(1, rateComp));
   const buffer = ctx.createBuffer(1, totalSamples, sr);
   const out = buffer.getChannelData(0);
 
-  // Excitation burst: lowpass-shaped noise with DC removal & peak normalization for full, consistent loudness
-  const ring = new Float32Array(periodSamples);
+  // Excitation burst: shaped noise + pick-position comb filter (soundhole/bridge pluck)
+  const raw = new Float32Array(periodSamples);
   let last = 0;
-  let sum = 0;
   for (let i = 0; i < periodSamples; i++) {
     const white = Math.random() * 2 - 1;
     last = brightness * white + (1 - brightness) * last;
-    ring[i] = last;
-    sum += last;
+    raw[i] = last;
   }
+
+  // Pick position comb: acoustic steel-string plucked near soundhole (~0.18 of string length)
+  const pickPos = style === 'acoustic' ? 0.18 : style === 'electric' ? 0.25 : 0.32;
+  const pickDelay = Math.max(1, Math.min(periodSamples - 1, Math.round(periodSamples * pickPos)));
+  const ring = new Float32Array(periodSamples);
+  let sum = 0;
+  for (let i = 0; i < periodSamples; i++) {
+    const combed = raw[i] - 0.42 * raw[(i - pickDelay + periodSamples) % periodSamples];
+    ring[i] = combed;
+    sum += combed;
+  }
+
+  // DC removal & peak normalization for crisp, full-bodied loudness on every string
   const mean = sum / periodSamples;
   let maxAbs = 0.001;
   for (let i = 0; i < periodSamples; i++) {
@@ -142,43 +159,93 @@ function playKarplusStrongPluck(
     const a = Math.abs(ring[i]);
     if (a > maxAbs) maxAbs = a;
   }
-  const normScale = 0.95 / maxAbs;
+  const normScale = 0.96 / maxAbs;
   for (let i = 0; i < periodSamples; i++) {
     ring[i] *= normScale;
   }
 
-  // Natural string decay (single decay curve — no double-attenuation from gain ramp)
-  const decay = Math.min(0.9986, Math.pow(0.018, periodSamples / totalSamples));
+  // Natural string decay (single decay curve — brighter bronze sustain for acoustic)
+  const decayTarget = style === 'acoustic' ? 0.022 : style === 'electric' ? 0.032 : 0.012;
+  const decay = Math.min(0.9988, Math.pow(decayTarget, periodSamples / totalSamples));
   let ptr = 0;
   for (let i = 0; i < totalSamples; i++) {
     const cur = ring[ptr];
     const next = ring[(ptr + 1) % periodSamples];
     out[i] = cur;
-    ring[ptr] = 0.5 * (cur + next) * decay;
+    ring[ptr] = (blend * cur + (1 - blend) * next) * decay;
     ptr = (ptr + 1) % periodSamples;
   }
 
+  const t0 = ctx.currentTime + delaySec;
   const src = ctx.createBufferSource();
   src.buffer = buffer;
   src.playbackRate.value = rateComp;
 
+  // Keep bass strings open & bright! Never choke E2/A2/D3 harmonics down to 900 Hz.
   const bodyFilter = ctx.createBiquadFilter();
   bodyFilter.type = 'lowpass';
-  bodyFilter.frequency.setValueAtTime(Math.min(maxCutoff, freq * 12), ctx.currentTime + delaySec);
-  bodyFilter.frequency.exponentialRampToValueAtTime(
-    Math.max(580, freq * 2.4),
-    ctx.currentTime + delaySec + durationSec
-  );
+  const startCut = style === 'acoustic'
+    ? Math.min(maxCutoff, Math.max(4800, freq * 24))
+    : style === 'electric'
+      ? Math.min(maxCutoff, Math.max(3600, freq * 18))
+      : Math.min(maxCutoff, Math.max(2400, freq * 12));
+  const endCut = style === 'acoustic'
+    ? Math.max(1650, freq * 4.5)
+    : style === 'electric'
+      ? Math.max(1200, freq * 3.2)
+      : Math.max(760, freq * 2.4);
+  bodyFilter.frequency.setValueAtTime(startCut, t0);
+  bodyFilter.frequency.exponentialRampToValueAtTime(endCut, t0 + durationSec);
 
   const gain = ctx.createGain();
-  const t0 = ctx.currentTime + delaySec;
-  const targetGain = gainPeak * 2.35;
+  const targetGain = gainPeak * (style === 'acoustic' ? 2.6 : 2.35);
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.linearRampToValueAtTime(targetGain, t0 + 0.004);
-  gain.gain.setValueAtTime(targetGain, t0 + durationSec * 0.72);
+  gain.gain.linearRampToValueAtTime(targetGain, t0 + 0.003);
+  gain.gain.setValueAtTime(targetGain, t0 + durationSec * 0.75);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
 
-  src.connect(bodyFilter).connect(gain).connect(dest);
+  if (style === 'acoustic') {
+    // Dreadnought acoustic guitar body chain: HPF sub-cleanup + spruce top resonance + bronze presence shelf
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = 78;
+
+    const woodBody = ctx.createBiquadFilter();
+    woodBody.type = 'peaking';
+    woodBody.frequency.value = 215;
+    woodBody.Q.value = 1.6;
+    woodBody.gain.value = 3.8;
+
+    const bronzeSheen = ctx.createBiquadFilter();
+    bronzeSheen.type = 'highshelf';
+    bronzeSheen.frequency.value = 2600;
+    bronzeSheen.gain.value = 4.5;
+
+    src.connect(hpf).connect(woodBody).connect(bronzeSheen).connect(bodyFilter).connect(gain).connect(dest);
+
+    // Subtle 9ms physical plectrum / pick attack transient on the bronze string
+    const pickLen = Math.max(128, Math.floor(sr * 0.01));
+    const pickBuf = ctx.createBuffer(1, pickLen, sr);
+    const pickData = pickBuf.getChannelData(0);
+    for (let i = 0; i < pickLen; i++) {
+      const env = Math.pow(1 - i / pickLen, 2.5);
+      pickData[i] = (Math.random() * 2 - 1) * env;
+    }
+    const pickSrc = ctx.createBufferSource();
+    pickSrc.buffer = pickBuf;
+    const pickBp = ctx.createBiquadFilter();
+    pickBp.type = 'bandpass';
+    pickBp.frequency.value = Math.min(4800, Math.max(2200, freq * 8));
+    pickBp.Q.value = 1.4;
+    const pickGain = ctx.createGain();
+    pickGain.gain.setValueAtTime(gainPeak * 0.85, t0);
+    pickSrc.connect(pickBp).connect(pickGain).connect(dest);
+    pickSrc.start(t0);
+    pickSrc.stop(t0 + 0.015);
+  } else {
+    src.connect(bodyFilter).connect(gain).connect(dest);
+  }
+
   src.start(t0);
   src.stop(t0 + durationSec + 0.04);
 }
@@ -330,11 +397,11 @@ function triggerVoice(
   voice: SoundVoice
 ): void {
   if (voice === 'acoustic-guitar') {
-    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.55, 5200);
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.74, 7800, 'acoustic');
   } else if (voice === 'electric-guitar') {
-    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.78, 6500);
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.65, 5200, 'electric');
   } else if (voice === 'nylon-guitar') {
-    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.32, 2900);
+    playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.36, 3000, 'nylon');
   } else if (voice === 'kalimba') {
     playKalimbaPluck(ctx, bus, freq, delaySec, durationSec, gainPeak);
   } else {
