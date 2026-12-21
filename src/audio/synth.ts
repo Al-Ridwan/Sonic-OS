@@ -113,23 +113,42 @@ function playKarplusStrongPluck(
   durationSec: number,
   gainPeak: number,
   brightness = 0.55,
-  maxCutoff = 5200
+  maxCutoff = 5600
 ): void {
   const sr = ctx.sampleRate;
-  const periodSamples = Math.max(8, Math.round(sr / freq));
-  const totalSamples = Math.floor(sr * durationSec);
+  // Exact Karplus-Strong tuning: 2-point average 0.5*(cur+next) adds a 0.5-sample phase delay,
+  // so effective resonant period is (periodSamples + 0.5) samples. Compensate via playbackRate for 0.0-cent accuracy!
+  const exactPeriod = sr / freq;
+  const periodSamples = Math.max(8, Math.round(exactPeriod - 0.5));
+  const rateComp = (periodSamples + 0.5) / exactPeriod;
+  const totalSamples = Math.floor(sr * durationSec * Math.max(1, rateComp));
   const buffer = ctx.createBuffer(1, totalSamples, sr);
   const out = buffer.getChannelData(0);
 
+  // Excitation burst: lowpass-shaped noise with DC removal & peak normalization for full, consistent loudness
   const ring = new Float32Array(periodSamples);
   let last = 0;
+  let sum = 0;
   for (let i = 0; i < periodSamples; i++) {
     const white = Math.random() * 2 - 1;
     last = brightness * white + (1 - brightness) * last;
     ring[i] = last;
+    sum += last;
+  }
+  const mean = sum / periodSamples;
+  let maxAbs = 0.001;
+  for (let i = 0; i < periodSamples; i++) {
+    ring[i] -= mean;
+    const a = Math.abs(ring[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const normScale = 0.95 / maxAbs;
+  for (let i = 0; i < periodSamples; i++) {
+    ring[i] *= normScale;
   }
 
-  const decay = Math.min(0.9978, Math.pow(0.004, periodSamples / totalSamples));
+  // Natural string decay (single decay curve — no double-attenuation from gain ramp)
+  const decay = Math.min(0.9986, Math.pow(0.018, periodSamples / totalSamples));
   let ptr = 0;
   for (let i = 0; i < totalSamples; i++) {
     const cur = ring[ptr];
@@ -141,18 +160,22 @@ function playKarplusStrongPluck(
 
   const src = ctx.createBufferSource();
   src.buffer = buffer;
+  src.playbackRate.value = rateComp;
 
   const bodyFilter = ctx.createBiquadFilter();
   bodyFilter.type = 'lowpass';
-  bodyFilter.frequency.setValueAtTime(Math.min(maxCutoff, freq * 10), ctx.currentTime + delaySec);
+  bodyFilter.frequency.setValueAtTime(Math.min(maxCutoff, freq * 12), ctx.currentTime + delaySec);
   bodyFilter.frequency.exponentialRampToValueAtTime(
-    Math.max(420, freq * 2.0),
+    Math.max(580, freq * 2.4),
     ctx.currentTime + delaySec + durationSec
   );
 
   const gain = ctx.createGain();
   const t0 = ctx.currentTime + delaySec;
-  gain.gain.setValueAtTime(gainPeak * 1.45, t0);
+  const targetGain = gainPeak * 2.35;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(targetGain, t0 + 0.004);
+  gain.gain.setValueAtTime(targetGain, t0 + durationSec * 0.72);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
 
   src.connect(bodyFilter).connect(gain).connect(dest);
@@ -440,7 +463,7 @@ export function playChordAudio(
         : instrument === 'guitar'
           ? 0.048
           : 0.016;
-  const perNoteGain = Math.min(0.14, 0.45 / Math.max(3, ordered.length));
+  const perNoteGain = Math.min(0.2, 0.72 / Math.max(3, ordered.length));
 
   ordered.forEach((m, idx) => {
     triggerVoice(ctx, bus, midiToFreq(m, globalA4Hz), idx * step, dur, perNoteGain, voice);
