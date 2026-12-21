@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, MicOff, Download, Play, Trash2, Sparkles } from 'lucide-react';
+import { Mic, MicOff, Download, Play, Square, Trash2, Sparkles } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playSingleNote } from '../../audio/synth';
@@ -64,6 +64,7 @@ function buildKalimbaKtab(notes: CapturedNote[]): string {
 export const TranscriberView: React.FC = () => {
   const { a4Hz, bpm, instrument } = useStudio();
   const [listening, setListening] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [notes, setNotes] = useState<CapturedNote[]>([]);
   const [liveNote, setLiveNote] = useState<string>('—');
   const [err, setErr] = useState<string | null>(null);
@@ -72,6 +73,13 @@ export const TranscriberView: React.FC = () => {
   const rafRef = useRef<number>(0);
   const startTsRef = useRef<number>(0);
   const lastCaptureRef = useRef<{ midi: number; ts: number }>({ midi: -1, ts: 0 });
+  const playTimersRef = useRef<number[]>([]);
+
+  const stopPlayback = () => {
+    playTimersRef.current.forEach(id => window.clearTimeout(id));
+    playTimersRef.current = [];
+    setIsPlaying(false);
+  };
 
   const stopListening = () => {
     cancelAnimationFrame(rafRef.current);
@@ -133,17 +141,41 @@ export const TranscriberView: React.FC = () => {
     }
   };
 
-  useEffect(() => () => stopListening(), []);
+  useEffect(() => {
+    return () => {
+      stopListening();
+      stopPlayback();
+    };
+  }, []);
 
   const guitarTab = useMemo(() => buildGuitarTab(notes), [notes]);
   const kalimbaTab = useMemo(() => buildKalimbaKtab(notes), [notes]);
 
   const handlePlayback = () => {
+    if (isPlaying) {
+      stopPlayback();
+      return;
+    }
+    if (notes.length === 0) return;
+    stopPlayback();
+    setIsPlaying(true);
+    const stepMs = Math.round((60 / Math.max(50, bpm)) * 500);
     notes.forEach((n, idx) => {
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
         playSingleNote(n.midi, instrument, 0.9, 0.16);
-      }, idx * Math.round((60 / Math.max(50, bpm)) * 500));
+      }, idx * stepMs);
+      playTimersRef.current.push(id);
     });
+    const endId = window.setTimeout(() => {
+      setIsPlaying(false);
+      playTimersRef.current = [];
+    }, notes.length * stepMs + 250);
+    playTimersRef.current.push(endId);
+  };
+
+  const handleClearNotes = () => {
+    stopPlayback();
+    setNotes([]);
   };
 
   const handleExportMidi = () => {
@@ -180,10 +212,15 @@ export const TranscriberView: React.FC = () => {
           </button>
           <button
             onClick={handlePlayback}
-            disabled={notes.length === 0}
-            className="px-3 py-2 rounded-xl border border-cyan-500/40 text-xs text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+            disabled={notes.length === 0 && !isPlaying}
+            className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+              isPlaying
+                ? 'border-rose-400 bg-rose-500/20 text-rose-200 font-bold'
+                : 'border-cyan-500/40 text-cyan-200'
+            }`}
           >
-            <Play className="w-3.5 h-3.5" /> Play
+            {isPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5" />}
+            {isPlaying ? 'Stop' : 'Play'}
           </button>
           <button
             onClick={handleExportMidi}
@@ -193,8 +230,8 @@ export const TranscriberView: React.FC = () => {
             <Download className="w-3.5 h-3.5" /> Export .MID
           </button>
           <button
-            onClick={() => setNotes([])}
-            disabled={notes.length === 0}
+            onClick={handleClearNotes}
+            disabled={notes.length === 0 && !isPlaying}
             className="p-2 rounded-xl border border-slate-700 text-slate-400 hover:text-rose-300 cursor-pointer disabled:opacity-40"
             title="Clear transcription"
           >

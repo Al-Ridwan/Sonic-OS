@@ -30,7 +30,20 @@ export const ResynthReelView: React.FC = () => {
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const reelRecRef = useRef<MediaRecorder | null>(null);
   const reelStreamRef = useRef<MediaStream | null>(null);
+  const activeResynthSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const animRef = useRef<number>(0);
+
+  const stopAllResynthAudio = () => {
+    activeResynthSourcesRef.current.forEach(s => {
+      try {
+        s.stop();
+        s.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    activeResynthSourcesRef.current = [];
+  };
 
   // Reactive 60fps Neon Visualizer Canvas for Riff Reel
   useEffect(() => {
@@ -96,6 +109,7 @@ export const ResynthReelView: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      stopAllResynthAudio();
       if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
       reelStreamRef.current?.getTracks().forEach(t => t.stop());
     };
@@ -195,6 +209,10 @@ export const ResynthReelView: React.FC = () => {
       g.gain.exponentialRampToValueAtTime(gainAmp, t0 + 0.03);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
       src.connect(g).connect(ctx.destination);
+      activeResynthSourcesRef.current.push(src);
+      src.onended = () => {
+        activeResynthSourcesRef.current = activeResynthSourcesRef.current.filter(s => s !== src);
+      };
       src.start(t0, Math.min(offsetSec, Math.max(0, sampleBuffer.duration - 0.05)), durSec);
     };
 
@@ -287,6 +305,12 @@ export const ResynthReelView: React.FC = () => {
               className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" /> Load WAV/MP3
+            </button>
+            <button
+              onClick={stopAllResynthAudio}
+              className="px-3 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs text-rose-200 flex items-center gap-1 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" /> Stop Sound
             </button>
           </div>
         </div>

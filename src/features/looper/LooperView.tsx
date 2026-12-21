@@ -47,21 +47,39 @@ export const LooperView: React.FC = () => {
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const trackNodesRef = useRef<Map<number, { source: AudioBufferSourceNode; gain: GainNode }>>(
+    new Map()
+  );
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number>(0);
 
   const loopDurationSec = (60 / bpm) * 4 * bars;
 
-  const stopPlayback = () => {
-    sourcesRef.current.forEach(s => {
+  const stopTrackNode = (trackId: number) => {
+    const node = trackNodesRef.current.get(trackId);
+    if (node) {
       try {
-        s.stop();
+        node.source.stop();
+        node.source.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // ignore already-stopped sources
+      }
+      trackNodesRef.current.delete(trackId);
+    }
+  };
+
+  const stopPlayback = () => {
+    trackNodesRef.current.forEach(node => {
+      try {
+        node.source.stop();
+        node.source.disconnect();
+        node.gain.disconnect();
       } catch {
         // ignore
       }
     });
-    sourcesRef.current = [];
+    trackNodesRef.current.clear();
     cancelAnimationFrame(rafRef.current);
     setIsPlaying(false);
     setProgress(0);
@@ -77,13 +95,13 @@ export const LooperView: React.FC = () => {
 
   const startPlayback = (overrideTracks?: LoopTrack[]) => {
     const list = overrideTracks ?? tracks;
-    const playable = list.filter(t => t.buffer && !t.muted);
+    const playable = list.filter(t => t.buffer);
     if (playable.length === 0) return;
 
     stopPlayback();
     const ctx = getAudioContext();
+    ctx.resume().catch(() => {});
     const t0 = ctx.currentTime + 0.03;
-    const newSources: AudioBufferSourceNode[] = [];
 
     playable.forEach(t => {
       if (!t.buffer) return;
@@ -91,13 +109,12 @@ export const LooperView: React.FC = () => {
       const gain = ctx.createGain();
       src.buffer = t.buffer;
       src.loop = true;
-      gain.gain.value = t.volume;
+      gain.gain.value = t.muted ? 0 : t.volume;
       src.connect(gain).connect(ctx.destination);
       src.start(t0);
-      newSources.push(src);
+      trackNodesRef.current.set(t.id, { source: src, gain });
     });
 
-    sourcesRef.current = newSources;
     setIsPlaying(true);
 
     const startWall = performance.now();
@@ -213,7 +230,7 @@ export const LooperView: React.FC = () => {
 
           <button
             onClick={() => (isPlaying ? stopPlayback() : startPlayback())}
-            disabled={!hasAnyTrack}
+            disabled={!hasAnyTrack && !isPlaying}
             className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
               isPlaying
                 ? 'bg-rose-500/20 border border-rose-400/60 text-rose-200'
@@ -305,11 +322,21 @@ export const LooperView: React.FC = () => {
                 </button>
 
                 <button
-                  onClick={() =>
+                  onClick={() => {
+                    const nextMuted = !t.muted;
+                    const liveNode = trackNodesRef.current.get(t.id);
+                    if (liveNode) {
+                      const ctx = getAudioContext();
+                      liveNode.gain.gain.setTargetAtTime(
+                        nextMuted ? 0 : t.volume,
+                        ctx.currentTime,
+                        0.02
+                      );
+                    }
                     setTracks(prev =>
-                      prev.map(x => (x.id === t.id ? { ...x, muted: !x.muted } : x))
-                    )
-                  }
+                      prev.map(x => (x.id === t.id ? { ...x, muted: nextMuted } : x))
+                    );
+                  }}
                   className={`p-2 rounded-xl border cursor-pointer ${
                     t.muted
                       ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
@@ -326,21 +353,34 @@ export const LooperView: React.FC = () => {
                   max={1}
                   step={0.05}
                   value={t.volume}
-                  onChange={e =>
+                  onChange={e => {
+                    const nextVol = Number(e.target.value);
+                    const liveNode = trackNodesRef.current.get(t.id);
+                    if (liveNode && !t.muted) {
+                      const ctx = getAudioContext();
+                      liveNode.gain.gain.setTargetAtTime(nextVol, ctx.currentTime, 0.02);
+                    }
                     setTracks(prev =>
-                      prev.map(x => (x.id === t.id ? { ...x, volume: Number(e.target.value) } : x))
-                    )
-                  }
+                      prev.map(x => (x.id === t.id ? { ...x, volume: nextVol } : x))
+                    );
+                  }}
                   className="w-16 accent-cyan-400"
                   title="Track volume"
                 />
 
                 <button
-                  onClick={() =>
-                    setTracks(prev =>
-                      prev.map(x => (x.id === t.id ? { ...x, buffer: null, peaks: [] } : x))
-                    )
-                  }
+                  onClick={() => {
+                    stopTrackNode(t.id);
+                    setTracks(prev => {
+                      const next = prev.map(x =>
+                        x.id === t.id ? { ...x, buffer: null, peaks: [] } : x
+                      );
+                      if (!next.some(x => x.buffer !== null)) {
+                        stopPlayback();
+                      }
+                      return next;
+                    });
+                  }}
                   className="p-2 rounded-xl text-slate-500 hover:text-rose-400 cursor-pointer"
                   title="Clear track"
                 >
