@@ -8,6 +8,24 @@
       name="description"
       content="SONIC.OS — 100% offline cross-platform musician studio with Tuner, Chord Dictionary, Kalimba Coach, Piano & MIDI Conservatory, 4-Track Looper, Audio Slowdowner, and Songbook."
     />
+
+    <!-- Open Graph / Social Previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://sonic-os-musician-toolkit.vercel.app/" />
+    <meta property="og:title" content="SONIC.OS — Offline Musician Toolkit" />
+    <meta
+      property="og:description"
+      content="16 pro offline studio tools in one PWA: Tuner & Live Chord, Kalimba Studio, Piano & MIDI Coach, 4-Track Looper, Audio Slowdowner, Metronome Lab, and Songbook."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="SONIC.OS — Offline Musician Toolkit" />
+    <meta
+      name="twitter:description"
+      content="100% offline cross-platform musician studio with 16 integrated tools and zero cloud dependencies."
+    />
+
+    <!-- PWA & Mobile Metadata -->
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SONIC.OS" />
@@ -16,7 +34,63 @@
     <title>SONIC.OS — Offline Musician Toolkit</title>
   </head>
   <body class="bg-[#060912] text-[#e6f1ff] antialiased selection:bg-cyan-400/30 selection:text-cyan-100">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Static fallback for crawlers, link previews, and pre-hydration paint (replaced by React on mount) -->
+      <main style="max-width: 720px; margin: 0 auto; padding: 32px 20px; font-family: system-ui, sans-serif;">
+        <h1 style="font-size: 1.5rem; font-weight: 900; letter-spacing: 0.1em; color: #00f0ff;">
+          SONIC.OS — Offline Musician Toolkit
+        </h1>
+        <p style="color: #94a3b8; margin-top: 8px;">
+          100% Offline PWA &bull; 16 Pro Studio Tools &bull; Zero Cloud
+        </p>
+
+        <section style="margin-top: 24px;">
+          <h2>Play &amp; Tune</h2>
+          <ul>
+            <li>Tuner &amp; Live Chord</li>
+            <li>Kalimba Studio &amp; Coach</li>
+            <li>Learn Piano &amp; MIDI</li>
+          </ul>
+        </section>
+
+        <section style="margin-top: 16px;">
+          <h2>Chords &amp; Theory</h2>
+          <ul>
+            <li>Chord Dictionary</li>
+            <li>Chord Book &amp; 30 Songs</li>
+            <li>Circle of Fifths</li>
+            <li>Scale Dictionary</li>
+            <li>Theory Guide</li>
+          </ul>
+        </section>
+
+        <section style="margin-top: 16px;">
+          <h2>Learn &amp; Practice</h2>
+          <ul>
+            <li>Note Trainer (88-Key)</li>
+            <li>Ear &amp; Drone Pad</li>
+            <li>Metronome Lab (Gap Click, Speed Trainer, Polyrhythms)</li>
+            <li>Audio Slowdowner</li>
+          </ul>
+        </section>
+
+        <section style="margin-top: 16px;">
+          <h2>Create &amp; Perform</h2>
+          <ul>
+            <li>Transposer &amp; Band</li>
+            <li>4-Track Looper</li>
+            <li>Songwriter &amp; MIDI</li>
+            <li>Songbook &amp; Stage</li>
+          </ul>
+        </section>
+
+        <noscript>
+          <p style="margin-top: 24px; color: #f59e0b;">
+            JavaScript is required to run the interactive Web Audio and Web MIDI studio modules.
+          </p>
+        </noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
