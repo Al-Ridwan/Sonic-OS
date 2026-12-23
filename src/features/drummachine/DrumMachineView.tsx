@@ -1,7 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Play,
-  Square,
   Trash2,
   BookmarkPlus,
   Volume2,
@@ -22,9 +20,20 @@ import {
   type DrumPreset,
 } from '../../audio/drumMachine';
 import { AcousticDrumKitSVG } from '../../components/AcousticDrumKitSVG';
+import { Button, Knob, Notice, Panel, Select, Transport } from '../../components/ui';
 import { useStudio } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 
 const CUSTOM_BEATS_KEY = 'sonic-os-custom-beats-v1';
+
+function loadSavedBeats(): DrumPreset[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_BEATS_KEY);
+    return raw ? (JSON.parse(raw) as DrumPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export const DrumMachineView: React.FC = () => {
   const { bpm, setBpm } = useStudio();
@@ -51,15 +60,12 @@ export const DrumMachineView: React.FC = () => {
   });
 
   const [beatName, setBeatName] = useState('My Custom Beat');
-  const [savedBeats, setSavedBeats] = useState<DrumPreset[]>(() => {
-    try {
-      const raw = localStorage.getItem(CUSTOM_BEATS_KEY);
-      return raw ? (JSON.parse(raw) as DrumPreset[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [savedBeats, setSavedBeats] = useState<DrumPreset[]>(() => loadSavedBeats());
   const [notice, setNotice] = useState<string | null>(null);
+
+  useSyncRefresh(() => {
+    setSavedBeats(loadSavedBeats());
+  });
 
   // Refs so live sequencer always reads latest state with zero restart glitches
   const stateRef = useRef({ grid, kit, bpm, swing, mutedPads, padVols });
@@ -67,7 +73,7 @@ export const DrumMachineView: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const stepRef = useRef<number>(0);
 
-  const flashPad = (pad: DrumPadId) => {
+  const flashPad = useCallback((pad: DrumPadId) => {
     setActivePads(prev => {
       const next = new Set(prev);
       next.add(pad);
@@ -80,13 +86,13 @@ export const DrumMachineView: React.FC = () => {
         return next;
       });
     }, 150);
-  };
+  }, []);
 
-  const handlePadHit = (pad: DrumPadId) => {
+  const handlePadHit = useCallback((pad: DrumPadId) => {
     getAudioContext().resume().catch(() => {});
     triggerDrumPad(pad, stateRef.current.kit, stateRef.current.padVols[pad], true);
     flashPad(pad);
-  };
+  }, [flashPad]);
 
   const stopSequencer = () => {
     if (timerRef.current !== null) {
@@ -149,7 +155,7 @@ export const DrumMachineView: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [handlePadHit]);
 
   const toggleCell = (pad: DrumPadId, stepIdx: number) => {
     setGrid(prev => ({
@@ -202,66 +208,58 @@ export const DrumMachineView: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Dual View Switcher: Digital Pads vs Acoustic Drums */}
-          <div className="glass-subtle rounded-xl p-1 flex gap-1">
-            <button
-              onClick={() => setViewMode('pads')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                viewMode === 'pads' ? 'pill-active border' : 'text-slate-400'
-              }`}
-            >
+          <Panel subtle className="p-1 flex gap-1">
+            <Button variant="tab" active={viewMode === 'pads'} onClick={() => setViewMode('pads')}>
               <Grid3X3 className="w-3.5 h-3.5" />
               Digital Beat Pads
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="tab"
+              active={viewMode === 'acoustic'}
               onClick={() => {
                 setViewMode('acoustic');
                 setKit('acoustic');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                viewMode === 'acoustic' ? 'pill-active border' : 'text-slate-400'
-              }`}
             >
               <Disc3 className="w-3.5 h-3.5" />
               Acoustic Drum Kit
-            </button>
-          </div>
+            </Button>
+          </Panel>
 
-          <button
-            onClick={togglePlay}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
-              playing
-                ? 'border-rose-400 bg-rose-500/20 text-rose-200'
-                : 'btn-neon'
-            }`}
-          >
-            {playing ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-            {playing ? 'Stop Beat' : 'Play Beat'}
-          </button>
+          <Transport
+            playing={playing}
+            onToggle={togglePlay}
+            playLabel="Play Beat"
+            stopLabel="Stop Beat"
+            filledIcons
+            stopVariant="danger"
+            className={playing ? '' : 'font-bold border'}
+          />
         </div>
       </div>
 
       {/* Kit, Preset & Swing Controls */}
-      <div className="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <Panel className="p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             value={kit}
             onChange={e => setKit(e.target.value as DrumKitId)}
-            className="bg-[#060a14] border border-cyan-500/35 rounded-xl px-3 py-1.5 text-xs text-cyan-200 outline-none"
+            className="bg-[#060a14]"
           >
             {DRUM_KITS.map(k => (
               <option key={k.id} value={k.id}>
                 Kit: {k.label}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <select
+          <Select
             onChange={e => {
               const found = [...savedBeats, ...DRUM_PRESETS].find(p => p.id === e.target.value);
               if (found) loadPreset(found);
             }}
             defaultValue={DRUM_PRESETS[0].id}
-            className="bg-[#060a14] border border-fuchsia-500/35 rounded-xl px-3 py-1.5 text-xs text-fuchsia-200 outline-none"
+            className="bg-[#060a14] border-fuchsia-500/35 text-fuchsia-200"
           >
             {savedBeats.length > 0 && (
               <optgroup label="My Saved Beats">
@@ -279,19 +277,18 @@ export const DrumMachineView: React.FC = () => {
                 </option>
               ))}
             </optgroup>
-          </select>
+          </Select>
 
-          <label className="text-xs text-slate-300 flex items-center gap-2 ml-1">
-            <span className="font-mono">Swing: {swing}%</span>
-            <input
-              type="range"
-              min={0}
-              max={65}
-              value={swing}
-              onChange={e => setSwing(Number(e.target.value))}
-              className="w-24"
-            />
-          </label>
+          <Knob
+            label={`Swing: ${swing}%`}
+            labelClassName="font-mono"
+            value={swing}
+            min={0}
+            max={65}
+            onChange={setSwing}
+            className="ml-1"
+            inputClassName="w-24"
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -301,30 +298,23 @@ export const DrumMachineView: React.FC = () => {
             placeholder="Beat name..."
             className="w-36 rounded-xl bg-[#060a14] border border-slate-700 px-2.5 py-1.5 text-xs text-white outline-none"
           />
-          <button
-            onClick={saveCustomBeat}
-            className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-xs font-semibold text-emerald-200 flex items-center gap-1 cursor-pointer"
-          >
+          <Button variant="success" onClick={saveCustomBeat} className="gap-1">
             <BookmarkPlus className="w-3.5 h-3.5" /> Save Beat
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={() => setGrid(createEmptyGrid())}
-            className="px-2.5 py-1.5 rounded-xl border border-slate-700 hover:border-rose-400 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+            className="px-2.5 hover:border-rose-400 text-slate-300 flex items-center gap-1"
             title="Clear all steps"
           >
             <Trash2 className="w-3.5 h-3.5" /> Clear
-          </button>
+          </Button>
         </div>
-      </div>
+      </Panel>
 
-      {notice && (
-        <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
-          {notice}
-        </div>
-      )}
+      {notice && <Notice className="px-4 py-2">{notice}</Notice>}
 
       {/* LIVE PLAYABLE SURFACE: DIGITAL MPC PADS OR VISUAL ACOUSTIC DRUM KIT */}
-      <div className="glass rounded-2xl p-4">
+      <Panel className="p-4">
         {viewMode === 'pads' ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {DRUM_PADS.map(pad => {
@@ -355,10 +345,10 @@ export const DrumMachineView: React.FC = () => {
         ) : (
           <AcousticDrumKitSVG activePads={activePads} onHit={handlePadHit} />
         )}
-      </div>
+      </Panel>
 
       {/* 16-STEP SEQUENCER GRID */}
-      <div className="glass rounded-2xl p-4 space-y-2 overflow-x-auto">
+      <Panel className="p-4 space-y-2 overflow-x-auto">
         <div className="flex items-center justify-between text-xs mb-1">
           <span className="font-bold uppercase tracking-wider text-cyan-300">
             16-Step Sequencer Grid ({bpm} BPM)
@@ -397,16 +387,14 @@ export const DrumMachineView: React.FC = () => {
                 >
                   {muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
                 </button>
-                <input
-                  type="range"
+                <Knob
+                  value={padVols[pad.id]}
                   min={0.1}
                   max={1}
                   step={0.05}
-                  value={padVols[pad.id]}
-                  onChange={e =>
-                    setPadVols(prev => ({ ...prev, [pad.id]: Number(e.target.value) }))
-                  }
-                  className="w-14 shrink-0"
+                  onChange={v => setPadVols(prev => ({ ...prev, [pad.id]: v }))}
+                  className="shrink-0"
+                  inputClassName="w-14"
                   title={`${pad.label} volume`}
                 />
 
@@ -448,7 +436,7 @@ export const DrumMachineView: React.FC = () => {
             );
           })}
         </div>
-      </div>
+      </Panel>
     </div>
   );
 };

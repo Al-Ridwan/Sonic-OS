@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Usb,
-  Play,
-  Square,
   RotateCcw,
   Upload,
   Download,
@@ -15,7 +13,9 @@ import {
 } from 'lucide-react';
 import { playChordAudio, playSingleNote } from '../../audio/synth';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
+import { Button, Notice, Panel, Select, Transport } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 import { identifyChords } from '../../theory/chords';
 import { downloadMidiFile, type MidiChordEvent } from '../../theory/midiExport';
 import { parseMidiFileBytes } from '../../theory/midiImport';
@@ -111,11 +111,17 @@ export const PianoCoachView: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(COMPLETED_KEY, JSON.stringify(completedIds));
+      const next = JSON.stringify(completedIds);
+      if (localStorage.getItem(COMPLETED_KEY) === next) return;
+      localStorage.setItem(COMPLETED_KEY, next);
     } catch {
       // ignore
     }
   }, [completedIds]);
+
+  useSyncRefresh(() => {
+    setCompletedIds(loadCompletedIds());
+  });
 
   const tierLessons = useMemo(
     () => (selectedTier === 'all' ? lessons : lessons.filter(l => l.tier === selectedTier)),
@@ -330,23 +336,20 @@ export const PianoCoachView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <Button
+            variant={midiConnected ? 'success' : 'neon'}
             onClick={() => (midiConnected ? disconnectGlobalMidi() : connectGlobalMidi())}
-            className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              midiConnected
-                ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
-                : 'btn-neon'
-            }`}
+            className="px-3.5 py-2"
           >
             <Usb className="w-3.5 h-3.5" />
             {midiConnected ? `MIDI Live (${midiInputs.length || 0} in)` : 'Connect Global MIDI'}
-          </button>
+          </Button>
 
           {midiOutputs.length > 0 && (
-            <select
+            <Select
               value={selectedMidiOutputId}
               onChange={e => setSelectedMidiOutputId(e.target.value)}
-              className="bg-[#0d1426] border border-fuchsia-500/40 rounded-xl px-2.5 py-2 text-xs text-fuchsia-200"
+              className="border-fuchsia-500/40 text-fuchsia-200"
             >
               <option value="">MIDI Out: Internal Synth</option>
               {midiOutputs.map(o => (
@@ -354,15 +357,12 @@ export const PianoCoachView: React.FC = () => {
                   MIDI Out: {o.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="px-3 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
-          >
+          <Button onClick={() => fileRef.current?.click()} className="px-3 py-2 flex items-center gap-1.5">
             <Upload className="w-3.5 h-3.5 text-cyan-400" /> Import .MID Song
-          </button>
+          </Button>
           <input
             ref={fileRef}
             type="file"
@@ -374,7 +374,7 @@ export const PianoCoachView: React.FC = () => {
       </div>
 
       {/* Mastery Progress Bar */}
-      <div className="glass rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <Panel className="p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Award className="w-5 h-5 text-amber-300" />
           <div>
@@ -392,48 +392,35 @@ export const PianoCoachView: React.FC = () => {
             style={{ width: `${masteryPct}%` }}
           />
         </div>
-      </div>
+      </Panel>
 
       {midiError && (
-        <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+        <Notice className="border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-amber-200">
           {midiError}
-        </div>
+        </Notice>
       )}
 
       {importMsg && (
-        <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200 flex flex-wrap items-center justify-between gap-2">
+        <Notice className="border-cyan-400/40 bg-cyan-500/10 px-4 py-2.5 text-cyan-200 flex flex-wrap items-center justify-between gap-2">
           <span>{importMsg}</span>
           {extractedChords.length > 0 && (
-            <button
-              onClick={() => sendToTransposer(extractedChords.join(' '))}
-              className="btn-neon px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
-            >
+            <Button variant="neon" onClick={() => sendToTransposer(extractedChords.join(' '))} className="px-3 py-1 text-[11px]">
               Send Extracted Chords to Transposer →
-            </button>
+            </Button>
           )}
-        </div>
+        </Notice>
       )}
 
       {/* Mode Switch + Keyboard Size */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="glass-subtle rounded-xl p-1 flex gap-1">
-          <button
-            onClick={() => setMode('coach')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-              mode === 'coach' ? 'pill-active border' : 'text-slate-400'
-            }`}
-          >
+        <Panel subtle className="p-1 flex gap-1">
+          <Button variant="tab" active={mode === 'coach'} onClick={() => setMode('coach')}>
             6-Tier Conservatory Curriculum
-          </button>
-          <button
-            onClick={() => setMode('freeplay')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-              mode === 'freeplay' ? 'pill-active border' : 'text-slate-400'
-            }`}
-          >
+          </Button>
+          <Button variant="tab" active={mode === 'freeplay'} onClick={() => setMode('freeplay')}>
             Live Free Play &amp; MIDI Recorder
-          </button>
-        </div>
+          </Button>
+        </Panel>
 
         <div className="flex items-center gap-2 text-xs">
           {sustainDown && (
@@ -443,15 +430,15 @@ export const PianoCoachView: React.FC = () => {
           )}
           <div className="flex gap-1">
             {(['88', '61', '49'] as const).map(r => (
-              <button
+              <Button
                 key={r}
+                variant="pill"
+                active={pianoRange === r}
                 onClick={() => setPianoRange(r)}
-                className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] cursor-pointer ${
-                  pianoRange === r ? 'pill-active' : 'border-slate-700 text-slate-400'
-                }`}
+                className="px-2.5 py-1 font-mono text-[11px]"
               >
                 {r} Keys
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -460,24 +447,22 @@ export const PianoCoachView: React.FC = () => {
       {mode === 'coach' ? (
         <div className="space-y-4">
           {/* 6-Tier Selector */}
-          <div className="glass rounded-2xl p-3.5 space-y-2.5">
+          <Panel className="p-3.5 space-y-2.5">
             <div className="flex flex-wrap gap-1.5">
               {([1, 2, 3, 4, 5, 6] as CurriculumTier[]).map(t => (
-                <button
+                <Button
                   key={t}
+                  variant="pill"
+                  active={selectedTier === t}
                   onClick={() => {
                     setSelectedTier(t);
                     const first = lessons.find(l => l.tier === t);
                     if (first) selectLesson(first.id);
                   }}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
-                    selectedTier === t
-                      ? 'pill-active'
-                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-cyan-500/40'
-                  }`}
+                  className="px-3 py-1.5"
                 >
                   {TIER_META[t].name}
-                </button>
+                </Button>
               ))}
             </div>
 
@@ -513,10 +498,10 @@ export const PianoCoachView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </Panel>
 
           {/* Active Lesson Stage */}
-          <div className="glass rounded-2xl p-5 space-y-4">
+          <Panel className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -534,39 +519,36 @@ export const PianoCoachView: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  onClick={demoPlaying ? stopDemo : playDemo}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                    demoPlaying
-                      ? 'bg-rose-500/20 border border-rose-400/60 text-rose-200'
-                      : 'btn-neon'
-                  }`}
-                >
-                  {demoPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                  {demoPlaying ? 'Stop Demo' : 'Watch & Hear Demo'}
-                </button>
+                <Transport
+                  playing={demoPlaying}
+                  onToggle={demoPlaying ? stopDemo : playDemo}
+                  playLabel="Watch & Hear Demo"
+                  stopLabel="Stop Demo"
+                  filledIcons
+                  stopVariant="danger"
+                />
 
-                <button
+                <Button
                   onClick={() => {
                     stopDemo();
                     setStepIdx(0);
                     setCompleted(false);
                   }}
-                  className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                  className="text-slate-300 flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Restart
-                </button>
+                </Button>
               </div>
             </div>
 
             {/* Coach Tip + Pro Musician Secret */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="glass-subtle rounded-xl p-3 text-xs text-slate-300">
+              <Panel subtle className="p-3 text-xs text-slate-300">
                 <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-bold mb-1">
                   Lesson Technique Guide
                 </div>
                 {activeLesson.tip}
-              </div>
+              </Panel>
 
               {proSecret && (
                 <div className="rounded-xl p-3 text-xs text-fuchsia-100 bg-fuchsia-500/10 border border-fuchsia-400/35">
@@ -586,29 +568,30 @@ export const PianoCoachView: React.FC = () => {
                   Lesson Mastered! ({hits} hits logged)
                 </div>
                 <div className="flex justify-center gap-2 pt-1">
-                  <button
+                  <Button
                     onClick={() => {
                       setStepIdx(0);
                       setCompleted(false);
                     }}
-                    className="px-4 py-1.5 rounded-xl border border-slate-700 text-xs text-slate-200 cursor-pointer"
+                    className="px-4 py-1.5"
                   >
                     Replay Lesson
-                  </button>
+                  </Button>
                   {(() => {
                     const curIdx = lessons.findIndex(l => l.id === activeLesson.id);
                     const nextLesson = lessons[curIdx + 1];
                     if (!nextLesson) return null;
                     return (
-                      <button
+                      <Button
+                        variant="neon"
                         onClick={() => {
                           setSelectedTier(nextLesson.tier);
                           selectLesson(nextLesson.id);
                         }}
-                        className="btn-neon px-4 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                        className="px-4 py-1.5"
                       >
                         Next Lesson: {nextLesson.title} →
-                      </button>
+                      </Button>
                     );
                   })()}
                 </div>
@@ -648,11 +631,11 @@ export const PianoCoachView: React.FC = () => {
                 </div>
               </div>
             )}
-          </div>
+          </Panel>
         </div>
       ) : (
         /* Live Free Play & MIDI Recorder */
-        <div className="glass rounded-2xl p-5 space-y-4">
+        <Panel className="p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-fuchsia-400" />
@@ -664,17 +647,18 @@ export const PianoCoachView: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 value={quantize}
                 onChange={e => setQuantize(e.target.value as 'off' | '1/8' | '1/16')}
-                className="bg-[#070b16] border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-300"
+                className="font-mono text-slate-300"
               >
                 <option value="off">Quantize: Off</option>
                 <option value="1/8">Quantize: 1/8</option>
                 <option value="1/16">Quantize: 1/16</option>
-              </select>
+              </Select>
 
-              <button
+              <Button
+                variant="danger"
                 onClick={() => {
                   if (recording) {
                     setRecording(false);
@@ -684,28 +668,24 @@ export const PianoCoachView: React.FC = () => {
                     setRecording(true);
                   }
                 }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                  recording
-                    ? 'bg-rose-500 text-white animate-pulse'
-                    : 'bg-rose-500/15 border border-rose-400/50 text-rose-200'
-                }`}
+                className={`px-3.5 py-1.5 ${recording ? 'bg-rose-500 text-white animate-pulse' : 'bg-rose-500/15'}`}
               >
                 <Circle className="w-3 h-3 fill-current" />
                 {recording ? `Stop Rec (${recorded.length})` : 'Record MIDI'}
-              </button>
+              </Button>
 
-              <button
+              <Button
+                variant="success"
                 onClick={handleExportRecordedMidi}
                 disabled={recorded.length === 0}
-                className="px-3 py-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/10 text-emerald-200 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
               >
                 <Download className="w-3.5 h-3.5" /> Export .MID
-              </button>
+              </Button>
             </div>
           </div>
 
           {recorded.length > 0 && (
-            <div className="glass-subtle rounded-xl p-3 flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+            <Panel subtle className="p-3 flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
               {recorded.slice(-32).map((r, idx) => (
                 <span
                   key={idx}
@@ -714,13 +694,13 @@ export const PianoCoachView: React.FC = () => {
                   {midiNoteLabel(r.midi)} @{r.beat.toFixed(1)}
                 </span>
               ))}
-            </div>
+            </Panel>
           )}
-        </div>
+        </Panel>
       )}
 
       {/* Full 88-Key Interactive Piano Keyboard */}
-      <div className="glass rounded-2xl p-4 min-w-0 overflow-hidden space-y-2">
+      <Panel className="p-4 min-w-0 overflow-hidden space-y-2">
         <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span>
             {pianoRange === '88'
@@ -742,7 +722,7 @@ export const PianoCoachView: React.FC = () => {
           startMidi={pianoRange === '88' ? 21 : 36}
           endMidi={pianoRange === '88' ? 108 : pianoRange === '61' ? 96 : 84}
         />
-      </div>
+      </Panel>
     </div>
   );
 };

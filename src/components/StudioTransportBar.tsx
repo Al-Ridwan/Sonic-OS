@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Square, Radio, Usb, Palette, Minus, Plus } from 'lucide-react';
 import { useMidi, useStudio, useTransport } from '../context/AppContext';
+import { useSyncRefresh } from '../sync/refresh';
 import { SHARP_NOTES } from '../theory/notes';
 
 export type StudioThemeId = 'cyber' | 'analog' | 'emerald' | 'oled';
@@ -13,6 +14,15 @@ const STUDIO_THEMES: { id: StudioThemeId; label: string; dot: string }[] = [
   { id: 'emerald', label: 'Mastering Emerald', dot: '#00ff9d' },
   { id: 'oled', label: 'Pure OLED Black', dot: '#ffffff' },
 ];
+
+function readStoredTheme(): StudioThemeId {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY) as StudioThemeId | null;
+    return saved && STUDIO_THEMES.some(t => t.id === saved) ? saved : 'cyber';
+  } catch {
+    return 'cyber';
+  }
+}
 
 export const StudioTransportBar: React.FC = () => {
   const {
@@ -28,25 +38,27 @@ export const StudioTransportBar: React.FC = () => {
   const { metroRunning, metroBeat, beatPulseKey } = useTransport();
   const { midiConnected } = useMidi();
 
-  const [theme, setTheme] = useState<StudioThemeId>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY) as StudioThemeId | null;
-      return saved && STUDIO_THEMES.some(t => t.id === saved) ? saved : 'cyber';
-    } catch {
-      return 'cyber';
-    }
-  });
+  const [theme, setTheme] = useState<StudioThemeId>(() => readStoredTheme());
 
   const tapTimesRef = useRef<number[]>([]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  useSyncRefresh(() => {
+    setTheme(readStoredTheme());
+  });
+
+  const chooseTheme = (next: StudioThemeId) => {
+    setTheme(next);
+    if (next === theme) return;
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
       // ignore
     }
-  }, [theme]);
+  };
 
   const handleTapTempo = () => {
     const now = performance.now();
@@ -175,7 +187,7 @@ export const StudioTransportBar: React.FC = () => {
         {STUDIO_THEMES.map(t => (
           <button
             key={t.id}
-            onClick={() => setTheme(t.id)}
+            onClick={() => chooseTheme(t.id)}
             title={t.label}
             aria-label={`Switch theme to ${t.label}`}
             className={`w-5 h-5 rounded-full border-2 transition cursor-pointer flex items-center justify-center ${

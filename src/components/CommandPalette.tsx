@@ -38,6 +38,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'telemetry', label: 'Groove Extractor, Reactive Jam & Practice Telemetry' },
   { tab: 'ailabs', label: 'Harmonic Waterfall, RT60, Posture Cam & Modular AI Pack Hub' },
   { tab: 'drummachine', label: 'Drum Machine, MPC Beat Pads & Acoustic Drum Kit' },
+  { tab: 'profile', label: 'Profile, Sign-in & Cloud Sync' },
 ];
 
 export const CommandPalette: React.FC = () => {

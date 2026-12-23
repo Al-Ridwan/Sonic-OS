@@ -30,6 +30,7 @@ import {
   HardDrive,
   Home,
   Disc3,
+  UserRound,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -37,6 +38,8 @@ import { FloatingMetronome } from './components/FloatingMetronome';
 import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 import { ReactiveStudioBackdrop } from './components/ReactiveStudioBackdrop';
 import { StudioTransportBar } from './components/StudioTransportBar';
+import { SyncConflictPrompt } from './components/SyncConflictPrompt';
+import { SYNC_APPLIED_EVENT } from './sync/refresh';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all studio modules for fast initial load + offline PWA precaching
@@ -115,6 +118,9 @@ const AiLabsView = lazy(() =>
 const DrumMachineView = lazy(() =>
   import('./features/drummachine/DrumMachineView').then(m => ({ default: m.DrumMachineView }))
 );
+const ProfileView = lazy(() =>
+  import('./features/profile/ProfileView').then(m => ({ default: m.ProfileView }))
+);
 
 interface NavItem {
   id: AppTab;
@@ -187,6 +193,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
       { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
+      { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound },
     ],
   },
 ];
@@ -246,6 +253,8 @@ const renderModuleView = (tab: AppTab) => {
       return <AiLabsView />;
     case 'drummachine':
       return <DrumMachineView />;
+    case 'profile':
+      return <ProfileView />;
   }
 };
 
@@ -275,6 +284,7 @@ const AppShell: React.FC = () => {
   const { midiConnected } = useMidi();
 
   const [updateReady, setUpdateReady] = useState(false);
+  const [syncEpoch, setSyncEpoch] = useState(0);
   const [mobileGroupId, setMobileGroupId] = useState<string | null>(null);
   const [splitTab, setSplitTab] = useState<AppTab | null>(null);
   const [visitedPersistent, setVisitedPersistent] = useState<Set<AppTab>>(() => new Set());
@@ -283,6 +293,12 @@ const AppShell: React.FC = () => {
   const toggleSplitView = () => {
     setSplitTab(prev => (prev ? null : activeTab === 'chords' ? 'scales' : 'chords'));
   };
+
+  useEffect(() => {
+    const onSyncApplied = () => setSyncEpoch(n => n + 1);
+    window.addEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
+    return () => window.removeEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
+  }, []);
 
   // Global Hands-Free Stage Hotkeys (Alt+M Metronome, Alt+D Drone, Alt+S Split Workbench)
   useEffect(() => {
@@ -592,7 +608,7 @@ const AppShell: React.FC = () => {
 
                 {/* Standard On-Demand Modules */}
                 {!PERSISTENT_AUDIO_TABS.includes(activeTab) && (
-                  <div key={activeTab} className="panel-enter">
+                  <div key={`${activeTab}-${syncEpoch}`} className="panel-enter">
                     {renderModuleView(activeTab)}
                   </div>
                 )}
@@ -641,6 +657,7 @@ const AppShell: React.FC = () => {
       {/* Global Overlays */}
       <FloatingMetronome />
       <CommandPalette />
+      <SyncConflictPrompt />
 
       {/* Mobile Floating Group Picker Drawer */}
       {openMobileGroup && (

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Play,
-  Square,
   Volume2,
   CheckCircle2,
   RotateCcw,
@@ -18,10 +17,21 @@ import {
   Keyboard,
 } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
+import {
+  KALIMBA_QWERTY_KEYS,
+  matchKalimbaMicTine,
+  playKalimbaChordVoicing,
+  playKalimbaIndexNotes,
+  playKalimbaTine,
+  scheduleKalimbaSequence,
+  scheduleKalimbaTuneSweep,
+  stepFlashMs,
+} from '../../audio/kalimbaEngine';
 import { detectPitchFromBuffer } from '../../audio/pitch';
-import { playKalimbaNotes } from '../../audio/synth';
 import { KalimbaSVG } from '../../components/KalimbaSVG';
+import { Button, Knob, Notice, Panel, Select, Transport } from '../../components/ui';
 import { useStudio } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 import {
   KALIMBA_17C_CHORDS,
   KALIMBA_KTAB_SONGS,
@@ -45,11 +55,6 @@ interface SavedKtab {
   bpm: number;
   tab: string;
 }
-
-// QWERTY keys mapped left-to-right across the 17 tines (A..; + Q..Y for outer high tines)
-const KALIMBA_QWERTY_KEYS = [
-  'q', 'w', 'e', 'r', 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', 'u', 'i', 'o',
-];
 
 export const KalimbaView: React.FC = () => {
   const { a4Hz, openTunerPreset } = useStudio();
@@ -102,6 +107,21 @@ export const KalimbaView: React.FC = () => {
   const [ktabNotice, setKtabNotice] = useState<string | null>(null);
   const ktabFileRef = useRef<HTMLInputElement | null>(null);
 
+  useSyncRefresh(() => {
+    try {
+      const masteryRaw = localStorage.getItem(MASTERY_STORAGE_KEY);
+      setCompletedIds(masteryRaw ? (JSON.parse(masteryRaw) as string[]) : []);
+    } catch {
+      setCompletedIds([]);
+    }
+    try {
+      const tabsRaw = localStorage.getItem(SAVED_KTABS_STORAGE_KEY);
+      setSavedKtabs(tabsRaw ? (JSON.parse(tabsRaw) as SavedKtab[]) : []);
+    } catch {
+      setSavedKtabs([]);
+    }
+  });
+
   const timersRef = useRef<number[]>([]);
 
   const layout = KALIMBA_LAYOUTS[layoutId];
@@ -151,7 +171,7 @@ export const KalimbaView: React.FC = () => {
 
   const handlePluckTine = (tine: KalimbaTine, silent = false) => {
     if (!silent) {
-      playKalimbaNotes([tine.midi], 0);
+      playKalimbaTine(tine);
     }
     flashTines([tine.index], 340);
 
@@ -227,10 +247,8 @@ export const KalimbaView: React.FC = () => {
         if (pitch.freq && pitch.rms > 0.02) {
           const info = freqToNoteInfo(pitch.freq, a4Hz, false);
           setMicDetectedLabel(`${info.note}${info.octave}`);
-          const matchedTine = KALIMBA_LAYOUTS[layoutId].tines.find(
-            t => Math.abs(t.midi - info.midi) === 0
-          );
-          if (matchedTine && Math.abs(info.cents) < 35) {
+          const matchedTine = matchKalimbaMicTine(layoutId, info.midi, info.cents);
+          if (matchedTine) {
             const now = performance.now();
             if (
               lastMicHitRef.current.idx !== matchedTine.index ||
@@ -257,10 +275,7 @@ export const KalimbaView: React.FC = () => {
 
   const playChordVoicing = (chord: KalimbaChordVoicing, glideMs = 55) => {
     setSelectedChord(chord);
-    const midis = chord.tineIndices
-      .map(i => layout.tines[i]?.midi)
-      .filter((m): m is number => m !== undefined);
-    playKalimbaNotes(midis, glideMs);
+    playKalimbaChordVoicing(layout.tines, chord, glideMs);
     flashTines(chord.tineIndices, 750);
   };
 
@@ -271,26 +286,17 @@ export const KalimbaView: React.FC = () => {
     onFinish: () => void
   ) => {
     clearPlaybackTimers();
-    const beatMs = (60 / Math.max(40, bpm)) * 1000;
-    let cursorMs = 0;
-
-    steps.forEach((st, idx) => {
-      const tid = window.setTimeout(() => {
+    const ids = scheduleKalimbaSequence(
+      steps,
+      bpm,
+      layout.tines,
+      (idx, st) => {
         onStep(idx);
-        const midis = st.tineIndices
-          .map(i => layout.tines[i]?.midi)
-          .filter((m): m is number => m !== undefined);
-        playKalimbaNotes(midis, st.tineIndices.length > 1 ? 45 : 0);
-        flashTines(st.tineIndices, Math.max(260, st.beats * beatMs * 0.85));
-      }, cursorMs);
-      timersRef.current.push(tid);
-      cursorMs += st.beats * beatMs;
-    });
-
-    const endId = window.setTimeout(() => {
-      onFinish();
-    }, cursorMs + 250);
-    timersRef.current.push(endId);
+        flashTines(st.tineIndices, stepFlashMs(st, bpm));
+      },
+      onFinish
+    );
+    timersRef.current.push(...ids);
   };
 
   const handlePlayLessonDemo = () => {
@@ -376,13 +382,10 @@ export const KalimbaView: React.FC = () => {
 
   const handleTuneSweep = () => {
     clearPlaybackTimers();
-    layout.tines.forEach((t, i) => {
-      const id = window.setTimeout(() => {
-        playKalimbaNotes([t.midi], 0);
-        flashTines([t.index], 260);
-      }, i * 165);
-      timersRef.current.push(id);
+    const ids = scheduleKalimbaTuneSweep(layout.tines, t => {
+      flashTines([t.index], 260);
     });
+    timersRef.current.push(...ids);
   };
 
   // Determine which tines should glow in cyan as guides
@@ -419,66 +422,56 @@ export const KalimbaView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             value={layoutId}
             onChange={e => {
               clearPlaybackTimers();
               setLayoutId(e.target.value as KalimbaLayoutId);
             }}
-            className="bg-[#080d1a] border border-cyan-500/35 rounded-xl px-3 py-1.5 text-xs text-cyan-200 outline-none"
           >
             {Object.values(KALIMBA_LAYOUTS).map(l => (
               <option key={l.id} value={l.id}>
                 {l.name}
               </option>
             ))}
-          </select>
+          </Select>
 
-          <button
-            onClick={() => setShowNoteNames(v => !v)}
-            className="px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
-          >
+          <Button onClick={() => setShowNoteNames(v => !v)}>
             {showNoteNames ? 'Numbers + Notes' : 'Numbers Only'}
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="mic"
+            active={micActive}
             onClick={toggleKalimbaMic}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              micActive
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                : 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
-            }`}
             title="Play your real physical kalimba into the mic to advance Wait-Mode lessons hands-free"
           >
             {micActive ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
             {micActive ? `Mic Live${micDetectedLabel ? ` (${micDetectedLabel})` : ''}` : 'Real Kalimba Mic'}
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="toggle"
+            active={qwertyEnabled}
             onClick={() => setQwertyEnabled(v => !v)}
-            className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer ${
-              qwertyEnabled
-                ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                : 'border-slate-700 text-slate-400'
-            }`}
             title="Play kalimba with laptop QWERTY keys (G=C4, F/H=D4/E4, A..; + QWER/UIO)"
           >
             <Keyboard className="w-3.5 h-3.5" />
             {qwertyEnabled ? 'QWERTY On' : 'QWERTY Off'}
-          </button>
+          </Button>
 
-          <button
+          <Button
             onClick={handleTuneSweep}
-            className="px-3 py-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-xs text-fuchsia-200 flex items-center gap-1.5 cursor-pointer"
+            className="border-fuchsia-500/40 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-fuchsia-200 flex items-center gap-1.5"
           >
             <Volume2 className="w-3.5 h-3.5" />
             Tune Sweep
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Interactive Kalimba Board */}
-      <div className="glass rounded-2xl p-4 space-y-2">
+      <Panel className="p-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-slate-300">
             Tap any tine to pluck &bull;{' '}
@@ -497,65 +490,61 @@ export const KalimbaView: React.FC = () => {
           onPluckTine={handlePluckTine}
           showNoteNames={showNoteNames}
         />
-      </div>
+      </Panel>
 
       {/* Sub-tab Switcher */}
-      <div className="glass-subtle rounded-xl p-1 inline-flex flex-wrap gap-1">
-        <button
+      <Panel subtle className="p-1 inline-flex flex-wrap gap-1">
+        <Button
+          variant="tab"
+          active={subTab === 'chords'}
           onClick={() => {
             clearPlaybackTimers();
             setSubTab('chords');
           }}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'chords' ? 'pill-active border' : 'text-slate-400'
-          }`}
         >
           <Music className="w-3.5 h-3.5" />
           Chords &amp; Glissando ({KALIMBA_17C_CHORDS.length})
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="tab"
+          active={subTab === 'lessons'}
           onClick={() => {
             clearPlaybackTimers();
             setSubTab('lessons');
           }}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'lessons' ? 'pill-active border' : 'text-slate-400'
-          }`}
         >
           <BookOpen className="w-3.5 h-3.5" />
           20-Lesson Mastery ({completedIds.length}/{KALIMBA_LESSONS.length})
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="tab"
+          active={subTab === 'ktab'}
           onClick={() => {
             clearPlaybackTimers();
             setSubTab('ktab');
           }}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'ktab' ? 'pill-active border' : 'text-slate-400'
-          }`}
         >
           <FileCode2 className="w-3.5 h-3.5" />
           25 KTab Songs &amp; Player
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="tab"
+          active={subTab === 'guide'}
           onClick={() => {
             clearPlaybackTimers();
             setSubTab('guide');
           }}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'guide' ? 'pill-active border' : 'text-slate-400'
-          }`}
         >
           <Compass className="w-3.5 h-3.5" />
           Complete Guide
-        </button>
-      </div>
+        </Button>
+      </Panel>
 
       {/* SUB-TAB 1: CHORDS & GLISSANDO FINDER */}
       {subTab === 'chords' && (
         <div className="space-y-4">
           {/* Active Chord Detail Card */}
-          <div className="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/25">
+          <Panel className="p-4 flex flex-wrap items-center justify-between gap-4 border border-cyan-500/25">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-lg font-black text-cyan-300">{selectedChord.symbol}</span>
@@ -574,36 +563,30 @@ export const KalimbaView: React.FC = () => {
             </div>
 
             <div className="flex gap-2">
-              <button
-                onClick={() => playChordVoicing(selectedChord, 48)}
-                className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
+              <Button variant="neon" onClick={() => playChordVoicing(selectedChord, 48)}>
                 <Play className="w-3.5 h-3.5" />
                 Glide Chord
-              </button>
-              <button
+              </Button>
+              <Button
                 onClick={() => playChordVoicing(selectedChord, 175)}
-                className="px-3.5 py-2 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
+                className="px-3.5 py-2"
               >
                 Slow Arpeggio
-              </button>
+              </Button>
             </div>
-          </div>
+          </Panel>
 
           {/* Category Filters */}
           <div className="flex flex-wrap gap-1.5">
             {['All', 'Triad', '7th & Lush', 'Sus & Add9', 'Split-Thumb'].map(cat => (
-              <button
+              <Button
                 key={cat}
+                variant="pill"
+                active={chordCat === cat}
                 onClick={() => setChordCat(cat)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
-                  chordCat === cat
-                    ? 'pill-active'
-                    : 'border-slate-700/80 text-slate-400 hover:text-white'
-                }`}
               >
                 {cat}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -641,7 +624,7 @@ export const KalimbaView: React.FC = () => {
       {subTab === 'lessons' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Lesson Selector */}
-          <div className="glass rounded-2xl p-4 space-y-2.5">
+          <Panel className="p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
                 Progressive Curriculum
@@ -669,17 +652,15 @@ export const KalimbaView: React.FC = () => {
                   'Tier 5: Concert Mastery',
                 ] as const
               ).map(t => (
-                <button
+                <Button
                   key={t}
+                  variant="pill"
+                  active={lessonTierFilter === t}
                   onClick={() => setLessonTierFilter(t)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer ${
-                    lessonTierFilter === t
-                      ? 'pill-active'
-                      : 'border-slate-700/80 text-slate-400 hover:text-white'
-                  }`}
+                  className="px-2 py-0.5 rounded-md text-[10px]"
                 >
                   {t === 'All' ? 'All (20)' : t.split(':')[0]}
-                </button>
+                </Button>
               ))}
             </div>
 
@@ -716,10 +697,10 @@ export const KalimbaView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </Panel>
 
           {/* Active Lesson Workspace */}
-          <div className="lg:col-span-2 glass rounded-2xl p-4 space-y-4">
+          <Panel className="lg:col-span-2 p-4 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-white">{selectedLesson.title}</h2>
@@ -727,34 +708,34 @@ export const KalimbaView: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <Select
                   value={tempoScale}
                   onChange={e => setTempoScale(Number(e.target.value))}
-                  className="bg-[#080d1a] border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200"
+                  className="border-slate-700 px-2.5 text-slate-200"
                 >
                   <option value={0.6}>60% Slow</option>
                   <option value={0.8}>80% Practice</option>
                   <option value={1.0}>100% Tempo</option>
                   <option value={1.2}>120% Fast</option>
-                </select>
-                <button
-                  onClick={handlePlayLessonDemo}
-                  className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  {demoRunning ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {demoRunning ? 'Stop Demo' : 'Watch & Hear Demo'}
-                </button>
-                <button
+                </Select>
+                <Transport
+                  playing={demoRunning}
+                  onToggle={handlePlayLessonDemo}
+                  playLabel="Watch & Hear Demo"
+                  stopLabel="Stop Demo"
+                  className="px-3.5 py-1.5"
+                />
+                <Button
                   onClick={() => {
                     clearPlaybackTimers();
                     setStepIdx(0);
                     setHitInStep(new Set());
                   }}
-                  className="px-2.5 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-300 cursor-pointer"
+                  className="px-2.5 text-slate-300"
                   title="Restart Wait Mode"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -776,10 +757,7 @@ export const KalimbaView: React.FC = () => {
                     onClick={() => {
                       setStepIdx(idx);
                       setHitInStep(new Set());
-                      const midis = st.tineIndices
-                        .map(i => layout.tines[i]?.midi)
-                        .filter((m): m is number => m !== undefined);
-                      playKalimbaNotes(midis, 45);
+                      playKalimbaIndexNotes(layout.tines, st.tineIndices, 45);
                       flashTines(st.tineIndices, 400);
                     }}
                     className={`px-2 py-1 rounded-lg font-mono text-xs border cursor-pointer transition ${
@@ -815,7 +793,7 @@ export const KalimbaView: React.FC = () => {
                 {selectedLesson.proSecret}
               </p>
             </div>
-          </div>
+          </Panel>
         </div>
       )}
 
@@ -823,7 +801,7 @@ export const KalimbaView: React.FC = () => {
       {subTab === 'ktab' && (
         <div className="space-y-4">
           {/* Universal KTab Player, File Importer & Save-Offline Bar (at top for instant visibility) */}
-          <div className="glass rounded-2xl p-4 space-y-3 border border-cyan-500/25">
+          <Panel className="p-4 space-y-3 border border-cyan-500/25">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white">
@@ -842,29 +820,22 @@ export const KalimbaView: React.FC = () => {
                   onChange={handleImportKtabFile}
                   className="hidden"
                 />
-                <button
-                  onClick={() => ktabFileRef.current?.click()}
-                  className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 cursor-pointer"
-                >
+                <Button variant="accent" onClick={() => ktabFileRef.current?.click()}>
                   <Upload className="w-3.5 h-3.5" />
                   Import .txt File
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="success"
                   onClick={handleSaveCurrentKtab}
                   disabled={!ktabText.trim()}
-                  className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
                   Save Tab Offline
-                </button>
+                </Button>
               </div>
             </div>
 
-            {ktabNotice && (
-              <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
-                {ktabNotice}
-              </div>
-            )}
+            {ktabNotice && <Notice>{ktabNotice}</Notice>}
 
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -891,33 +862,29 @@ export const KalimbaView: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <button
-                  onClick={handlePlayKtab}
+                <Transport
+                  playing={ktabPlaying}
+                  onToggle={handlePlayKtab}
+                  playLabel={`Play & Animate (${parsedKtabSteps.length} steps)`}
+                  stopLabel="Stop KTab"
                   disabled={parsedKtabSteps.length === 0}
-                  className="btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                >
-                  {ktabPlaying ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {ktabPlaying ? 'Stop KTab' : `Play & Animate (${parsedKtabSteps.length} steps)`}
-                </button>
+                />
 
-                <label className="text-xs text-slate-300 flex items-center gap-2">
-                  <span>BPM: {ktabBpm}</span>
-                  <input
-                    type="range"
-                    min={50}
-                    max={160}
-                    value={ktabBpm}
-                    onChange={e => setKtabBpm(Number(e.target.value))}
-                    className="accent-cyan-400"
-                  />
-                </label>
+                <Knob
+                  label={`BPM: ${ktabBpm}`}
+                  value={ktabBpm}
+                  min={50}
+                  max={160}
+                  onChange={setKtabBpm}
+                  inputClassName="accent-cyan-400"
+                />
               </div>
             </div>
-          </div>
+          </Panel>
 
           {/* My Saved Offline KTabs */}
           {savedKtabs.length > 0 && (
-            <div className="glass rounded-2xl p-4 space-y-2.5 border border-emerald-500/25">
+            <Panel className="p-4 space-y-2.5 border border-emerald-500/25">
               <h2 className="text-sm font-bold text-emerald-300">
                 My Saved Kalimba Tabs ({savedKtabs.length})
               </h2>
@@ -950,11 +917,11 @@ export const KalimbaView: React.FC = () => {
                   </div>
                 ))}
               </div>
-            </div>
+            </Panel>
           )}
 
           {/* 25 Public-Domain KTab Song Cards */}
-          <div className="glass rounded-2xl p-4 space-y-3">
+          <Panel className="p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white">
@@ -1002,14 +969,14 @@ export const KalimbaView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </Panel>
         </div>
       )}
 
       {/* SUB-TAB 4: COMPLETE KALIMBA GUIDE */}
       {subTab === 'guide' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="glass rounded-2xl p-4 space-y-2">
+          <Panel className="p-4 space-y-2">
             <h2 className="text-sm font-bold text-cyan-300">
               1. Holding, Posture &amp; Thumbnail Angle
             </h2>
@@ -1020,9 +987,9 @@ export const KalimbaView: React.FC = () => {
               the tip of each tine at a slight angle rather than pushing straight down — this
               produces a pure, ringing bell tone with zero metallic buzz.
             </p>
-          </div>
+          </Panel>
 
-          <div className="glass rounded-2xl p-4 space-y-2">
+          <Panel className="p-4 space-y-2">
             <h2 className="text-sm font-bold text-fuchsia-300">
               2. Reading Jianpu Number Notation (KTab)
             </h2>
@@ -1033,9 +1000,9 @@ export const KalimbaView: React.FC = () => {
               mean two octaves higher (C6). Parentheses like{' '}
               <code className="text-emerald-300">(1 3 5)</code> mean pluck or glide those tines together as a chord.
             </p>
-          </div>
+          </Panel>
 
-          <div className="glass rounded-2xl p-4 space-y-2">
+          <Panel className="p-4 space-y-2">
             <h2 className="text-sm font-bold text-emerald-300">
               3. The Alternating-Tine Chord Secret
             </h2>
@@ -1046,9 +1013,9 @@ export const KalimbaView: React.FC = () => {
               <strong>every 7th chord is 4 adjacent tines</strong> on one thumb! Just sweep your
               thumb smoothly outward like a miniature harp.
             </p>
-          </div>
+          </Panel>
 
-          <div className="glass rounded-2xl p-4 space-y-2">
+          <Panel className="p-4 space-y-2">
             <h2 className="text-sm font-bold text-amber-300">
               4. Tuning Your Real Kalimba &amp; Fixing Buzz
             </h2>
@@ -1058,13 +1025,14 @@ export const KalimbaView: React.FC = () => {
               (making it shorter) to <strong>raise</strong> the pitch. If a high outer tine sounds
               dead or buzzes, wiggle it gently left-to-right to reseat it against the bridge bar.
             </p>
-            <button
+            <Button
+              variant="neon"
               onClick={() => openTunerPreset('kalimba-17c')}
-              className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer mt-1"
+              className="px-3.5 py-1.5 mt-1"
             >
               Open Kalimba 17-Key Tuner →
-            </button>
-          </div>
+            </Button>
+          </Panel>
         </div>
       )}
     </div>

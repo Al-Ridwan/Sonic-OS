@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   Sparkles,
@@ -18,7 +18,9 @@ import {
   Disc3,
 } from 'lucide-react';
 import { playChordAudio, playKalimbaNotes } from '../../audio/synth';
+import { Button, Panel } from '../../components/ui';
 import { useStudio, type AppTab } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 
 interface LaunchCard {
   tab: AppTab;
@@ -124,18 +126,21 @@ function readCount(key: string): number {
 
 export const StudioDashboardView: React.FC = () => {
   const { setActiveTab, instrument, bpm, practiceStreak, store } = useStudio();
+  const [, setSyncTick] = useState(0);
 
-  const stats = useMemo(() => {
-    const pianoDone = readCount('sonic-os-piano-mastery-v1');
-    const kalimbaDone = readCount('sonic-os-kalimba-mastery-v1');
-    return {
-      pianoPct: Math.min(100, Math.round((pianoDone / 24) * 100)),
-      kalimbaPct: Math.min(100, Math.round((kalimbaDone / 20) * 100)),
-      pianoDone,
-      kalimbaDone,
-      songsCount: store.songs.length,
-    };
-  }, [store.songs.length]);
+  useSyncRefresh(() => {
+    setSyncTick(n => n + 1);
+  });
+
+  const pianoDone = readCount('sonic-os-piano-mastery-v1');
+  const kalimbaDone = readCount('sonic-os-kalimba-mastery-v1');
+  const stats = {
+    pianoPct: Math.min(100, Math.round((pianoDone / 24) * 100)),
+    kalimbaPct: Math.min(100, Math.round((kalimbaDone / 20) * 100)),
+    pianoDone,
+    kalimbaDone,
+    songsCount: store.songs.length,
+  };
 
   return (
     <div className="space-y-6">
@@ -145,7 +150,7 @@ export const StudioDashboardView: React.FC = () => {
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-400/40 bg-cyan-500/10 text-[11px] font-mono text-cyan-200">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              SONIC.OS PRO WORKSTATION &bull; 24 OFFLINE MODULES &bull; ZERO CLOUD
+              SONIC.OS PRO WORKSTATION &bull; 25 OFFLINE MODULES &bull; ZERO CLOUD
             </div>
             <h1 className="text-3xl md:text-5xl font-black tracking-tight text-white">
               Your Musical{' '}
@@ -266,7 +271,7 @@ export const StudioDashboardView: React.FC = () => {
       </div>
 
       {/* PRO LABS QUICK BAR */}
-      <div className="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2.5">
+      <Panel className="p-4 flex flex-wrap items-center justify-between gap-2.5">
         <span className="text-xs font-bold uppercase tracking-widest text-fuchsia-300">
           Modular Pro Labs
         </span>
@@ -274,18 +279,18 @@ export const StudioDashboardView: React.FC = () => {
           {QUICK_PRO_LABS.map(lab => {
             const Icon = lab.icon;
             return (
-              <button
+              <Button
                 key={lab.tab}
                 onClick={() => setActiveTab(lab.tab)}
-                className="px-3 py-1.5 rounded-xl border border-slate-700/80 bg-black/40 hover:border-cyan-400 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer transition"
+                className="bg-black/40 flex items-center gap-1.5"
               >
                 <Icon className="w-3.5 h-3.5 text-cyan-400" />
                 {lab.label}
-              </button>
+              </Button>
             );
           })}
         </div>
-      </div>
+      </Panel>
     </div>
   );
 };

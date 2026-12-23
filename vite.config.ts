@@ -19,7 +19,7 @@ export default defineConfig({
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',
         short_name: 'SONIC.OS',
-        description: 'Offline cross-platform instrument tuner, chord dictionary, transposer, Circle of Fifths, scale explorer, metronome, ear trainer, and songbook.',
+        description: 'Offline cross-platform musician studio with 25 tools: tuner, kalimba, piano, chords, looper, drums, songbook, and more.',
         theme_color: '#060912',
         background_color: '#060912',
         display: 'standalone',

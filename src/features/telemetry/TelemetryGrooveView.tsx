@@ -3,6 +3,7 @@ import { Activity, Upload, Play, Square, Flame, Radio } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { scheduleGrooveStep } from '../../audio/drums';
 import { useStudio, useTransport } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 
 const TELEMETRY_KEY = 'sonic-os-timing-telemetry-v1';
 
@@ -40,6 +41,15 @@ export const TelemetryGrooveView: React.FC = () => {
     }
   });
   const lastBeatTimeRef = useRef<number>(performance.now());
+
+  useSyncRefresh(() => {
+    try {
+      const raw = localStorage.getItem(TELEMETRY_KEY);
+      setSamples(raw ? (JSON.parse(raw) as TimingSample[]) : []);
+    } catch {
+      setSamples([]);
+    }
+  });
 
   useEffect(() => {
     if (metroRunning) {

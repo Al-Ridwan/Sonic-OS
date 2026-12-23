@@ -14,6 +14,7 @@ import { playChordAudio } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
 import { useStudio } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 import { getChordData, getGuitarVoicings, getPianoInversions, parseChordSymbol } from '../../theory/chords';
 import {
   PUBLIC_DOMAIN_SONGBOOK,
@@ -48,11 +49,19 @@ export const ChordBookView: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(CHORDBOOK_KEY, JSON.stringify(collections));
+      const next = JSON.stringify(collections);
+      if (localStorage.getItem(CHORDBOOK_KEY) === next) return;
+      localStorage.setItem(CHORDBOOK_KEY, next);
     } catch {
       // ignore
     }
   }, [collections]);
+
+  useSyncRefresh(() => {
+    const next = loadChordBook();
+    setCollections(next);
+    setSelectedColId(prev => (next.some(col => col.id === prev) ? prev : next[0]?.id ?? 'cb-acoustic'));
+  });
 
   const activeCol = collections.find(c => c.id === selectedColId) ?? collections[0];
 

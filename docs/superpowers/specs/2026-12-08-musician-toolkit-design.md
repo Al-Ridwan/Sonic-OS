@@ -1,39 +1,41 @@
-# Offline Cross-Platform Musician Toolkit — Design Document
+# SONIC.OS — Design Document
 
-**Date:** 2026-12-08
-**Target Platforms:** Mobile (iOS / Android) & Windows Desktop
-**Architecture:** Offline-First Progressive Web App (React + TypeScript + Vite + Web Audio API)
+**Date:** 2026-12-08  
+**Updated:** 2026-12-23 (synced to the shipped 25-view studio)  
+**Target Platforms:** Mobile (iOS / Android) & Windows Desktop  
+**Architecture:** Offline-first Progressive Web App (React 19 + TypeScript + Vite + Web Audio API + Web MIDI)
 
 ---
 
 ## 1. Intent & Why
 
-Musicians switching between guitar, piano, and general practice typically juggle separate apps for tuning, looking up chord voicings, transposing songs, checking the Circle of Fifths, practicing scales, and keeping time — many of which require internet access or break offline.
+Musicians switching between guitar, piano, kalimba, drums, and general practice typically juggle separate apps for tuning, chord voicings, transposition, theory, timing, looping, and performance — many of which require internet access or break offline.
 
-This app brings all six tools into a single, 100% offline cross-platform toolkit with a shared music-theory engine and real-time local audio processing, so it works reliably anywhere on both Mobile and Windows.
+SONIC.OS is a single 100% offline cross-platform studio with a shared music-theory engine, real-time local audio processing, and 25 shipped views. It works reliably on Mobile and Windows. Optional cloud sync can be enabled later with a signed-in account; the studio remains fully usable unsigned-in and offline.
 
 ---
 
 ## 2. Goals, Non-Goals & Anti-Goals
 
 ### Goals
-- **100% Offline Operation:** Zero runtime network requests. All theory data, audio synthesis, pitch detection, UI icons, and saved data live locally. Installable as a PWA via Service Worker (`vite-plugin-pwa`) on Windows and Mobile.
-- **Unified Music-Theory Engine:** One pure TypeScript theory module (`src/theory/`) powers the Chord Dictionary, Transposer, Circle of Fifths, and Scale Explorer so enharmonics, intervals, and voicings stay consistent everywhere.
-- **Real-Time Audio Processing:** Low-latency microphone pitch detection + FFT frequency spectrum analyzer, procedural guitar/piano chord playback, and sample-accurate metronome scheduling via Web Audio API.
-- **Cross-Tool Integration:** Selecting a key or chord in the Circle of Fifths or Transposer links directly to the Chord Dictionary and Scale Explorer.
-- **Responsive Layout:** Clean bottom tab navigation on mobile viewports and sidebar navigation on Windows desktop viewports.
+- **Offline-first operation:** Theory data, audio synthesis, pitch detection, UI icons, and saved data live locally. Installable as a PWA via Service Worker (`vite-plugin-pwa`) on Windows and Mobile. The app must work fully unsigned-in and offline.
+- **Unified Music-Theory Engine:** One pure TypeScript theory module (`src/theory/`) powers chord, scale, circle, transpose, kalimba, piano curriculum, and MIDI helpers so enharmonics, intervals, and voicings stay consistent.
+- **Real-Time Audio Processing:** Low-latency microphone pitch detection, FFT spectrum analysis, procedural instrument synthesis, stem isolation, FX, looping, and sample-accurate metronome scheduling via Web Audio API.
+- **Cross-Tool Integration:** Key, chord, scale, BPM, and song context can move between tools (Circle → Chord Dictionary / Scale Dictionary, Transposer jam playback, Command Palette jumps).
+- **Responsive Layout:** Bottom tab navigation on mobile viewports and sidebar navigation on Windows desktop viewports.
+- **Local persistence:** `localStorage` is the source of truth for saved studio data. Optional cloud sync, when configured and signed in, mirrors those blobs without replacing the offline cache.
 
-### Non-Goals (v1)
-- Cloud sync, user accounts, or backend APIs.
-- Multitrack audio recording or DAW editing.
-- Bundling large recorded audio sample packs or external web fonts.
+### Non-Goals
+- Requiring an account or network connection to use any of the 25 studio views.
 - Native app-store binary packaging (Capacitor / Electron) — architecture stays cleanly wrappable for a later phase.
+- Bundling large recorded audio sample packs or external web fonts.
+- Rebuilding band mesh sync on the cloud realtime layer (band sync stays local P2P; cloud realtime is designed so that layer can be shared later).
 
 ### Anti-Goals
 - Jittery or unreadable tuner needle/frequency display.
 - Silent failures when microphone access is denied or unavailable (must show a clear recovery prompt and still allow reference-tone tuning).
 - Broken touch targets on mobile or cramped layouts on Windows desktop.
-- Any dependency on external CDNs, Google Fonts, or remote APIs.
+- Any required dependency on external CDNs, Google Fonts, or remote APIs for core studio use.
 
 ---
 
@@ -41,9 +43,9 @@ This app brings all six tools into a single, 100% offline cross-platform toolkit
 
 | Approach | Summary | Trade-offs | Decision |
 |---|---|---|---|
-| **1. React + TypeScript PWA (Chosen)** | Single TypeScript codebase with Web Audio API (`AnalyserNode`, autocorrelation pitch detection, procedural synthesis) and SVG/Canvas visuals. Installable offline via Service Worker; wrappable with Capacitor/Electron later. | App-store packaging is a separate wrapper step. | **Chosen** — Node.js is already installed, Web Audio handles real-time FFT and synthesis cleanly across Mobile & Windows, and 100% offline PWA works immediately. |
-| **2. React Native + Expo (with Windows/Web)** | Native mobile apps from one TypeScript codebase. | Real-time mic PCM streaming and low-latency audio synthesis across iOS, Android, and Windows require native audio bridges and heavier platform setup. | Rejected |
-| **3. Flutter (Dart)** | Native iOS, Android, and Windows from one Dart codebase. | Flutter SDK and C++/mobile toolchains are not installed on this machine. | Rejected |
+| **1. React + TypeScript PWA (Chosen)** | Single TypeScript codebase with Web Audio API, Web MIDI, SVG/Canvas visuals, and a Service Worker. | App-store packaging is a separate wrapper step. | **Chosen** — works immediately as an offline PWA on Mobile and Windows. |
+| **2. React Native + Expo (with Windows/Web)** | Native mobile apps from one TypeScript codebase. | Real-time mic PCM streaming and low-latency audio across iOS, Android, and Windows need native bridges. | Rejected |
+| **3. Flutter (Dart)** | Native iOS, Android, and Windows from one Dart codebase. | Flutter SDK and C++/mobile toolchains were not the installed stack. | Rejected |
 
 ---
 
@@ -51,125 +53,174 @@ This app brings all six tools into a single, 100% offline cross-platform toolkit
 
 ```
 src/
-├── theory/          # Pure TypeScript music theory engine (unit-tested)
-│   ├── notes.ts     # Chromatic scale, enharmonic spelling, MIDI/Hz conversion
-│   ├── chords.ts    # Chord formulas, intervals, parser, guitar voicings & piano inversions
-│   ├── scales.ts    # Scale definitions, fretboard/keyboard note mapping
-│   ├── circle.ts    # Circle of Fifths keys, signatures, diatonic chords
-│   └── transpose.ts # Chord progression parser, key transposition, capo calculator
-├── audio/           # Web Audio API engine (zero external audio files)
-│   ├── context.ts   # Shared lazy AudioContext manager (unlocks on user gesture)
-│   ├── tuner.ts     # Mic stream, autocorrelation pitch detector, FFT spectrum reader
-│   ├── synth.ts     # Procedural guitar (plucked) & piano (warm electric/acoustic) synth + reference tone
-│   └── metronome.ts # Lookahead scheduler (AudioContext.currentTime) for drift-free beats
-├── storage/         # localStorage persistence for saved progressions & user preferences
-├── components/      # Reusable visual components (GuitarFretboardSVG, PianoKeyboardSVG, SpectrumCanvas, CircleSVG)
-└── features/        # Six top-level tool views + shared navigation state
-    ├── tuner/
-    ├── chords/
-    ├── transposer/
-    ├── circle/
-    ├── scales/
-    └── metronome/
+├── theory/          # Pure TypeScript music theory, curricula, MIDI import/export
+├── audio/           # Web Audio engine, synth, metronome, drums, stems, kalimba playback
+├── storage/         # localStorage persistence and JSON backup
+├── sync/            # Optional cloud document sync; localStorage remains the offline cache
+├── context/         # App shell: tabs, metronome, MIDI, store, practice streak
+├── components/      # Shared visuals, transport, command palette, UI kit
+│   └── ui/          # Button, Knob, Panel, Transport, Select, Notice
+└── features/        # 25 shipped studio views + profile/cloud screen
+    ├── home/            Studio Cockpit
+    ├── tuner/           Tuner & Live Chord
+    ├── kalimba/         Kalimba Studio & Coach
+    ├── midi/            Learn Piano & MIDI
+    ├── chords/          Chord Dictionary
+    ├── chordbook/       Chord Book & 30 Songs
+    ├── circle/          Circle of Fifths
+    ├── scales/          Scale Dictionary
+    ├── reference/       Theory Guide
+    ├── trainer/         Note Trainer
+    ├── practice/        Ear & Drone Pad
+    ├── metronome/       Metronome Lab
+    ├── slowdowner/      Audio Slowdowner & Stems
+    ├── telemetry/       Groove & Telemetry Lab
+    ├── transposer/      Transposer & Band
+    ├── looper/          4-Track Looper
+    ├── drummachine/     Drum Machine & Pads
+    ├── songwriter/      Songwriter & MIDI
+    ├── songbook/        Songbook & Stage
+    ├── fxrack/          FX Pedalboard & 3D
+    ├── transcriber/     Audio→MIDI & TAB
+    ├── microtonal/      Microtonal & .SCL
+    ├── resynth/         Resynth & Riff Reel
+    ├── bandsync/        Band Mesh & SysEx
+    ├── ailabs/          Waterfall, Cam & AI Hub
+    └── profile/         Profile & optional cloud sync
 ```
 
----
-
-## 5. Feature Specifications
-
-### 5.1 Instrument Tuner & Spectrum Analyzer
-- **Input:** Browser `navigator.mediaDevices.getUserMedia({ audio: true })` with echoCancellation/noiseSuppression/autoGainControl disabled for raw pitch accuracy.
-- **Pitch Detection:** Normalized autocorrelation (YIN-style) with RMS noise gate and short median/moving-average smoothing to eliminate needle jitter.
-- **Display:**
-  - Large detected note name + octave (e.g., `E2`), exact frequency in Hz (e.g., `82.41 Hz`), and cents offset (`-50¢` to `+50¢`).
-  - Visual tuning meter with green in-tune zone (`±5¢`).
-  - Real-time Canvas **Spectrum Analyzer** showing frequency magnitude across audible instrument range (50 Hz – 2000 Hz logarithmic scale) with peak frequency readout.
-- **Controls:**
-  - Instrument presets: Chromatic, Guitar (Standard, Drop D, DADGAD, Half-Step Down), Bass (4-string Standard), Ukulele (GCEA), Violin (GDAE). Clicking any preset string plays its reference tone.
-  - Adjustable A4 calibration (`430 Hz – 450 Hz`, default `440 Hz`).
-  - Graceful fallback UI if microphone permission is denied.
-
-### 5.2 Chord Dictionary (Guitar & Piano Modes)
-- **Coverage:** All 12 chromatic roots (with `#` / `♭` enharmonic toggle) × comprehensive chord quality library (~35+ qualities grouped by category: Triads & Power `Major, Minor, 5, dim, aug, sus2, sus4`; 6th & Add `6, m6, 6/9, m6/9, add9, madd9, add11`; 7th `7, maj7, m7, mMaj7, dim7, m7b5, 7sus4, 7sus2, aug7, augMaj7, 7b5, 7#5`; Extended & Altered `9, maj9, m9, 9sus4, 7b9, 7#9, 7#11, 7b13, 11, maj11, m11, 13, maj13, m13`), plus search/quick-filter input (e.g., typing `Cadd9`, `F#m7b5`, `G7#9`) and slash-chord/inversion support.
-- **Mode Toggle — Guitar:**
-  - Interactive SVG fretboard diagram showing fret range, muted (`×`) and open (`○`) strings, finger dots with finger numbers, barre arcs, and root-note accent color.
-  - Multiple playable voicing variants per chord (open shapes, barre shapes, higher-neck voicings) generated/curated with a `< Prev | Variant 1 of N | Next >` selector.
-- **Mode Toggle — Piano:**
-  - Interactive 2-octave SVG keyboard highlighting chord tones with root note distinct from chord tones.
-  - Voicing/inversion selector (`Root Position`, `1st Inversion`, `2nd Inversion`, and `3rd Inversion` for 4+ note chords).
-- **Details & Audio:**
-  - Displays note names and interval formula (e.g., `1 – ♭3 – 5 – ♭7`).
-  - **Play** button synthesizes a realistic strummed guitar sound (in Guitar mode) or chord/arpeggio piano sound (in Piano mode) with a warm, natural ring-out sustain (~3–3.5 seconds with gradual harmonic decay).
-- **Reverse Chord Finder (Sub-mode inside Chord Dictionary):**
-  - Toggle to **Identify Chord** mode: tap frets on the interactive Guitar fretboard or keys on the Piano keyboard, and the theory engine identifies matching chord names (including inversions/slash chords) ranked by closest fit, with a Play button to hear the tapped voicing.
-
-### 5.3 Chord Transposer, Capo Calculator & Saved Progressions
-- **Input:** Multiline text area accepting either plain chord sequences (`C G Am F`) or chord-and-lyric sheets with bracketed chords (`[C]Let it [G]be`) or chord-over-lyric lines.
-- **Transposition Controls:**
-  - Shift by semitones (`-11` to `+11`) via `-1` / `+1` steppers or target key dropdown.
-  - Enharmonic preference toggle (`Auto`, `Sharps #`, `Flats ♭`).
-- **Output & Loopable Jam Playback:**
-  - Live transposed preview where every detected chord is clickable (opens a quick chord diagram preview or jumps to the Chord Dictionary).
-  - **Play / Loop Progression** controls step through detected chords in sync with the global BPM, with a **Loop** toggle, selectable beats per chord (`2`, `4`, or `8`), optional metronome click sync, and live highlighting of the currently playing chord so the user can jam or practice scales over it.
-- **Capo Calculator (Guitar):**
-  - Evaluates capo frets `0` through `9`, shows the resulting chord shapes for each fret, and highlights the easiest open-chord positions (e.g., `Capo 3: G – D – Em – C`).
-- **Saved Progressions:**
-  - Save, rename, load, and delete progressions in `localStorage`. Includes 3 built-in starter progressions so the tool is immediately interactive.
-
-### 5.4 Circle of Fifths
-- **Visual:** Interactive SVG wheel with 12 outer Major keys (`C` at 12 o'clock) and 12 inner relative Minor keys (`Am` inside `C`).
-- **Interaction:**
-  - Clicking any Major or Minor wedge selects that key and highlights its 7 diatonic chords (`I, ii, iii, IV, V, vi, vii°` for Major; `i, ii°, III, iv, v, VI, VII` for Minor) plus key signature accidentals.
-  - Clicking a diatonic chord pill plays the chord and offers one-click navigation to **Open in Chord Dictionary**.
-  - One-click **Explore Scale** button jumps to the Scale Explorer preloaded with that key and Major/Minor scale.
-
-### 5.5 Scale Explorer
-- **Controls:** Root note selector (12 roots), Scale selector (`Major`, `Natural Minor`, `Harmonic Minor`, `Melodic Minor`, `Major Pentatonic`, `Minor Pentatonic`, `Blues`, `Dorian`, `Phrygian`, `Lydian`, `Mixolydian`), Instrument mode toggle (`Guitar` / `Piano`), and label toggle (`Notes` vs `Intervals`).
-- **Visual:**
-  - **Guitar:** Horizontal scrollable 15-fret SVG fretboard with fret inlays, root notes highlighted in accent color, and other scale tones clearly marked.
-  - **Piano:** 2-octave SVG keyboard with root and scale tones highlighted.
-- **Audio:** **Play Scale** button plays the scale ascending (and optionally descending) using the active instrument synth.
-
-### 5.6 Metronome & Tap Tempo (Global Background Playback)
-- **Architecture:** Metronome scheduler and playback state live at the app-shell level (`src/audio/metronome.ts` + global React context) so the metronome continues running seamlessly when switching to any other tool (e.g., practicing scales or chords). Global BPM is shared with the Transposer's **Play Progression** feature.
-- **Floating Background Pop-up:** Whenever the metronome is actively running and the user is on any other tab, a compact floating neon pop-up pill appears in the corner (bottom-right on desktop, above the bottom nav on mobile) showing a pulsing beat LED, current BPM with quick `-` / `+` controls, **Play/Stop** toggle, and a click-to-open shortcut back to the Metronome tab.
-- **Timing Engine:** Web Audio API lookahead scheduler (25ms JS timer scheduling audio clicks 100ms ahead on `AudioContext.currentTime`) so beats never drift.
-- **Controls:**
-  - BPM (`30 – 240`) with slider, `-1` / `+1` / `-5` / `+5` buttons, and **Tap Tempo** button (averages last 4 taps).
-  - Time signatures: `2/4`, `3/4`, `4/4`, `5/4`, `6/8`.
-  - Subdivisions: Quarter, Eighth, Triplet.
-  - Visual beat pulses with distinct accent pitch and color on beat 1.
-
-### 5.7 Ear Trainer & Key Drone Pad (Offline Practice)
-- **Ear Trainer Modes:** Interval Recognition (Minor 2nd through Octave) and Chord Quality Recognition (Major, Minor, dim, aug, sus2, sus4, 7, maj7, m7, add9). Plays a random prompt using the active instrument synth (with sustained ring-out), **Replay** button, multiple-choice answer buttons with instant visual feedback, and local session/best streak tracking in `localStorage`.
-- **Key Drone Pad:** Continuous warm root-and-fifth Web Audio drone in any of the 12 keys with volume slider and smooth fade-in/fade-out, ideal for ear tuning, scale practice, and improvisation.
-
-### 5.8 Music Theory Quick Reference (Integrated with Circle & Scales)
-- **Intervals Cheat Sheet:** All 12 intervals with semitone count, formula, and one-tap audio preview.
-- **Common Progressions Library:** Curated Pop, Rock, Blues, and Jazz progressions (`I–V–vi–IV`, `ii–V–I`, `12-Bar Blues`, `i–VI–III–VII`, `I–vi–IV–V`, etc.) auditionable in any key with a one-click **Send to Transposer / Jam Player** action.
-- **Modes & Key Signatures Guide:** Quick breakdown of all 7 modes (Ionian through Locrian) with characteristic intervals and mood, linked straight into the Scale Dictionary.
-
-### 5.9 Songbook (Auto-Scroll) & Offline Backup
-- **Songbook:** Save full chord-and-lyric sheets locally in `localStorage` with title, artist, key, BPM, and capo. Includes a clean performance view with **Auto-Scroll** (play/pause + speed slider) and clickable chords.
-- **Offline Backup Export / Import:** Export all saved songs, progressions, and preferences to a single `.json` file and import them back on Windows or Mobile without needing cloud sync.
+Hash routing (`#/tuner`, `#/kalimba`, …) selects the active view. Feature modules are lazy-loaded.
 
 ---
 
-## 6. Visual Direction (User-Decided) & Agent Calls
+## 5. Shipped Feature Specifications (25 views)
 
-### User-Decided Visual Direction
-- **Dark Futuristic Neon Vibe (Subtle, Refined Glow):** Deep obsidian/midnight surfaces (`#060912` / `#0c1221`), glassmorphic panels with subtle luminous cyan/violet edge glows and soft ambient halos (tasteful and balanced — not overdone), electric cyan (`#00f0ff`), neon violet (`#d078ff`), and neon emerald (`#00ff9d` for in-tune indicators and active beats) accents, and crisp geometric typography using native system UI + monospace fonts (zero external font downloads offline).
+### 5.1 Studio Cockpit (Home)
+Launch dashboard with flagship tools, practice streak, piano/kalimba mastery progress, saved-song counts, and instant chord/kalimba pads.
 
-### Design Calls Made by Agent (Review & Override Welcome)
-1. **Audio Synthesis:** Procedural Web Audio synthesis (plucked Karplus-Strong/filtered sawtooth for guitar, warm harmonic envelope for piano) rather than large MP3/WAV sample libraries, keeping the offline PWA bundle tiny (<500 KB) and instant to load.
-2. **Storage:** `localStorage` for saved progressions and user settings (instrument mode, A4 calibration, enharmonic preference) — simple, synchronous, and completely offline.
-3. **Navigation:** Persistent global instrument-mode preference (Guitar/Piano) synced across Chord Dictionary, Scale Explorer, and Transposer playback, while still switchable inside each tool.
+### 5.2 Instrument Tuner & Spectrum Analyzer
+- Microphone `getUserMedia` with echo cancellation / noise suppression / auto-gain disabled.
+- Autocorrelation pitch detection with RMS noise gate and smoothing.
+- Note, Hz, cents meter, spectrum analyzer, instrument presets, A4 calibration, and mic-denied fallback with reference tones.
+- Live chord identification from the detected pitch set.
+
+### 5.3 Kalimba Studio & Coach
+Playable 17-key and 21-key boards, chord shapes, mastery lessons, saved KTabs, public-domain KTab library, QWERTY play, and microphone verification. Playback lives in `src/audio/kalimbaEngine.ts`; theory lives in `src/theory/kalimba.ts`.
+
+### 5.4 Learn Piano & MIDI
+88-key piano conservatory with tiered lessons, Web MIDI input, and local mastery progress.
+
+### 5.5 Chord Dictionary (Guitar & Piano)
+Chromatic roots, large quality library, search, guitar voicings, piano inversions, sustained playback, and reverse chord finder by tapping frets or keys.
+
+### 5.6 Chord Book & Public-Domain Songs
+Personal chord collections plus a built-in public-domain song library, persisted locally.
+
+### 5.7 Circle of Fifths
+Interactive major/minor wheel, diatonic chords, key signatures, and jumps into Chord Dictionary and Scale Dictionary.
+
+### 5.8 Scale Dictionary
+Root and scale selection, guitar fretboard and piano keyboard maps, note/interval labels, and scale playback. Includes modes and common guitar/bass tunings.
+
+### 5.9 Music Theory Quick Reference
+Intervals cheat sheet, common progressions, and modes guide, linked into other theory tools.
+
+### 5.10 Note Trainer
+88-key / fretboard note recognition practice with local scoring.
+
+### 5.11 Ear Trainer & Key Drone Pad
+Interval and chord-quality recognition plus a continuous key drone for ear training and improvisation.
+
+### 5.12 Metronome Lab
+Global background metronome with tap tempo, time signatures, subdivisions, gap click, speed trainer, polyrhythms, and a floating controller that stays visible across tabs.
+
+### 5.13 Audio Slowdowner & Stem Isolator
+Load local audio, slow down without chipmunking where supported, A-B loop, and isolate vocal/bass/guitar/drum-style stems in the browser.
+
+### 5.14 Groove & Telemetry Lab
+Timing telemetry, groove extraction, and practice stats stored locally.
+
+### 5.15 Transposer, Capo Calculator & Backing Band
+Transpose chord sheets without mangling English words, capo suggestions, saved progressions, and loopable jam playback locked to global BPM.
+
+### 5.16 4-Track Looper
+Quantized multi-track looping, overdub, mix, and WAV export.
+
+### 5.17 Drum Machine & Pads
+Step sequencer, MPC-style pads, acoustic kit view, and locally saved custom beats.
+
+### 5.18 Visual Songwriter & MIDI Arranger
+Arrange song sections and export MIDI.
+
+### 5.19 Songbook & OLED Stage Mode
+Saved chord-and-lyric sheets, auto-scroll, clickable chords, and a high-contrast stage view. JSON backup export/import covers core studio data.
+
+### 5.20 FX Pedalboard & 3D Room
+Modular effects, convolution IR, and binaural/HRTF panning.
+
+### 5.21 Audio→MIDI, Guitar TAB & Kalimba Transcriber
+Live or loaded-audio transcription into MIDI, TAB, or kalimba notation.
+
+### 5.22 Microtonal & Scala (.scl) Lab
+Alternate tunings and Scala file support.
+
+### 5.23 Granular Resynth & Riff Reel
+Granular resynthesis and a riff-reel video export path.
+
+### 5.24 Band Mesh & Hardware SysEx
+Local WebRTC band sync (no cloud STUN required) plus MIDI SysEx patch storage. This remains a local mesh; it is not rebuilt on the cloud realtime helper.
+
+### 5.25 Waterfall, Cam & AI Hub
+Harmonic waterfall, RT60 estimate, posture camera, and a modular local AI/pack hub.
+
+### 5.26 Profile & optional cloud sync
+Not one of the 25 studio tools. Sign-in/sign-up and sync status live here. Sync stays off until Supabase is configured and the user is signed in.
 
 ---
 
-## 7. Left to the Builder
+## 6. Original core-tool detail (still in force)
 
-- Exact Tailwind/CSS styling tokens and responsive breakpoints.
-- Guitar voicing algorithm / curated voicing dataset details (must guarantee playable fret spans `<= 4` frets and valid muted/open string markings).
-- Unit test suite layout (`vitest`) covering `src/theory/` (notes, chords, scales, circle, transposer, capo calculator) and verification builds.
-- PWA manifest icons (generated locally as SVG/PNG assets).
+The original six-tool design remains the contract for tuner accuracy, chord coverage, transposer lyric safety, circle/scale linking, and background metronome behavior. Later views reuse the same theory engine, audio context, global BPM, and neon shell.
+
+**Tuner:** YIN-style autocorrelation, `±5¢` in-tune zone, A4 `430–450 Hz`, presets for chromatic/guitar/bass/ukulele/violin.  
+**Chords:** Guitar and piano modes, reverse finder, ~3.2–3.5s ring-out.  
+**Transposer:** Bracketed `[C]` and chord-over-lyric sheets; English words such as `A` in lyrics are not transposed. Capo frets `0–9`.  
+**Metronome:** Lookahead scheduler on `AudioContext.currentTime`; continues across tab switches.
+
+---
+
+## 7. Visual Direction
+
+Dark futuristic neon: `#060912` / `#0c1221` surfaces, cyan `#00f0ff`, violet `#d078ff`, emerald `#00ff9d`, native system UI + monospace fonts, no external font downloads.
+
+Shared controls live in `src/components/ui/` so tools can share buttons, knobs, panels, transport, selects, and notices without changing behavior.
+
+---
+
+## 8. Persistence
+
+`localStorage` holds studio data, including:
+
+- `sonic-os-musician-store-v1` — preferences, progressions, songs
+- Kalimba mastery and saved tabs
+- Custom drum beats
+- Chord book collections
+- Piano mastery
+- Practice streak
+- Theme
+- SysEx patches
+- Timing telemetry
+
+JSON backup export/import covers the core store plus a subset of auxiliary keys. Clearing site data clears this local studio.
+
+Optional cloud sync, when `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set, stores the same blobs as generic per-user documents. Unsigned-in and offline use never depends on that path.
+
+---
+
+## 9. Left to the Builder
+
+- Exact Tailwind/CSS tokens and responsive breakpoints.
+- Guitar voicing dataset details (playable fret spans, mute/open markings).
+- Unit tests (`vitest`) for theory, pitch, storage, and later shipped helpers.
+- PWA icons generated locally as SVG.
+- Live Supabase project setup (schema apply + env keys) when cloud sync is turned on.

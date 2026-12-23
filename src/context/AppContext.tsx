@@ -32,6 +32,7 @@ import {
 } from '../audio/webmidi';
 import {
   loadStore,
+  loadPracticeStreak,
   recordPracticeActivity,
   restoreDefaultProgressions,
   saveStore,
@@ -40,6 +41,7 @@ import {
   type SavedProgression,
   type SongEntry,
 } from '../storage/store';
+import { SYNC_APPLIED_EVENT } from '../sync/refresh';
 
 export type AppTab =
   | 'home'
@@ -66,7 +68,8 @@ export type AppTab =
   | 'bandsync'
   | 'telemetry'
   | 'ailabs'
-  | 'drummachine';
+  | 'drummachine'
+  | 'profile';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -202,6 +205,7 @@ const VALID_TABS = new Set<AppTab>([
   'telemetry',
   'ailabs',
   'drummachine',
+  'profile',
 ]);
 
 function readTabFromHash(): AppTab {
@@ -241,6 +245,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // After a cloud pull, reconnect, or another tab writes localStorage, refresh in-memory studio data.
+  useEffect(() => {
+    const onSyncApplied = () => {
+      setStore(loadStore());
+      setPracticeStreak(loadPracticeStreak());
+    };
+    window.addEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
+    return () => window.removeEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
   }, []);
 
   const openTunerPreset = useCallback(

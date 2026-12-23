@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Wifi, Radio, Send, Usb, Copy, Check } from 'lucide-react';
 import { useStudio } from '../../context/AppContext';
+import { useSyncRefresh } from '../../sync/refresh';
 
 interface SyncPacket {
   type: 'bpm' | 'cue' | 'song';
@@ -44,6 +45,15 @@ export const BandSyncView: React.FC = () => {
     }
   });
   const [hwMsg, setHwMsg] = useState<string | null>(null);
+
+  useSyncRefresh(() => {
+    try {
+      const raw = localStorage.getItem(SYSEX_STORAGE_KEY);
+      setPatches(raw ? (JSON.parse(raw) as HardwarePatch[]) : []);
+    } catch {
+      setPatches([]);
+    }
+  });
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
