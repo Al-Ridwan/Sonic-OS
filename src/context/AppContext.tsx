@@ -30,6 +30,7 @@ import {
   type MidiNoteEvent,
   type MidiOutputInfo,
 } from '../audio/webmidi';
+import { handleMidiCc } from '../studio/midiLearn';
 import {
   loadStore,
   loadPracticeStreak,
@@ -69,7 +70,13 @@ export type AppTab =
   | 'telemetry'
   | 'ailabs'
   | 'drummachine'
-  | 'profile';
+  | 'profile'
+  | 'synthfx'
+  | 'takes'
+  | 'session'
+  | 'snapshots'
+  | 'progression'
+  | 'midilearn';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -206,6 +213,12 @@ const VALID_TABS = new Set<AppTab>([
   'ailabs',
   'drummachine',
   'profile',
+  'synthfx',
+  'takes',
+  'session',
+  'snapshots',
+  'progression',
+  'midilearn',
 ]);
 
 function readTabFromHash(): AppTab {
@@ -433,7 +446,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (inputs, outputs) => {
         setMidiInputs(inputs);
         setMidiOutputs(outputs);
-      }
+      },
+      cc => handleMidiCc(cc.cc, cc.value, cc.channel)
     );
 
     if (res.ok) {

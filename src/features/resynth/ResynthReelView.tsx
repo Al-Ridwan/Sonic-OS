@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Video, Square, Download, Sparkles, Upload } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { useStudio } from '../../context/AppContext';
 import { freqToNoteInfo, pitchClassToName } from '../../theory/notes';
@@ -208,7 +209,7 @@ export const ResynthReelView: React.FC = () => {
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(gainAmp, t0 + 0.03);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
-      src.connect(g).connect(ctx.destination);
+      src.connect(g).connect(getChannelInput('other', ctx));
       activeResynthSourcesRef.current.push(src);
       src.onended = () => {
         activeResynthSourcesRef.current = activeResynthSourcesRef.current.filter(s => s !== src);

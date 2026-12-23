@@ -10,6 +10,12 @@ export interface MidiControlEvent {
   down: boolean;
 }
 
+export interface MidiCcEvent {
+  cc: number;
+  value: number;
+  channel: number;
+}
+
 export interface MidiOutputInfo {
   id: string;
   name: string;
@@ -27,7 +33,8 @@ export interface MidiHubConnection {
 export async function connectGlobalWebMidi(
   onNote: (ev: MidiNoteEvent) => void,
   onControl?: (ev: MidiControlEvent) => void,
-  onDevicesChange?: (inputs: string[], outputs: MidiOutputInfo[]) => void
+  onDevicesChange?: (inputs: string[], outputs: MidiOutputInfo[]) => void,
+  onCc?: (ev: MidiCcEvent) => void
 ): Promise<{ ok: true; connection: MidiHubConnection } | { ok: false; error: string }> {
   const nav = navigator as Navigator & {
     requestMIDIAccess?: () => Promise<MIDIAccess>;
@@ -47,6 +54,7 @@ export async function connectGlobalWebMidi(
       const data = msg.data;
       if (!data || data.length < 3) return;
       const status = data[0] & 0xf0;
+      const channel = data[0] & 0x0f;
       const d1 = data[1];
       const d2 = data[2];
 
@@ -54,9 +62,11 @@ export async function connectGlobalWebMidi(
         onNote({ type: 'on', midi: d1, velocity: d2, timestamp: performance.now() });
       } else if (status === 0x80 || (status === 0x90 && d2 === 0)) {
         onNote({ type: 'off', midi: d1, velocity: 0, timestamp: performance.now() });
-      } else if (status === 0xb0 && d1 === 64) {
-        // Sustain Pedal (CC64)
-        onControl?.({ type: 'sustain', down: d2 >= 64 });
+      } else if (status === 0xb0) {
+        onCc?.({ cc: d1, value: d2, channel });
+        if (d1 === 64) {
+          onControl?.({ type: 'sustain', down: d2 >= 64 });
+        }
       }
     };
 

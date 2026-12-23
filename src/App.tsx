@@ -31,6 +31,7 @@ import {
   Home,
   Disc3,
   UserRound,
+  AudioWaveform,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
@@ -39,6 +40,10 @@ import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 import { ReactiveStudioBackdrop } from './components/ReactiveStudioBackdrop';
 import { StudioTransportBar } from './components/StudioTransportBar';
 import { SyncConflictPrompt } from './components/SyncConflictPrompt';
+import { BeatGridOverlay } from './components/BeatGridOverlay';
+import { ExportDock } from './components/ExportDock';
+import { OnboardingTour } from './components/OnboardingTour';
+import { MidiLearnHost } from './components/MidiLearnHost';
 import { SYNC_APPLIED_EVENT } from './sync/refresh';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
@@ -121,6 +126,24 @@ const DrumMachineView = lazy(() =>
 const ProfileView = lazy(() =>
   import('./features/profile/ProfileView').then(m => ({ default: m.ProfileView }))
 );
+const SynthFxView = lazy(() =>
+  import('./features/synthfx/SynthFxView').then(m => ({ default: m.SynthFxView }))
+);
+const TimingPracticeView = lazy(() =>
+  import('./features/takes/TimingPracticeView').then(m => ({ default: m.TimingPracticeView }))
+);
+const SessionView = lazy(() =>
+  import('./features/session/SessionView').then(m => ({ default: m.SessionView }))
+);
+const SnapshotsView = lazy(() =>
+  import('./features/snapshots/SnapshotsView').then(m => ({ default: m.SnapshotsView }))
+);
+const ProgressionView = lazy(() =>
+  import('./features/progression/ProgressionView').then(m => ({ default: m.ProgressionView }))
+);
+const MidiLearnView = lazy(() =>
+  import('./features/midilearn/MidiLearnView').then(m => ({ default: m.MidiLearnView }))
+);
 
 interface NavItem {
   id: AppTab;
@@ -174,6 +197,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'metronome', label: 'Metronome Lab', short: 'Metro', icon: Timer },
       { id: 'slowdowner', label: 'Audio Slowdowner & Stems', short: 'Stems', icon: Gauge },
       { id: 'telemetry', label: 'Groove & Telemetry Lab', short: 'Groove', icon: BarChart3 },
+      { id: 'takes', label: 'Timing Practice Takes', short: 'Takes', icon: Target },
     ],
   },
   {
@@ -193,6 +217,11 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
       { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
+      { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform },
+      { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music },
+      { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc },
+      { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive },
+      { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders },
       { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound },
     ],
   },
@@ -255,6 +284,18 @@ const renderModuleView = (tab: AppTab) => {
       return <DrumMachineView />;
     case 'profile':
       return <ProfileView />;
+    case 'synthfx':
+      return <SynthFxView />;
+    case 'takes':
+      return <TimingPracticeView />;
+    case 'session':
+      return <SessionView />;
+    case 'snapshots':
+      return <SnapshotsView />;
+    case 'progression':
+      return <ProgressionView />;
+    case 'midilearn':
+      return <MidiLearnView />;
   }
 };
 
@@ -285,6 +326,7 @@ const AppShell: React.FC = () => {
 
   const [updateReady, setUpdateReady] = useState(false);
   const [syncEpoch, setSyncEpoch] = useState(0);
+  const [beatGridOpen, setBeatGridOpen] = useState(false);
   const [mobileGroupId, setMobileGroupId] = useState<string | null>(null);
   const [splitTab, setSplitTab] = useState<AppTab | null>(null);
   const [visitedPersistent, setVisitedPersistent] = useState<Set<AppTab>>(() => new Set());
@@ -298,6 +340,21 @@ const AppShell: React.FC = () => {
     const onSyncApplied = () => setSyncEpoch(n => n + 1);
     window.addEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
     return () => window.removeEventListener(SYNC_APPLIED_EVENT, onSyncApplied);
+  }, []);
+
+  useEffect(() => {
+    const raw = window.location.hash.split('share=')[1];
+    if (!raw) return;
+    const ok = window.confirm('Restore the shared studio snapshot from this link?');
+    if (!ok) return;
+    void import('./studio/snapshots').then(({ decodeSharePayload, recallSnapshot, loadSnapshots }) => {
+      const payload = decodeSharePayload<{ snapshot?: import('./studio/snapshots').StudioSnapshot }>(raw);
+      if (!payload?.snapshot) return;
+      const existing = loadSnapshots().filter(s => s.id !== payload.snapshot!.id);
+      localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([payload.snapshot, ...existing]));
+      recallSnapshot(payload.snapshot.id);
+      window.location.reload();
+    });
   }, []);
 
   // Global Hands-Free Stage Hotkeys (Alt+M Metronome, Alt+D Drone, Alt+S Split Workbench)
@@ -395,7 +452,7 @@ const AppShell: React.FC = () => {
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              24 Pro Studio Tools
+              31 Pro Studio Tools
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -658,6 +715,16 @@ const AppShell: React.FC = () => {
       <FloatingMetronome />
       <CommandPalette />
       <SyncConflictPrompt />
+      <ExportDock />
+      <OnboardingTour />
+      <MidiLearnHost />
+      <BeatGridOverlay open={beatGridOpen} onClose={() => setBeatGridOpen(false)} />
+      <button
+        onClick={() => setBeatGridOpen(o => !o)}
+        className="fixed bottom-20 md:bottom-5 left-28 z-50 glass rounded-full px-3 py-2 text-[11px] text-cyan-200 border border-cyan-500/35 cursor-pointer"
+      >
+        Beat Grid
+      </button>
 
       {/* Mobile Floating Group Picker Drawer */}
       {openMobileGroup && (

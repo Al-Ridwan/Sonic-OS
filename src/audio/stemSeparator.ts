@@ -1,4 +1,5 @@
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
 
 export type StemId = 'vocals' | 'bass' | 'instruments' | 'drums';
 
@@ -145,7 +146,7 @@ export function attachStemMixerToAudioElement(
   highHpL.connect(drumsGainL).connect(merger, 0, 0);
   highHpR.connect(drumsGainR).connect(merger, 0, 1);
 
-  merger.connect(limiter).connect(ctx.destination);
+  merger.connect(limiter).connect(getChannelInput('other', ctx));
 
   const setLevels = (levels: StemLevels) => {
     const t = ctx.currentTime;

@@ -104,6 +104,12 @@ const QUICK_PRO_LABS: { tab: AppTab; label: string; icon: React.FC<{ className?:
   { tab: 'transcriber', label: 'Audio→MIDI & TAB', icon: Wand2 },
   { tab: 'resynth', label: 'Granular Resynth & Riff Reel', icon: Video },
   { tab: 'bandsync', label: 'WebRTC Band Mesh & SysEx', icon: Wifi },
+  { tab: 'synthfx', label: 'Synth & Studio FX', icon: Cpu },
+  { tab: 'progression', label: 'Progression Builder', icon: Music },
+  { tab: 'session', label: 'Session Recorder', icon: Disc },
+  { tab: 'takes', label: 'Timing Practice', icon: Gauge },
+  { tab: 'snapshots', label: 'Studio Snapshots', icon: FileText },
+  { tab: 'midilearn', label: 'MIDI Learn', icon: Sparkles },
 ];
 
 const INSTANT_PADS: { label: string; sub: string; midis: number[]; kalimba?: boolean }[] = [
@@ -150,7 +156,7 @@ export const StudioDashboardView: React.FC = () => {
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-400/40 bg-cyan-500/10 text-[11px] font-mono text-cyan-200">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              SONIC.OS PRO WORKSTATION &bull; 25 OFFLINE MODULES &bull; ZERO CLOUD
+              SONIC.OS PRO WORKSTATION &bull; 31 OFFLINE MODULES &bull; ZERO CLOUD
             </div>
             <h1 className="text-3xl md:text-5xl font-black tracking-tight text-white">
               Your Musical{' '}

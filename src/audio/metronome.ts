@@ -1,4 +1,5 @@
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
 
 export type Subdivision = 1 | 2 | 3; // Quarter, Eighth, Triplet
 export type BeatAccent = 'accent' | 'normal' | 'ghost' | 'mute';
@@ -121,7 +122,7 @@ export class MetronomeEngine {
     gain.gain.setValueAtTime(0.0001, time);
     gain.gain.exponentialRampToValueAtTime(0.14, time + 0.003);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(getChannelInput('metronome', ctx));
     osc.start(time);
     osc.stop(time + 0.05);
   }
@@ -156,7 +157,7 @@ export class MetronomeEngine {
         const g = ctx.createGain();
         g.gain.setValueAtTime(vol, time);
         g.gain.exponentialRampToValueAtTime(0.0001, time + 0.038);
-        src.connect(hp).connect(g).connect(ctx.destination);
+        src.connect(hp).connect(g).connect(getChannelInput('metronome', ctx));
         src.start(time);
         src.stop(time + 0.042);
       } else {
@@ -177,7 +178,7 @@ export class MetronomeEngine {
         gain.gain.setValueAtTime(0.0001, time);
         gain.gain.exponentialRampToValueAtTime(vol, time + 0.003);
         gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.055);
-        osc.connect(gain).connect(ctx.destination);
+        osc.connect(gain).connect(getChannelInput('metronome', ctx));
         osc.start(time);
         osc.stop(time + 0.06);
       }

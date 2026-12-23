@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Globe, Upload, Play } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import { useStudio } from '../../context/AppContext';
 
 interface MicrotonalScale {
@@ -90,7 +91,7 @@ function playMicrotonalFreq(freq: number, dur = 1.4): void {
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(gain);
   osc2.connect(g2).connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(getChannelInput('other', ctx));
   osc.start(t0);
   osc2.start(t0);
   osc.stop(t0 + dur + 0.05);

@@ -4,6 +4,7 @@ import { GROOVE_PATTERNS, scheduleGrooveStep, type GrooveId } from '../../audio/
 import { playChordAudio } from '../../audio/synth';
 import { useStudio } from '../../context/AppContext';
 import { getChordData, getQualityDef } from '../../theory/chords';
+import { LIVE_SONGWRITER_KEY } from '../../studio/currentMidi';
 import { downloadMidiFile } from '../../theory/midiExport';
 import { mod12, pitchClassToName, SHARP_NOTES, shouldUseFlatsForKey } from '../../theory/notes';
 
@@ -27,7 +28,18 @@ export const SongwriterView: React.FC = () => {
   const [keyRoot, setKeyRoot] = useState(0);
   const [section, setSection] = useState<TimelineBar['section']>('Verse');
   const [groove, setGroove] = useState<GrooveId>('pop');
-  const [bars, setBars] = useState<TimelineBar[]>(INITIAL_TIMELINE);
+  const [bars, setBars] = useState<TimelineBar[]>(() => {
+    try {
+      const raw = localStorage.getItem(LIVE_SONGWRITER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as TimelineBar[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // use the starter timeline
+    }
+    return INITIAL_TIMELINE;
+  });
   const [playing, setPlaying] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
 
@@ -61,6 +73,10 @@ export const SongwriterView: React.FC = () => {
   useEffect(() => {
     return () => stopArrangement();
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+  }, [bars]);
 
   const playArrangement = () => {
     if (bars.length === 0) return;

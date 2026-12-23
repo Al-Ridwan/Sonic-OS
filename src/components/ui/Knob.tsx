@@ -11,6 +11,7 @@ export interface KnobProps {
   labelClassName?: string;
   inputClassName?: string;
   title?: string;
+  learnId?: string;
 }
 
 export const Knob: React.FC<KnobProps> = ({
@@ -24,6 +25,7 @@ export const Knob: React.FC<KnobProps> = ({
   labelClassName = '',
   inputClassName = '',
   title,
+  learnId,
 }) => (
   <label className={`text-xs text-slate-300 flex items-center gap-2 ${className}`.trim()}>
     {label ? <span className={labelClassName}>{label}</span> : null}
@@ -33,7 +35,9 @@ export const Knob: React.FC<KnobProps> = ({
       max={max}
       step={step}
       value={value}
-      title={title}
+      title={title ?? label}
+      aria-label={label}
+      data-midi-learn-id={learnId}
       onChange={e => onChange(Number(e.target.value))}
       className={inputClassName}
     />

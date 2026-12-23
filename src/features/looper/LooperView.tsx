@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Play, Trash2, Download, Volume2, VolumeX, AlertTriangle } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import { encodeAudioBuffersToWav } from '../../audio/wavExport';
 import { useStudio } from '../../context/AppContext';
 
@@ -110,7 +111,7 @@ export const LooperView: React.FC = () => {
       src.buffer = t.buffer;
       src.loop = true;
       gain.gain.value = t.muted ? 0 : t.volume;
-      src.connect(gain).connect(ctx.destination);
+      src.connect(gain).connect(getChannelInput('looper', ctx));
       src.start(t0);
       trackNodesRef.current.set(t.id, { source: src, gain });
     });

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Upload, Sliders, Headphones, Zap } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import { useStudio } from '../../context/AppContext';
 
 type ReverbPreset = 'room' | 'hall' | 'spring';
@@ -141,7 +142,7 @@ export const FxRackView: React.FC = () => {
       delayNode.connect(delayWet).connect(panner);
 
       shaper.connect(convolver).connect(reverbWet).connect(panner);
-      panner.connect(output).connect(ctx.destination);
+      panner.connect(output).connect(getChannelInput('other', ctx));
 
       nodesRef.current = {
         shaper,

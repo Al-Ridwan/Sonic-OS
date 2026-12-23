@@ -1,5 +1,6 @@
 import { midiToFreq } from '../theory/notes';
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
 
 export type DroneTimbre =
   | 'pad'
@@ -77,7 +78,7 @@ export class DroneEngine {
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.0001, t0);
     master.gain.exponentialRampToValueAtTime(Math.max(0.01, volume * 0.34), t0 + 0.5);
-    filter.connect(master).connect(ctx.destination);
+    filter.connect(master).connect(getChannelInput('drone', ctx));
 
     // Subtle LFO tremolo/shimmer for Rhodes, Guitar, Piano, and Strings
     let lfo: OscillatorNode | null = null;

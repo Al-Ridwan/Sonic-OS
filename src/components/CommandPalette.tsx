@@ -39,6 +39,12 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'ailabs', label: 'Harmonic Waterfall, RT60, Posture Cam & Modular AI Pack Hub' },
   { tab: 'drummachine', label: 'Drum Machine, MPC Beat Pads & Acoustic Drum Kit' },
   { tab: 'profile', label: 'Profile, Sign-in & Cloud Sync' },
+  { tab: 'synthfx', label: 'Subtractive Synth & Studio FX Rack' },
+  { tab: 'takes', label: 'Timing Practice Takes & Grid Score' },
+  { tab: 'session', label: 'Multitrack Session Recorder & Bounce' },
+  { tab: 'snapshots', label: 'Full Studio Snapshots & Presets' },
+  { tab: 'progression', label: 'Chord Progression Builder with Bass & Drums' },
+  { tab: 'midilearn', label: 'MIDI Learn Controller Mapping' },
 ];
 
 export const CommandPalette: React.FC = () => {
@@ -119,7 +125,7 @@ export const CommandPalette: React.FC = () => {
       });
     });
 
-    return list.slice(0, 10);
+    return list.slice(0, 40);
   }, [query, setActiveTab, openChord, openScale, setBpm]);
 
   if (!open) return null;

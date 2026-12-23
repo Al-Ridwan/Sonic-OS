@@ -22,6 +22,7 @@ import {
 import { AcousticDrumKitSVG } from '../../components/AcousticDrumKitSVG';
 import { Button, Knob, Notice, Panel, Select, Transport } from '../../components/ui';
 import { useStudio } from '../../context/AppContext';
+import { LIVE_DRUM_KEY } from '../../studio/currentMidi';
 import { useSyncRefresh } from '../../sync/refresh';
 
 const CUSTOM_BEATS_KEY = 'sonic-os-custom-beats-v1';
@@ -40,9 +41,15 @@ export const DrumMachineView: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'pads' | 'acoustic'>('pads');
   const [kit, setKit] = useState<DrumKitId>(DRUM_PRESETS[0].kit);
-  const [grid, setGrid] = useState<DrumGrid>(() =>
-    JSON.parse(JSON.stringify(DRUM_PRESETS[0].grid)) as DrumGrid
-  );
+  const [grid, setGrid] = useState<DrumGrid>(() => {
+    try {
+      const raw = localStorage.getItem(LIVE_DRUM_KEY);
+      if (raw) return JSON.parse(raw) as DrumGrid;
+    } catch {
+      // fall through to the starter beat
+    }
+    return JSON.parse(JSON.stringify(DRUM_PRESETS[0].grid)) as DrumGrid;
+  });
   const [swing, setSwing] = useState<number>(DRUM_PRESETS[0].swing);
   const [playing, setPlaying] = useState(false);
   const [currentStep, setCurrentStep] = useState<number>(-1);
@@ -62,6 +69,10 @@ export const DrumMachineView: React.FC = () => {
   const [beatName, setBeatName] = useState('My Custom Beat');
   const [savedBeats, setSavedBeats] = useState<DrumPreset[]>(() => loadSavedBeats());
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem(LIVE_DRUM_KEY, JSON.stringify(grid));
+  }, [grid]);
 
   useSyncRefresh(() => {
     setSavedBeats(loadSavedBeats());

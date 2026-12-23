@@ -1,6 +1,6 @@
 # SONIC.OS
 
-SONIC.OS is an offline-first musician studio that runs in the browser as a Progressive Web App. It bundles **25 studio views** for tuning, theory, practice, looping, drums, performance, and local audio tools. The app works fully without an account and without a network connection.
+SONIC.OS is an offline-first musician studio that runs in the browser as a Progressive Web App. It bundles **31 studio views** for tuning, theory, practice, looping, drums, synth, session recording, performance, and local audio tools. The app works fully without an account and without a network connection.
 
 Live site: [https://sonic-os-musician-toolkit.vercel.app/](https://sonic-os-musician-toolkit.vercel.app/)
 
@@ -41,11 +41,11 @@ npm.cmd run preview
 
 **Chords & Theory:** Chord Dictionary, Chord Book & 30 Songs, Circle of Fifths, Scale Dictionary, Theory Guide.
 
-**Learn & Practice:** Note Trainer, Ear & Drone Pad, Metronome Lab, Audio Slowdowner & Stems, Groove & Telemetry Lab.
+**Learn & Practice:** Note Trainer, Ear & Drone Pad, Metronome Lab, Timing Practice Takes, Audio Slowdowner & Stems, Groove & Telemetry Lab.
 
-**Create & Perform:** Transposer & Band, 4-Track Looper, Drum Machine & Pads, Songwriter & MIDI, Songbook & Stage, FX Pedalboard & 3D, Audio→MIDI & TAB, Microtonal & .SCL, Resynth & Riff Reel, Band Mesh & SysEx, Waterfall / Cam / AI Hub.
+**Create & Perform:** Transposer & Band, 4-Track Looper, Drum Machine & Pads, Songwriter & MIDI, Songbook & Stage, FX Pedalboard & 3D, Audio→MIDI & TAB, Microtonal & .SCL, Resynth & Riff Reel, Band Mesh & SysEx, Waterfall / Cam / AI Hub, Subtractive Synth & Studio FX, Progression Builder, Session Recorder, Studio Snapshots, MIDI Learn.
 
-A Profile screen handles optional sign-in and cloud sync. It is separate from the 25 studio views.
+A Profile screen handles optional sign-in and cloud sync. It is separate from the 31 studio views. MIDI Learn maps sliders, knobs, checkboxes, and menus across tools. One-tap export can bounce a full session WAV and write MIDI from the current tool or arrangement without a recorded take.
 
 ## Local data
 

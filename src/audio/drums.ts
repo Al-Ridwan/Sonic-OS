@@ -1,5 +1,6 @@
 import { midiToFreq } from '../theory/notes';
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
 
 export type GrooveId =
   | 'off'
@@ -134,7 +135,7 @@ function triggerKick(ctx: AudioContext, time: number, accent: boolean) {
   osc.frequency.exponentialRampToValueAtTime(42, time + 0.12);
   gain.gain.setValueAtTime(accent ? 0.42 : 0.28, time);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.22);
-  osc.connect(gain).connect(ctx.destination);
+  osc.connect(gain).connect(getChannelInput('drums', ctx));
   osc.start(time);
   osc.stop(time + 0.24);
 }
@@ -153,7 +154,7 @@ function triggerSnare(ctx: AudioContext, time: number, accent: boolean) {
   const ng = ctx.createGain();
   ng.gain.setValueAtTime(accent ? 0.22 : 0.12, time);
   ng.gain.exponentialRampToValueAtTime(0.0001, time + 0.13);
-  noise.connect(bp).connect(ng).connect(ctx.destination);
+  noise.connect(bp).connect(ng).connect(getChannelInput('drums', ctx));
   noise.start(time);
   noise.stop(time + 0.14);
 
@@ -165,7 +166,7 @@ function triggerSnare(ctx: AudioContext, time: number, accent: boolean) {
   osc.frequency.exponentialRampToValueAtTime(110, time + 0.08);
   og.gain.setValueAtTime(accent ? 0.18 : 0.1, time);
   og.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
-  osc.connect(og).connect(ctx.destination);
+  osc.connect(og).connect(getChannelInput('drums', ctx));
   osc.start(time);
   osc.stop(time + 0.1);
 }
@@ -183,7 +184,7 @@ function triggerHat(ctx: AudioContext, time: number, accent: boolean) {
   const g = ctx.createGain();
   g.gain.setValueAtTime(accent ? 0.11 : 0.06, time);
   g.gain.exponentialRampToValueAtTime(0.0001, time + 0.04);
-  src.connect(hp).connect(g).connect(ctx.destination);
+  src.connect(hp).connect(g).connect(getChannelInput('drums', ctx));
   src.start(time);
   src.stop(time + 0.045);
 }
@@ -200,7 +201,7 @@ function triggerBass(ctx: AudioContext, time: number, midi: number, durSec: numb
   g.gain.setValueAtTime(0.0001, time);
   g.gain.exponentialRampToValueAtTime(0.22, time + 0.01);
   g.gain.exponentialRampToValueAtTime(0.0001, time + durSec);
-  osc.connect(filter).connect(g).connect(ctx.destination);
+  osc.connect(filter).connect(g).connect(getChannelInput('drums', ctx));
   osc.start(time);
   osc.stop(time + durSec + 0.02);
 }

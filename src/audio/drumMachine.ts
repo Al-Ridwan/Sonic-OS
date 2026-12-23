@@ -1,4 +1,6 @@
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
+import { recordSessionEvent } from '../studio/sessionRecorder';
 
 export type DrumKitId = 'acoustic' | '808' | 'lofi' | 'house';
 
@@ -222,8 +224,10 @@ export function triggerDrumPad(
   scheduledTime?: number
 ): void {
   const ctx = getAudioContext();
+  const dest = getChannelInput('drums', ctx);
   const t = scheduledTime ?? ctx.currentTime;
   const v = Math.max(0.05, Math.min(1.2, volume * (accent ? 1.18 : 0.86)));
+  recordSessionEvent({ track: 'drums', kind: 'drum', pad });
 
   if (pad === 'kick') {
     const osc = ctx.createOscillator();
@@ -237,7 +241,7 @@ export function triggerDrumPad(
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.75 * v, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.001, t + decay);
-    osc.connect(g).connect(ctx.destination);
+    osc.connect(g).connect(dest);
     osc.start(t);
     osc.stop(t + decay + 0.03);
     return;
@@ -254,7 +258,7 @@ export function triggerDrumPad(
     const dur = kit === 'lofi' ? 0.14 : 0.2;
     ng.gain.setValueAtTime(0.38 * v, t);
     ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    noise.connect(hp).connect(ng).connect(ctx.destination);
+    noise.connect(hp).connect(ng).connect(dest);
     noise.start(t);
     noise.stop(t + dur + 0.02);
 
@@ -266,7 +270,7 @@ export function triggerDrumPad(
     body.frequency.exponentialRampToValueAtTime(110, t + 0.09);
     bg.gain.setValueAtTime(0.35 * v, t);
     bg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-    body.connect(bg).connect(ctx.destination);
+    body.connect(bg).connect(dest);
     body.start(t);
     body.stop(t + 0.14);
     return;
@@ -285,7 +289,7 @@ export function triggerDrumPad(
       const dur = idx === 2 ? 0.18 : 0.035;
       g.gain.setValueAtTime(0.34 * v, t + offset);
       g.gain.exponentialRampToValueAtTime(0.001, t + offset + dur);
-      noise.connect(bp).connect(g).connect(ctx.destination);
+      noise.connect(bp).connect(g).connect(dest);
       noise.start(t + offset);
       noise.stop(t + offset + dur + 0.02);
     });
@@ -302,7 +306,7 @@ export function triggerDrumPad(
     const dur = pad === 'openHat' ? 0.34 : 0.055;
     g.gain.setValueAtTime((pad === 'openHat' ? 0.24 : 0.2) * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    noise.connect(hp).connect(g).connect(ctx.destination);
+    noise.connect(hp).connect(g).connect(dest);
     noise.start(t);
     noise.stop(t + dur + 0.02);
     return;
@@ -316,7 +320,7 @@ export function triggerDrumPad(
     osc.frequency.exponentialRampToValueAtTime(88, t + 0.22);
     g.gain.setValueAtTime(0.5 * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-    osc.connect(g).connect(ctx.destination);
+    osc.connect(g).connect(dest);
     osc.start(t);
     osc.stop(t + 0.3);
     return;
@@ -330,7 +334,7 @@ export function triggerDrumPad(
     osc.frequency.exponentialRampToValueAtTime(420, t + 0.035);
     g.gain.setValueAtTime(0.32 * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-    osc.connect(g).connect(ctx.destination);
+    osc.connect(g).connect(dest);
     osc.start(t);
     osc.stop(t + 0.07);
     return;
@@ -345,7 +349,7 @@ export function triggerDrumPad(
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.28 * v, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
-  noise.connect(hp).connect(g).connect(ctx.destination);
+  noise.connect(hp).connect(g).connect(dest);
   noise.start(t);
   noise.stop(t + 0.9);
 }

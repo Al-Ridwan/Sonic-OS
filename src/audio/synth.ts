@@ -1,5 +1,8 @@
 import { midiToFreq } from '../theory/notes';
 import { getAudioContext } from './context';
+import { getChannelInput } from './studioBus';
+import { playSubtractiveNote, subtractiveNoteOff, subtractiveNoteOn } from './subtractive';
+import { recordSessionEvent } from '../studio/sessionRecorder';
 
 export type InstrumentMode = 'guitar' | 'piano';
 export type StrumMode = 'down' | 'up' | 'arpeggio' | 'block';
@@ -91,7 +94,7 @@ function getMasterBus(ctx: AudioContext): AudioNode {
   limiter.ratio.value = 8;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
-  masterOut.connect(limiter).connect(ctx.destination);
+  masterOut.connect(limiter).connect(getChannelInput('synth', ctx));
 
   input.connect(dry).connect(masterOut);
   input.connect(d1).connect(damp);
@@ -404,6 +407,9 @@ function triggerVoice(
     playKarplusStrongPluck(ctx, bus, freq, delaySec, durationSec, gainPeak, 0.36, 3000, 'nylon');
   } else if (voice === 'kalimba') {
     playKalimbaPluck(ctx, bus, freq, delaySec, durationSec, gainPeak);
+  } else if (voice === 'synth-pad') {
+    const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+    window.setTimeout(() => playSubtractiveNote(midi, durationSec, Math.round(gainPeak * 500)), delaySec * 1000);
   } else {
     playOscVoice(ctx, bus, freq, delaySec, durationSec, gainPeak, voice);
   }
@@ -416,6 +422,12 @@ export function playKalimbaNotes(midiNotes: number[], glideMs = 45): void {
   const perNoteGain = Math.min(0.18, 0.52 / Math.max(2, midiNotes.length));
   midiNotes.forEach((m, idx) => {
     playKalimbaPluck(ctx, bus, midiToFreq(m, globalA4Hz), (idx * glideMs) / 1000, 2.5, perNoteGain);
+  });
+  recordSessionEvent({
+    track: 'synth',
+    kind: midiNotes.length > 1 ? 'chord' : 'note',
+    midi: midiNotes,
+    durationMs: 800,
   });
 }
 
@@ -438,6 +450,12 @@ export function midiNoteOn(
   const t0 = ctx.currentTime;
   const freq = midiToFreq(midi, globalA4Hz);
   const voice = resolveVoice(instrument);
+  recordSessionEvent({ track: 'midi', kind: 'note', midi: [midi], durationMs: 400 });
+  if (voice === 'synth-pad') {
+    subtractiveNoteOn(midi, velocity);
+    activeMidiVoices.set(midi, { stop: () => subtractiveNoteOff(midi) });
+    return;
+  }
   const gainPeak = Math.max(0.05, (velocity / 127) * 0.22);
 
   const osc1 = ctx.createOscillator();
@@ -446,7 +464,7 @@ export function midiNoteOn(
   const filter = ctx.createBiquadFilter();
   const gain = ctx.createGain();
 
-  osc1.type = voice === 'synth-pad' || voice === 'organ' ? 'sawtooth' : 'triangle';
+  osc1.type = voice === 'organ' ? 'sawtooth' : 'triangle';
   osc2.type = 'sine';
   osc1.frequency.setValueAtTime(freq, t0);
   osc2.frequency.setValueAtTime(voice === 'kalimba' ? freq * 2.76 : freq * 2, t0);
@@ -456,7 +474,7 @@ export function midiNoteOn(
   filter.frequency.setValueAtTime(Math.min(5400, freq * 9), t0);
   filter.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 2.4), t0 + 1.8);
 
-  const attack = voice === 'synth-pad' ? 0.12 : 0.008;
+  const attack = 0.008;
   gain.gain.setValueAtTime(0.0001, t0);
   gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + attack);
   gain.gain.exponentialRampToValueAtTime(gainPeak * 0.62, t0 + 0.55);
@@ -505,6 +523,7 @@ export function playSingleNote(
   durationSec = 2.4,
   gainPeak = 0.15
 ): void {
+  recordSessionEvent({ track: 'synth', kind: 'note', midi: [midi], durationMs: durationSec * 1000 });
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
   triggerVoice(ctx, bus, midiToFreq(midi, globalA4Hz), 0, durationSec, gainPeak, resolveVoice(instrument));
@@ -517,6 +536,7 @@ export function playChordAudio(
   strumMode: StrumMode = 'down'
 ): void {
   if (midiNotes.length === 0) return;
+  recordSessionEvent({ track: 'synth', kind: 'chord', midi: midiNotes, durationMs: (durationOverride ?? 2) * 1000 });
   const ctx = getAudioContext();
   const bus = getMasterBus(ctx);
   const voice = resolveVoice(instrument);
