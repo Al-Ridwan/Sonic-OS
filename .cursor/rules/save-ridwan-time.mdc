@@ -1,0 +1,15 @@
+---
+description: Prioritize work that saves Ridwan time on Sonic OS
+alwaysApply: true
+---
+
+# Make Ridwan's time work well
+
+Apply this lens to every Sonic OS task.
+
+- Prefer work that saves Ridwan time over work that only looks thorough.
+- Automate what can be automated: scripts, lint, tests, and repeatable checks should run without extra manual steps.
+- Keep scripts and tooling fast. Avoid slow, chatty, or multi-step workflows when a single command will do.
+- When choosing between approaches, pick the one that reduces his ongoing effort.
+- Do not add process, docs, or tooling that create more upkeep than they remove.
+- If a step can be done once in the repo (a script, a rule, a config) instead of being repeated by hand, put it in the repo.
