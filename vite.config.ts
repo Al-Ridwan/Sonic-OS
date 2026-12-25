@@ -1,10 +1,38 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
-  optimizeDeps: {
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  // Support both explicit VITE_* vars and Vercel Supabase Marketplace integration vars (public keys only)
+  const supabaseUrl =
+    env.VITE_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    env.SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    '';
+  const supabaseAnonKey =
+    env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    '';
+
+  return {
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
+    },
+    optimizeDeps: {
     exclude: ['onnxruntime-web', '@huggingface/transformers', '@mediapipe/tasks-vision'],
   },
   worker: {
@@ -62,7 +90,7 @@ export default defineConfig({
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',
         short_name: 'SONIC.OS',
-        description: 'Offline cross-platform musician studio with 31 tools: tuner, kalimba, piano, chords, looper, drums, synth, session recorder, and more.',
+        description: 'Offline cross-platform musician studio with 33 tools: tuner, kalimba, piano, chords, looper, drums, synth, AI coach, session recorder, and more.',
         theme_color: '#060912',
         background_color: '#060912',
         display: 'standalone',
@@ -77,4 +105,5 @@ export default defineConfig({
       },
     }),
   ],
+  };
 });
