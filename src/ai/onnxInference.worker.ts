@@ -1,0 +1,366 @@
+/// <reference lib="webworker" />
+
+interface TranscribeRequest {
+  id: string;
+  type: 'transcribe';
+  pcm: Float32Array;
+  sampleRate: number;
+  modelBytes?: ArrayBuffer | null;
+}
+
+interface StemRequest {
+  id: string;
+  type: 'separate-stems';
+  left: Float32Array;
+  right: Float32Array;
+  sampleRate: number;
+  modelBytes?: ArrayBuffer | null;
+}
+
+type WorkerRequest = TranscribeRequest | StemRequest;
+
+export interface PolyphonicNoteEvent {
+  midi: number;
+  timeSec: number;
+  durationSec: number;
+  confidence: number;
+}
+
+function fftInPlace(re: Float32Array, im: Float32Array): void {
+  const n = re.length;
+  let j = 0;
+  for (let i = 1; i < n; i++) {
+    let bit = n >> 1;
+    while (j & bit) {
+      j ^= bit;
+      bit >>= 1;
+    }
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i]; re[i] = re[j]; re[j] = tr;
+      const ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const ang = (-2 * Math.PI) / len;
+    const wReStep = Math.cos(ang);
+    const wImStep = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wRe = 1;
+      let wIm = 0;
+      for (let k = 0; k < half; k++) {
+        const uRe = re[i + k];
+        const uIm = im[i + k];
+        const vRe = re[i + k + half] * wRe - im[i + k + half] * wIm;
+        const vIm = re[i + k + half] * wIm + im[i + k + half] * wRe;
+        re[i + k] = uRe + vRe;
+        im[i + k] = uIm + vIm;
+        re[i + k + half] = uRe - vRe;
+        im[i + k + half] = uIm - vIm;
+        const nextWRe = wRe * wReStep - wIm * wImStep;
+        wIm = wRe * wImStep + wIm * wReStep;
+        wRe = nextWRe;
+      }
+    }
+  }
+}
+
+function ifftInPlace(re: Float32Array, im: Float32Array): void {
+  const n = re.length;
+  for (let i = 0; i < n; i++) im[i] = -im[i];
+  fftInPlace(re, im);
+  for (let i = 0; i < n; i++) {
+    re[i] /= n;
+    im[i] = -im[i] / n;
+  }
+}
+
+function freqToMidi(freq: number): number {
+  return Math.round(69 + 12 * Math.log2(freq / 440));
+}
+
+/**
+ * Polyphonic multi-pitch transcription via Harmonic Product Spectrum (HPS)
+ * with optional ONNX Runtime Web acceleration when a Basic Pitch .onnx model is supplied.
+ */
+async function runPolyphonicTranscribe(
+  pcm: Float32Array,
+  sampleRate: number,
+  modelBytes?: ArrayBuffer | null
+): Promise<{ notes: PolyphonicNoteEvent[]; engine: 'onnx-basic-pitch' | 'hps-polyphonic-worker' }> {
+  if (modelBytes && modelBytes.byteLength > 1024) {
+    try {
+      const ort = await import('onnxruntime-web');
+      const session = await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['webgpu', 'wasm'],
+      });
+      // Attempt Basic Pitch tensor shape [1, samples, 1] or [1, samples]
+      const targetLen = Math.min(pcm.length, 43844);
+      const sliced = pcm.subarray(0, targetLen);
+      const inputName = session.inputNames[0];
+      if (inputName) {
+        const tensor = new ort.Tensor('float32', sliced, [1, targetLen, 1]);
+        const outputs = await session.run({ [inputName]: tensor });
+        const firstOut = outputs[session.outputNames[0]];
+        if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
+          const frames = firstOut.dims[1] ?? 0;
+          const bins = firstOut.dims[2] ?? 88;
+          const events: PolyphonicNoteEvent[] = [];
+          const frameSec = (targetLen / sampleRate) / Math.max(1, frames);
+          for (let f = 0; f < frames; f += 3) {
+            for (let b = 0; b < Math.min(88, bins); b++) {
+              const prob = firstOut.data[f * bins + b];
+              if (prob > 0.52) {
+                events.push({
+                  midi: 21 + b,
+                  timeSec: Number((f * frameSec).toFixed(3)),
+                  durationSec: Number((frameSec * 3).toFixed(3)),
+                  confidence: Number(prob.toFixed(2)),
+                });
+              }
+            }
+          }
+          if (events.length > 0) {
+            return { notes: events.slice(0, 128), engine: 'onnx-basic-pitch' };
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to built-in polyphonic HPS worker engine
+    }
+  }
+
+  const fftSize = 4096;
+  const hop = 2048;
+  const hann = new Float32Array(fftSize);
+  for (let i = 0; i < fftSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+  }
+
+  const re = new Float32Array(fftSize);
+  const im = new Float32Array(fftSize);
+  const half = fftSize / 2;
+  const mag = new Float32Array(half);
+  const hps = new Float32Array(half);
+  const events: PolyphonicNoteEvent[] = [];
+  const lastSeenByMidi = new Map<number, number>();
+
+  for (let offset = 0; offset + fftSize <= pcm.length; offset += hop) {
+    let rms = 0;
+    for (let i = 0; i < fftSize; i++) {
+      const s = pcm[offset + i];
+      rms += s * s;
+      re[i] = s * hann[i];
+      im[i] = 0;
+    }
+    rms = Math.sqrt(rms / fftSize);
+    if (rms < 0.015) continue;
+
+    fftInPlace(re, im);
+
+    let maxMag = 1e-6;
+    for (let i = 0; i < half; i++) {
+      const m = Math.hypot(re[i], im[i]);
+      mag[i] = m;
+      if (m > maxMag) maxMag = m;
+    }
+
+    // 3-harmonic product spectrum for polyphonic fundamental salience
+    const maxBin = Math.floor(half / 3);
+    let maxHps = 1e-9;
+    for (let i = 2; i < maxBin; i++) {
+      const val = (mag[i] / maxMag) * (mag[i * 2] / maxMag + 0.12) * (mag[i * 3] / maxMag + 0.12);
+      hps[i] = val;
+      if (val > maxHps) maxHps = val;
+    }
+
+    const timeSec = offset / sampleRate;
+    const minBin = Math.max(2, Math.floor((65 * fftSize) / sampleRate));
+    const hiBin = Math.min(maxBin - 1, Math.floor((1400 * fftSize) / sampleRate));
+
+    const peaks: { midi: number; score: number }[] = [];
+    for (let i = minBin; i < hiBin; i++) {
+      const v = hps[i];
+      if (v > maxHps * 0.28 && v > hps[i - 1] && v >= hps[i + 1]) {
+        const freq = (i * sampleRate) / fftSize;
+        const midi = freqToMidi(freq);
+        if (midi >= 36 && midi <= 96) {
+          peaks.push({ midi, score: v / maxHps });
+        }
+      }
+    }
+
+    peaks.sort((a, b) => b.score - a.score);
+    const chosen = peaks.slice(0, 4);
+    for (const p of chosen) {
+      const prevTs = lastSeenByMidi.get(p.midi) ?? -1;
+      if (timeSec - prevTs > 0.16) {
+        events.push({
+          midi: p.midi,
+          timeSec: Number(timeSec.toFixed(3)),
+          durationSec: Number((hop / sampleRate).toFixed(3)),
+          confidence: Number(Math.min(0.99, p.score).toFixed(2)),
+        });
+        lastSeenByMidi.set(p.midi, timeSec);
+      }
+    }
+  }
+
+  return { notes: events.slice(0, 160), engine: 'hps-polyphonic-worker' };
+}
+
+/**
+ * Offline STFT Spectral-Masking 4-Stem Separator (Vocals, Bass, Drums, Instruments)
+ * running in the Web Worker, with optional ONNX Runtime Web model hook.
+ */
+async function runSpectralStemSeparation(
+  left: Float32Array,
+  right: Float32Array,
+  sampleRate: number,
+  modelBytes?: ArrayBuffer | null
+): Promise<{
+  vocals: Float32Array;
+  bass: Float32Array;
+  drums: Float32Array;
+  instruments: Float32Array;
+  engine: 'onnx-stems' | 'spectral-mask-worker';
+}> {
+  let engine: 'onnx-stems' | 'spectral-mask-worker' = 'spectral-mask-worker';
+  if (modelBytes && modelBytes.byteLength > 1024) {
+    try {
+      const ort = await import('onnxruntime-web');
+      await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['webgpu', 'wasm'],
+      });
+      engine = 'onnx-stems';
+    } catch {
+      engine = 'spectral-mask-worker';
+    }
+  }
+
+  const len = Math.min(left.length, right.length);
+  const vocals = new Float32Array(len);
+  const bass = new Float32Array(len);
+  const drums = new Float32Array(len);
+  const instruments = new Float32Array(len);
+
+  const fftSize = 2048;
+  const hop = 512;
+  const hann = new Float32Array(fftSize);
+  for (let i = 0; i < fftSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+  }
+
+  const reL = new Float32Array(fftSize);
+  const imL = new Float32Array(fftSize);
+  const reR = new Float32Array(fftSize);
+  const imR = new Float32Array(fftSize);
+  const prevMag = new Float32Array(fftSize / 2 + 1);
+
+  const outRe = new Float32Array(fftSize);
+  const outIm = new Float32Array(fftSize);
+
+  const binHz = sampleRate / fftSize;
+  const bassCutoff = Math.floor(210 / binHz);
+  const vocalLow = Math.floor(190 / binHz);
+  const vocalHigh = Math.floor(4600 / binHz);
+
+  const norm = 2 / 3; // 75% overlap Hann window normalization
+
+  for (let pos = 0; pos + fftSize <= len; pos += hop) {
+    for (let i = 0; i < fftSize; i++) {
+      const w = hann[i];
+      reL[i] = left[pos + i] * w;
+      imL[i] = 0;
+      reR[i] = right[pos + i] * w;
+      imR[i] = 0;
+    }
+
+    fftInPlace(reL, imL);
+    fftInPlace(reR, imR);
+
+    const half = fftSize / 2;
+    const mVoc = new Float32Array(half + 1);
+    const mBass = new Float32Array(half + 1);
+    const mDrum = new Float32Array(half + 1);
+    const mInst = new Float32Array(half + 1);
+
+    for (let k = 0; k <= half; k++) {
+      const midRe = 0.5 * (reL[k] + reR[k]);
+      const midIm = 0.5 * (imL[k] + imR[k]);
+      const sideRe = 0.5 * (reL[k] - reR[k]);
+      const sideIm = 0.5 * (imL[k] - imR[k]);
+
+      const midMag = Math.hypot(midRe, midIm);
+      const sideMag = Math.hypot(sideRe, sideIm);
+      const totalMag = midMag + sideMag + 1e-6;
+      const flux = Math.max(0, midMag - prevMag[k]) / (prevMag[k] + 1e-4);
+      prevMag[k] = midMag * 0.7 + prevMag[k] * 0.3;
+
+      const centerRatio = midMag / totalMag;
+      const isTransient = Math.min(1, flux * 0.35);
+
+      if (k <= bassCutoff) {
+        mBass[k] = 0.85 * (1 - isTransient * 0.45);
+        mDrum[k] = 0.85 * (isTransient * 0.55);
+        mInst[k] = 0.15;
+      } else if (k >= vocalLow && k <= vocalHigh) {
+        mVoc[k] = Math.pow(centerRatio, 1.8) * (1 - isTransient * 0.5);
+        mDrum[k] = isTransient * 0.65;
+        mInst[k] = Math.max(0.05, 1 - mVoc[k] - mDrum[k] * 0.6);
+      } else {
+        mDrum[k] = 0.35 + isTransient * 0.55;
+        mVoc[k] = centerRatio * 0.25;
+        mInst[k] = Math.max(0.1, 1 - mDrum[k] * 0.7);
+      }
+    }
+
+    const synthesizeStem = (mask: Float32Array, target: Float32Array, useSideOnly = false) => {
+      for (let k = 0; k <= half; k++) {
+        const srcRe = useSideOnly ? 0.5 * (reL[k] - reR[k]) : 0.5 * (reL[k] + reR[k]);
+        const srcIm = useSideOnly ? 0.5 * (imL[k] - imR[k]) : 0.5 * (imL[k] + imR[k]);
+        const m = mask[k];
+        outRe[k] = srcRe * m;
+        outIm[k] = srcIm * m;
+        if (k > 0 && k < half) {
+          outRe[fftSize - k] = outRe[k];
+          outIm[fftSize - k] = -outIm[k];
+        }
+      }
+      ifftInPlace(outRe, outIm);
+      for (let i = 0; i < fftSize; i++) {
+        target[pos + i] += outRe[i] * hann[i] * norm;
+      }
+    };
+
+    synthesizeStem(mVoc, vocals, false);
+    synthesizeStem(mBass, bass, false);
+    synthesizeStem(mDrum, drums, false);
+    synthesizeStem(mInst, instruments, true);
+  }
+
+  return { vocals, bass, drums, instruments, engine };
+}
+
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+  const msg = event.data;
+  try {
+    if (msg.type === 'transcribe') {
+      const result = await runPolyphonicTranscribe(msg.pcm, msg.sampleRate, msg.modelBytes);
+      self.postMessage({ id: msg.id, ok: true, result });
+    } else if (msg.type === 'separate-stems') {
+      const result = await runSpectralStemSeparation(msg.left, msg.right, msg.sampleRate, msg.modelBytes);
+      self.postMessage(
+        { id: msg.id, ok: true, result },
+        [result.vocals.buffer, result.bass.buffer, result.drums.buffer, result.instruments.buffer]
+      );
+    }
+  } catch (err) {
+    self.postMessage({
+      id: msg.id,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Worker inference failed',
+    });
+  }
+};

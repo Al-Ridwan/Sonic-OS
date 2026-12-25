@@ -8,8 +8,31 @@ import {
   Upload,
   CheckCircle2,
   HardDrive,
+  ScanText,
+  Hand,
+  Trash2,
+  Zap,
 } from 'lucide-react';
+import {
+  cacheLocalModelFile,
+  clearAllCachedModels,
+  detectWebGpuSupport,
+  formatBytes,
+  listCachedModels,
+  parseNamCapture,
+  removeCachedModel,
+  type CachedModelRecord,
+  type NamProfileSummary,
+} from '../../ai/modelCache';
+import { createNamAmpNode, type NamAmpNodeHandle } from '../../ai/namAmpEngine';
+import {
+  createHandTracker,
+  runOfflineChartOcr,
+  type HandPostureMetrics,
+  type HandTrackerSession,
+} from '../../ai/visionOcr';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import { useStudio } from '../../context/AppContext';
 
 interface ModularPack {
@@ -17,42 +40,42 @@ interface ModularPack {
   name: string;
   sizeLabel: string;
   engine: string;
-  status: 'Built-In (0 MB)' | 'Local Drop-In Ready';
+  status: 'Built-In (0 MB)' | 'Opt-In / Drop-In';
   description: string;
 }
 
 const MODULAR_PACKS: ModularPack[] = [
   {
     id: 'pack-stems',
-    name: 'Offline 4-Stem Isolator + ONNX Slot',
+    name: 'Offline 4-Stem Isolator + ONNX Worker',
     sizeLabel: '0 MB Built-In / Local .onnx',
-    engine: 'Mid/Side 3-Band DSP + Cache API',
+    engine: 'STFT Spectral Worker + ONNX WebGPU/WASM',
     status: 'Built-In (0 MB)',
-    description: 'Real-time 4-stem mixer active in Audio Slowdowner; drop local .onnx weights below to cache offline.',
+    description: 'Run offline 4-stem separation in Audio Slowdowner; drop a quantized .onnx stem model below to upgrade.',
+  },
+  {
+    id: 'pack-basic-pitch',
+    name: 'Polyphonic Audio→MIDI (Basic Pitch Slot)',
+    sizeLabel: '0 MB HPS Worker / ~3 MB .onnx',
+    engine: 'HPS Polyphonic Worker + ONNX Basic Pitch',
+    status: 'Opt-In / Drop-In',
+    description: 'Transcribes chords & melodies in Audio→MIDI & TAB; drop a basic-pitch .onnx file to enable neural inference.',
   },
   {
     id: 'pack-nam',
-    name: 'Neural Amp Profile (.nam) Loader',
+    name: 'Neural Amp Modeler (.nam) AudioWorklet',
     sizeLabel: '~50 KB per .nam capture',
-    engine: 'WaveShaper + ConvolverNode IR',
-    status: 'Local Drop-In Ready',
-    description: 'Drop any open-source .nam JSON amp capture to inspect its architecture and cache it offline.',
+    engine: 'WASM/AudioWorklet WaveNet + Cab Filter',
+    status: 'Opt-In / Drop-In',
+    description: 'Drop any open-source .nam JSON capture below to inspect its weights and audition it live with your guitar/mic.',
   },
   {
     id: 'pack-vision',
-    name: 'Webcam Posture & Hand-View Coach',
-    sizeLabel: '0 MB Native WebRTC Video',
-    engine: 'Mirrored Camera + Alignment Grid',
-    status: 'Built-In (0 MB)',
-    description: 'Live mirrored posture camera with wrist-alignment overlay for guitar, piano & kalimba.',
-  },
-  {
-    id: 'pack-ocr',
-    name: 'Camera-to-Songbook Chart Capture',
-    sizeLabel: '0 MB Native Snapshot',
-    engine: 'Camera Capture + Chord Parser',
-    status: 'Built-In (0 MB)',
-    description: 'Snap a whiteboard or paper chord chart and transcribe straight into Songbook & Stage.',
+    name: 'MediaPipe Hand Tracker + Tesseract OCR',
+    sizeLabel: 'Lazy-Loaded On Demand',
+    engine: 'MediaPipe Tasks Vision + Tesseract.js WASM',
+    status: 'Opt-In / Drop-In',
+    description: 'Live wrist-angle & finger-arch posture coaching plus offline chord-chart OCR straight into Songbook.',
   },
 ];
 
@@ -67,18 +90,33 @@ export const AiLabsView: React.FC = () => {
   const specStreamRef = useRef<MediaStream | null>(null);
   const specRafRef = useRef<number>(0);
 
-  // Webcam Posture Mirror & Chart Snapshot
+  // Webcam Posture Mirror, MediaPipe Hand Tracking & OCR Snapshot
   const [camLive, setCamLive] = useState(false);
+  const [handAiOn, setHandAiOn] = useState(false);
+  const [handLoading, setHandLoading] = useState(false);
+  const [posture, setPosture] = useState<HandPostureMetrics | null>(null);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
   const [chartTitle, setChartTitle] = useState('Whiteboard Rehearsal Chart');
   const [chartText, setChartText] = useState('[C]Type or paste chords from your snapshot [G]here\n[Am]Second line [F]here');
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
+  const handTrackerRef = useRef<HandTrackerSession | null>(null);
+  const handRafRef = useRef<number>(0);
 
-  // Local .nam / .onnx Modular Cache
-  const [cachedModels, setCachedModels] = useState<string[]>([]);
+  // Local .nam / .onnx Modular Cache & Live NAM Amp Audition
+  const [cachedModels, setCachedModels] = useState<CachedModelRecord[]>(() => listCachedModels());
+  const [namProfile, setNamProfile] = useState<NamProfileSummary | null>(null);
+  const [namLive, setNamLive] = useState(false);
+  const [namMode, setNamMode] = useState<string | null>(null);
+  const namStreamRef = useRef<MediaStream | null>(null);
+  const namHandleRef = useRef<NamAmpNodeHandle | null>(null);
   const [packMsg, setPackMsg] = useState<string | null>(null);
   const modelFileRef = useRef<HTMLInputElement | null>(null);
+
+  const webGpuReady = detectWebGpuSupport();
 
   const stopSpectrogram = () => {
     cancelAnimationFrame(specRafRef.current);
@@ -116,7 +154,6 @@ export const AiLabsView: React.FC = () => {
           if (c2) {
             const w = canvas.width;
             const h = canvas.height;
-            // Shift waterfall down by 2px
             const img = c2.getImageData(0, 0, w, h - 2);
             c2.putImageData(img, 0, 2);
 
@@ -136,7 +173,6 @@ export const AiLabsView: React.FC = () => {
               c2.fillRect(x, 0, bw, 2);
             }
 
-            // Simple clap / room decay RT60 estimator
             const now = performance.now();
             if (maxAmp > 210) {
               peakTime = now;
@@ -157,7 +193,20 @@ export const AiLabsView: React.FC = () => {
     }
   };
 
+  const stopHandTracking = () => {
+    cancelAnimationFrame(handRafRef.current);
+    handTrackerRef.current?.close();
+    handTrackerRef.current = null;
+    setHandAiOn(false);
+    setPosture(null);
+    const canvas = overlayCanvasRef.current;
+    if (canvas) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+
   const stopCamera = () => {
+    stopHandTracking();
     camStreamRef.current?.getTracks().forEach(t => t.stop());
     camStreamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -183,6 +232,44 @@ export const AiLabsView: React.FC = () => {
     }
   };
 
+  const toggleHandTracking = async () => {
+    if (handAiOn) {
+      stopHandTracking();
+      return;
+    }
+    if (!camLive || !videoRef.current || !overlayCanvasRef.current) {
+      setPackMsg('Enable the webcam first to start MediaPipe AI Hand Tracking.');
+      return;
+    }
+    setHandLoading(true);
+    try {
+      const session = await createHandTracker();
+      handTrackerRef.current = session;
+      setHandAiOn(true);
+      let lastReport = 0;
+      const tick = () => {
+        if (!handTrackerRef.current || !videoRef.current || !overlayCanvasRef.current) return;
+        const now = performance.now();
+        const metrics = handTrackerRef.current.detectAndDraw(videoRef.current, overlayCanvasRef.current, now);
+        if (now - lastReport > 220) {
+          setPosture(metrics);
+          lastReport = now;
+        }
+        handRafRef.current = requestAnimationFrame(tick);
+      };
+      handRafRef.current = requestAnimationFrame(tick);
+    } catch (err) {
+      setPackMsg(
+        err instanceof Error
+          ? `Hand tracking unavailable offline until cached: ${err.message}`
+          : 'Could not initialize MediaPipe Hand Tracker.'
+      );
+      stopHandTracking();
+    } finally {
+      setHandLoading(false);
+    }
+  };
+
   const captureChartSnapshot = () => {
     const v = videoRef.current;
     if (!v || !camLive) return;
@@ -191,44 +278,145 @@ export const AiLabsView: React.FC = () => {
     c.height = v.videoHeight || 360;
     c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height);
     setSnapshotUrl(c.toDataURL('image/png'));
+    setPackMsg('Captured chart photo! Click "Auto-Read Chords (OCR)" to extract text offline.');
+  };
+
+  const handleRunOcr = async () => {
+    if (!snapshotUrl || ocrRunning) return;
+    setOcrRunning(true);
+    setOcrProgress(0);
+    try {
+      const res = await runOfflineChartOcr(snapshotUrl, pct => setOcrProgress(pct));
+      if (res.formatted) {
+        setChartText(res.formatted);
+        setPackMsg('OCR complete! Review extracted chords and send to Songbook & Stage.');
+      } else {
+        setPackMsg('OCR finished but found no readable text. Try brighter lighting or a closer snapshot.');
+      }
+    } catch (err) {
+      setPackMsg(err instanceof Error ? `OCR error: ${err.message}` : 'Offline OCR failed.');
+    } finally {
+      setOcrRunning(false);
+    }
+  };
+
+  const stopNamAmp = () => {
+    namStreamRef.current?.getTracks().forEach(t => t.stop());
+    namStreamRef.current = null;
+    namHandleRef.current?.destroy();
+    namHandleRef.current = null;
+    setNamLive(false);
+  };
+
+  const toggleNamAmpLive = async () => {
+    if (namLive) {
+      stopNamAmp();
+      return;
+    }
+    if (!namProfile) {
+      setPackMsg('Drop a .nam amp capture file first to audition it live.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      namStreamRef.current = stream;
+      const ctx = getAudioContext();
+      await ctx.resume();
+      const src = ctx.createMediaStreamSource(stream);
+      const handle = await createNamAmpNode(ctx, namProfile);
+      namHandleRef.current = handle;
+      src.connect(handle.input);
+      handle.output.connect(getChannelInput('other', ctx));
+      setNamMode(handle.mode);
+      setNamLive(true);
+      setPackMsg(`Live .NAM Amp "${namProfile.name}" running (${handle.mode}). Use headphones to avoid feedback.`);
+    } catch {
+      setPackMsg('Microphone/guitar interface permission denied for live .NAM audition.');
+      stopNamAmp();
+    }
   };
 
   const handleCacheLocalModel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      if ('caches' in window) {
-        const cache = await caches.open('sonic-os-modular-ai-packs-v1');
-        const resp = new Response(file, {
-          headers: { 'Content-Type': file.type || 'application/octet-stream' },
-        });
-        await cache.put(`/local-models/${encodeURIComponent(file.name)}`, resp);
+      let extraMeta: Record<string, string | number> | undefined;
+      if (file.name.toLowerCase().endsWith('.nam') || file.name.toLowerCase().endsWith('.json')) {
+        try {
+          const text = await file.text();
+          const summary = parseNamCapture(file.name, text);
+          setNamProfile(summary);
+          namHandleRef.current?.applyProfile(summary);
+          extraMeta = {
+            architecture: summary.architecture,
+            sampleRate: summary.sampleRate,
+            layers: summary.layers,
+          };
+        } catch {
+          // non-NAM json, still cache it
+        }
       }
-      setCachedModels(prev => Array.from(new Set([`${file.name} (${(file.size / 1024).toFixed(1)} KB)`, ...prev])));
-      setPackMsg(`Cached "${file.name}" permanently offline in Browser Cache Storage!`);
+
+      const rec = await cacheLocalModelFile(file, undefined, extraMeta);
+      setCachedModels(listCachedModels());
+      setPackMsg(`Cached "${rec.name}" (${formatBytes(rec.sizeBytes)}) permanently offline in Browser Cache Storage!`);
     } catch {
       setPackMsg(`Loaded "${file.name}" in session memory.`);
     }
     e.target.value = '';
   };
 
+  const handleRemovePack = async (cacheKey: string) => {
+    const next = await removeCachedModel(cacheKey);
+    setCachedModels(next);
+    setPackMsg('Removed pack from offline Cache Storage.');
+  };
+
+  const handleClearAllPacks = async () => {
+    await clearAllCachedModels();
+    setCachedModels([]);
+    setNamProfile(null);
+    stopNamAmp();
+    setPackMsg('Cleared all cached local AI packs.');
+  };
+
   useEffect(() => {
     return () => {
-      stopSpectrogram();
-      stopCamera();
+      cancelAnimationFrame(specRafRef.current);
+      specStreamRef.current?.getTracks().forEach(t => t.stop());
+      cancelAnimationFrame(handRafRef.current);
+      handTrackerRef.current?.close();
+      camStreamRef.current?.getTracks().forEach(t => t.stop());
+      namStreamRef.current?.getTracks().forEach(t => t.stop());
+      namHandleRef.current?.destroy();
     };
   }, []);
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-wide text-white flex items-center gap-2">
-          <Cpu className="w-5 h-5 text-cyan-400" />
-          Acoustic Waterfall Analyzer, Posture Cam &amp; Modular AI Pack Hub
-        </h1>
-        <p className="text-xs text-slate-400">
-          60fps harmonic waterfall + room RT60 clap meter, mirrored webcam posture &amp; chart capture, and on-demand .NAM / .ONNX offline pack cache
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold tracking-wide text-white flex items-center gap-2">
+            <Cpu className="w-5 h-5 text-cyan-400" />
+            Acoustic Waterfall, AI Posture Cam, OCR &amp; Modular Pack Hub
+          </h1>
+          <p className="text-xs text-slate-400">
+            60fps harmonic waterfall + room RT60 clap meter, MediaPipe hand tracking, Tesseract chart OCR, and .NAM / .ONNX offline pack cache
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 text-cyan-200">
+            Runtime: {webGpuReady ? 'WebGPU + WASM Ready' : 'WASM CPU Ready'}
+          </span>
+          <button
+            onClick={() => setActiveTab('aicoach')}
+            className="btn-neon px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+          >
+            Open AI Coach →
+          </button>
+        </div>
       </div>
 
       {packMsg && (
@@ -272,24 +460,36 @@ export const AiLabsView: React.FC = () => {
         />
       </div>
 
-      {/* SECTION 2: WEBCAM POSTURE MIRROR & CHART SNAPSHOT */}
+      {/* SECTION 2: WEBCAM POSTURE MIRROR, MEDIAPIPE HAND TRACKING & OCR */}
       <div className="glass rounded-2xl p-4 space-y-3 border border-fuchsia-500/25">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-white">2. Webcam Posture Mirror &amp; Chart-to-Songbook Capture</h2>
+            <h2 className="text-sm font-bold text-white">2. AI Hand Posture Coach &amp; Offline Chart OCR</h2>
             <p className="text-xs text-slate-400">
-              Monitor wrist/hand posture with alignment grid, or snap a lyric/chord sheet to type straight into Songbook
+              Track wrist angle &amp; finger arch with MediaPipe Hand Landmarker, or snap a chord sheet and run Tesseract OCR offline
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={toggleCamera}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
                 camLive ? 'border-rose-400 bg-rose-500/20 text-rose-200' : 'btn-neon'
               }`}
             >
               {camLive ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
               {camLive ? 'Stop Camera' : 'Enable Camera'}
+            </button>
+            <button
+              onClick={toggleHandTracking}
+              disabled={!camLive || handLoading}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                handAiOn
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+              }`}
+            >
+              <Hand className="w-3.5 h-3.5" />
+              {handLoading ? 'Loading Vision AI…' : handAiOn ? 'Stop Hand AI' : 'AI Hand Tracking'}
             </button>
             <button
               onClick={captureChartSnapshot}
@@ -298,18 +498,41 @@ export const AiLabsView: React.FC = () => {
             >
               Snap Chart Photo
             </button>
+            <button
+              onClick={handleRunOcr}
+              disabled={!snapshotUrl || ocrRunning}
+              className="px-3 py-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 text-xs font-semibold text-amber-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+            >
+              <ScanText className="w-3.5 h-3.5" />
+              {ocrRunning ? `OCR ${ocrProgress}%…` : 'Auto-Read Chords (OCR)'}
+            </button>
           </div>
         </div>
 
+        {posture && (
+          <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3.5 py-2 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-2">
+            <span>{posture.feedback}</span>
+            <span className="font-mono text-[11px] text-cyan-300">
+              Hands: {posture.handsDetected} • Wrist Tilt: {posture.wristAngleDeg}° • Arch Score: {posture.fingerArchScore}/100
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#050812] min-h-[180px] flex items-center justify-center">
+          <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#050812] min-h-[200px] flex items-center justify-center">
             <video
               ref={videoRef}
               muted
               playsInline
               className={`w-full h-full object-cover scale-x-[-1] ${camLive ? 'block' : 'hidden'}`}
             />
-            {camLive && (
+            <canvas
+              ref={overlayCanvasRef}
+              width={640}
+              height={360}
+              className={`absolute inset-0 w-full h-full pointer-events-none ${camLive && handAiOn ? 'block' : 'hidden'}`}
+            />
+            {camLive && !handAiOn && (
               <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-cyan-400/25 m-4 rounded-lg" />
             )}
             {!camLive && snapshotUrl && (
@@ -337,7 +560,7 @@ export const AiLabsView: React.FC = () => {
                 saveSong({
                   id: `cam-song-${Date.now()}`,
                   title: chartTitle.trim() || 'Captured Chart',
-                  artist: 'Camera Capture',
+                  artist: 'Camera OCR Capture',
                   key: 'C Major',
                   bpm: 100,
                   capo: 0,
@@ -363,17 +586,50 @@ export const AiLabsView: React.FC = () => {
               3. Modular Offline Pack Manager (Cache Storage / Local .NAM &amp; .ONNX)
             </h2>
             <p className="text-xs text-slate-400">
-              Core app stays ultra-fast (~315 kB). Drop local .nam amp captures or .onnx weights to cache them permanently offline
+              Core app stays ultra-fast. Drop local .nam amp captures or .onnx weights to cache them permanently offline
             </p>
           </div>
-          <input ref={modelFileRef} type="file" accept=".nam,.onnx,.json,.wasm" onChange={handleCacheLocalModel} className="hidden" />
-          <button
-            onClick={() => modelFileRef.current?.click()}
-            className="px-3.5 py-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" /> Cache Local .NAM / .ONNX
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <input ref={modelFileRef} type="file" accept=".nam,.onnx,.json,.wasm" onChange={handleCacheLocalModel} className="hidden" />
+            <button
+              onClick={() => modelFileRef.current?.click()}
+              className="px-3.5 py-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Drop .NAM / .ONNX
+            </button>
+            {cachedModels.length > 0 && (
+              <button
+                onClick={handleClearAllPacks}
+                className="px-3 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs text-rose-200 flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Clear Cache
+              </button>
+            )}
+          </div>
         </div>
+
+        {namProfile && (
+          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs space-y-0.5">
+              <div className="font-bold text-amber-200">
+                Loaded .NAM Profile: {namProfile.name} ({namProfile.architecture})
+              </div>
+              <div className="text-[11px] font-mono text-amber-100/80">
+                {namProfile.sampleRate} Hz • {namProfile.layers} layers • Gain {namProfile.gainDb} dB • Drive {Math.round(namProfile.driveHint * 100)}%
+                {namMode ? ` • Engine: ${namMode}` : ''}
+              </div>
+            </div>
+            <button
+              onClick={toggleNamAmpLive}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border ${
+                namLive ? 'border-rose-400 bg-rose-500/20 text-rose-200' : 'btn-neon'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              {namLive ? 'Stop Live .NAM Amp' : 'Audition .NAM Live (AudioWorklet)'}
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {MODULAR_PACKS.map(p => (
@@ -393,8 +649,29 @@ export const AiLabsView: React.FC = () => {
         </div>
 
         {cachedModels.length > 0 && (
-          <div className="text-xs font-mono text-emerald-300 pt-1">
-            Cached Local Files: {cachedModels.join(' • ')}
+          <div className="space-y-1.5 pt-1">
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">
+              Cached Offline Packs ({cachedModels.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {cachedModels.map(m => (
+                <div
+                  key={m.cacheKey}
+                  className="px-2.5 py-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-xs font-mono text-emerald-200 flex items-center gap-2"
+                >
+                  <span>
+                    {m.name} ({formatBytes(m.sizeBytes)}) [{m.kind}]
+                  </span>
+                  <button
+                    onClick={() => handleRemovePack(m.cacheKey)}
+                    className="text-rose-300 hover:text-rose-200 cursor-pointer"
+                    title="Remove pack"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

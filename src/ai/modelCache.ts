@@ -1,0 +1,197 @@
+export const AI_PACK_CACHE_NAME = 'sonic-os-modular-ai-packs-v1';
+const PACK_META_KEY = 'sonic-os-ai-pack-meta-v1';
+
+export type AiPackKind = 'basic-pitch' | 'stems-onnx' | 'nam-amp' | 'llm-coach' | 'custom';
+
+export interface CachedModelRecord {
+  id: string;
+  name: string;
+  kind: AiPackKind;
+  sizeBytes: number;
+  cachedAt: number;
+  cacheKey: string;
+  meta?: Record<string, string | number>;
+}
+
+export interface NamProfileSummary {
+  name: string;
+  architecture: string;
+  sampleRate: number;
+  gainDb: number;
+  loudnessDb: number;
+  layers: number;
+  driveHint: number;
+  brightHint: number;
+  rawWeightsSample: number[];
+}
+
+function readMeta(): CachedModelRecord[] {
+  try {
+    const raw = localStorage.getItem(PACK_META_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CachedModelRecord[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMeta(records: CachedModelRecord[]): void {
+  try {
+    localStorage.setItem(PACK_META_KEY, JSON.stringify(records));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function inferPackKind(filename: string): AiPackKind {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.nam') || lower.includes('amp')) return 'nam-amp';
+  if (lower.includes('basic') || lower.includes('pitch') || lower.includes('midi')) return 'basic-pitch';
+  if (lower.includes('stem') || lower.includes('demucs') || lower.includes('mdx')) return 'stems-onnx';
+  if (lower.includes('smol') || lower.includes('qwen') || lower.includes('llm')) return 'llm-coach';
+  return 'custom';
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function detectWebGpuSupport(): boolean {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator;
+}
+
+export function listCachedModels(): CachedModelRecord[] {
+  return readMeta();
+}
+
+export function findCachedModelByKind(kind: AiPackKind): CachedModelRecord | undefined {
+  return readMeta().find(r => r.kind === kind);
+}
+
+export async function cacheLocalModelFile(
+  file: File,
+  kindOverride?: AiPackKind,
+  extraMeta?: Record<string, string | number>
+): Promise<CachedModelRecord> {
+  const kind = kindOverride ?? inferPackKind(file.name);
+  const cacheKey = `/local-models/${encodeURIComponent(file.name)}`;
+  const buf = await file.arrayBuffer();
+
+  if (typeof caches !== 'undefined') {
+    const cache = await caches.open(AI_PACK_CACHE_NAME);
+    const resp = new Response(buf, {
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Sonic-Model-Kind': kind,
+      },
+    });
+    await cache.put(cacheKey, resp);
+  }
+
+  const record: CachedModelRecord = {
+    id: `${kind}:${file.name}`,
+    name: file.name,
+    kind,
+    sizeBytes: file.size,
+    cachedAt: Date.now(),
+    cacheKey,
+    meta: extraMeta,
+  };
+
+  const existing = readMeta().filter(r => r.cacheKey !== cacheKey);
+  writeMeta([record, ...existing]);
+  return record;
+}
+
+export async function getCachedModelBytes(cacheKey: string): Promise<ArrayBuffer | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open(AI_PACK_CACHE_NAME);
+    const match = await cache.match(cacheKey);
+    if (!match) return null;
+    return await match.arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+export async function removeCachedModel(cacheKey: string): Promise<CachedModelRecord[]> {
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(AI_PACK_CACHE_NAME);
+      await cache.delete(cacheKey);
+    } catch {
+      // ignore
+    }
+  }
+  const next = readMeta().filter(r => r.cacheKey !== cacheKey);
+  writeMeta(next);
+  return next;
+}
+
+export async function clearAllCachedModels(): Promise<void> {
+  if (typeof caches !== 'undefined') {
+    try {
+      await caches.delete(AI_PACK_CACHE_NAME);
+    } catch {
+      // ignore
+    }
+  }
+  writeMeta([]);
+}
+
+/**
+ * Parses a Neural Amp Modeler (.nam) JSON file and extracts architecture + DSP shaping hints.
+ */
+export function parseNamCapture(fileName: string, jsonText: string): NamProfileSummary {
+  const parsed = JSON.parse(jsonText) as {
+    version?: string;
+    architecture?: string;
+    sample_rate?: number;
+    metadata?: {
+      name?: string;
+      loudness?: number;
+      gain?: number;
+      input_level_dbu?: number;
+      output_level_dbu?: number;
+    };
+    config?: {
+      layers?: unknown[];
+      hidden_size?: number;
+    };
+    weights?: number[];
+  };
+
+  const weights = Array.isArray(parsed.weights) ? parsed.weights : [];
+  const sample = weights.slice(0, 64).filter(n => typeof n === 'number' && Number.isFinite(n));
+  const avgAbs = sample.length > 0
+    ? sample.reduce((acc, v) => acc + Math.abs(v), 0) / sample.length
+    : 0.45;
+
+  const gainDb = typeof parsed.metadata?.gain === 'number' ? parsed.metadata.gain : 0;
+  const loudnessDb = typeof parsed.metadata?.loudness === 'number' ? parsed.metadata.loudness : -18;
+  const architecture = parsed.architecture || 'WaveNet';
+  const layers = Array.isArray(parsed.config?.layers)
+    ? parsed.config.layers.length
+    : typeof parsed.config?.hidden_size === 'number'
+      ? parsed.config.hidden_size
+      : 2;
+
+  const driveHint = Math.max(0.15, Math.min(0.95, 0.35 + avgAbs * 0.55 + Math.max(0, gainDb) * 0.02));
+  const brightHint = Math.max(0.2, Math.min(0.9, 0.5 + (sample[1] ?? 0) * 0.25));
+
+  return {
+    name: parsed.metadata?.name || fileName.replace(/\.nam$/i, ''),
+    architecture,
+    sampleRate: parsed.sample_rate || 48000,
+    gainDb,
+    loudnessDb,
+    layers,
+    driveHint,
+    brightHint,
+    rawWeightsSample: sample,
+  };
+}

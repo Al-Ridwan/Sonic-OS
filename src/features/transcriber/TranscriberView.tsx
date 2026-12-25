@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, MicOff, Download, Play, Square, Trash2, Sparkles } from 'lucide-react';
+import { Mic, MicOff, Download, Play, Square, Trash2, Sparkles, Upload } from 'lucide-react';
+import { transcribePolyphonicAudioBuffer } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playSingleNote } from '../../audio/synth';
@@ -68,6 +69,9 @@ export const TranscriberView: React.FC = () => {
   const [notes, setNotes] = useState<CapturedNote[]>([]);
   const [liveNote, setLiveNote] = useState<string>('—');
   const [err, setErr] = useState<string | null>(null);
+  const [polyBusy, setPolyBusy] = useState(false);
+  const [polyEngineLabel, setPolyEngineLabel] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
@@ -187,6 +191,40 @@ export const TranscriberView: React.FC = () => {
     );
   };
 
+  const handlePolyphonicFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErr(null);
+    setPolyBusy(true);
+    try {
+      const ab = await file.arrayBuffer();
+      const ctx = getAudioContext();
+      const decoded = await ctx.decodeAudioData(ab);
+      const res = await transcribePolyphonicAudioBuffer(decoded);
+      const converted: CapturedNote[] = res.notes.map((ev, i) => {
+        const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
+        const info = freqToNoteInfo(freq, a4Hz, false);
+        return {
+          id: Date.now() + i,
+          midi: ev.midi,
+          label: `${info.note}${info.octave}`,
+          timeSec: ev.timeSec,
+        };
+      });
+      setNotes(converted);
+      setPolyEngineLabel(
+        res.engine === 'onnx-basic-pitch'
+          ? `ONNX Basic Pitch (${converted.length} notes)`
+          : `Polyphonic HPS Worker (${converted.length} notes)`
+      );
+    } catch {
+      setErr('Could not decode audio file for polyphonic transcription. Try a WAV or MP3 file.');
+    } finally {
+      setPolyBusy(false);
+      e.target.value = '';
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -201,6 +239,21 @@ export const TranscriberView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*"
+            onChange={handlePolyphonicFile}
+            className="hidden"
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={polyBusy}
+            className="px-3.5 py-2 rounded-xl border border-fuchsia-400/60 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-xs font-semibold text-fuchsia-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {polyBusy ? 'Transcribing AI…' : 'Polyphonic Audio (AI)'}
+          </button>
           <button
             onClick={toggleListening}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer border ${
@@ -248,8 +301,15 @@ export const TranscriberView: React.FC = () => {
 
       {/* Captured Note Pills */}
       <div className="glass rounded-2xl p-4 space-y-2">
-        <div className="text-xs uppercase tracking-wider text-slate-400">
-          Captured Notes ({notes.length})
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs uppercase tracking-wider text-slate-400">
+            Captured Notes ({notes.length})
+          </div>
+          {polyEngineLabel && (
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-md border border-fuchsia-400/40 bg-fuchsia-500/10 text-fuchsia-200">
+              Engine: {polyEngineLabel}
+            </span>
+          )}
         </div>
         {notes.length === 0 ? (
           <div className="text-xs text-slate-500 py-4">

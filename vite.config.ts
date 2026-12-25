@@ -4,6 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  optimizeDeps: {
+    exclude: ['onnxruntime-web', '@huggingface/transformers', '@mediapipe/tasks-vision'],
+  },
+  worker: {
+    format: 'es',
+  },
   build: {
     rollupOptions: {
       output: {
@@ -11,6 +17,10 @@ export default defineConfig({
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) return 'react';
           if (id.includes('node_modules/lucide-react')) return 'lucide';
           if (id.includes('node_modules/@supabase')) return 'supabase';
+          if (id.includes('node_modules/onnxruntime-web')) return 'ai-onnx';
+          if (id.includes('node_modules/@huggingface/transformers')) return 'ai-transformers';
+          if (id.includes('node_modules/@mediapipe/tasks-vision')) return 'ai-vision';
+          if (id.includes('node_modules/tesseract.js')) return 'ai-ocr';
           if (id.includes('/src/theory/')) return 'theory';
           if (id.includes('/src/audio/')) return 'audio';
         },
@@ -28,6 +38,7 @@ export default defineConfig({
         skipWaiting: true,
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globIgnores: ['**/ai-*.js', '**/ort*.js', '**/transformers*.js', '**/*.wasm'],
       },
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',

@@ -9,7 +9,9 @@ import {
   Save,
   ArrowRight,
   Sliders,
+  Download,
 } from 'lucide-react';
+import { separateAudioBufferStems } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import { analyzeAudioBufferChords, type SongAnalysisResult } from '../../audio/songAnalyzer';
 import {
@@ -51,6 +53,11 @@ export const SlowdownerView: React.FC = () => {
   const [stemLevels, setStemLevels] = useState<StemLevels>(DEFAULT_STEM_LEVELS);
   const [soloStem, setSoloStem] = useState<StemId | null>(null);
   const stemMixerRef = useRef<StemMixerHandle | null>(null);
+
+  // Offline AI Worker 4-Stem Export state
+  const [aiStemsBusy, setAiStemsBusy] = useState(false);
+  const [aiStemUrls, setAiStemUrls] = useState<{ id: StemId; label: string; url: string }[]>([]);
+  const [aiStemEngine, setAiStemEngine] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -127,6 +134,60 @@ export const SlowdownerView: React.FC = () => {
       setAnalyzeError('Could not decode audio file for chord analysis. Try an MP3 or WAV track.');
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const encodeMonoWavUrl = (samples: Float32Array, sampleRate: number): string => {
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (off: number, s: string) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, numSamples * 2, true);
+    let offset = 44;
+    for (let i = 0; i < numSamples; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+  };
+
+  const handleAiSeparateStems = async () => {
+    if (!rawFile || aiStemsBusy) return;
+    setAiStemsBusy(true);
+    setAnalyzeError(null);
+    aiStemUrls.forEach(s => URL.revokeObjectURL(s.url));
+    setAiStemUrls([]);
+    try {
+      const ab = await rawFile.arrayBuffer();
+      const ctx = getAudioContext();
+      const decoded = await ctx.decodeAudioData(ab);
+      const res = await separateAudioBufferStems(decoded);
+      setAiStemEngine(res.engine === 'onnx-stems' ? 'ONNX Neural Stems' : 'Offline Spectral-Mask Worker');
+      setAiStemUrls([
+        { id: 'vocals', label: 'Vocals', url: encodeMonoWavUrl(res.vocals, res.sampleRate) },
+        { id: 'bass', label: 'Bass', url: encodeMonoWavUrl(res.bass, res.sampleRate) },
+        { id: 'drums', label: 'Drums', url: encodeMonoWavUrl(res.drums, res.sampleRate) },
+        { id: 'instruments', label: 'Instruments', url: encodeMonoWavUrl(res.instruments, res.sampleRate) },
+      ]);
+    } catch {
+      setAnalyzeError('Could not run offline AI stem separation on this audio file.');
+    } finally {
+      setAiStemsBusy(false);
     }
   };
 
@@ -207,6 +268,15 @@ export const SlowdownerView: React.FC = () => {
             {analyzing ? 'Analyzing FFT...' : 'Analyze Song Chords (Offline)'}
           </button>
 
+          <button
+            onClick={handleAiSeparateStems}
+            disabled={!rawFile || aiStemsBusy}
+            className="px-4 py-2 rounded-xl border border-emerald-400/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <Sliders className="w-4 h-4" />
+            {aiStemsBusy ? 'Separating Stems…' : 'AI Separate 4 Stems (WAV)'}
+          </button>
+
           <input
             ref={fileRef}
             type="file"
@@ -220,6 +290,34 @@ export const SlowdownerView: React.FC = () => {
       {analyzeError && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
           {analyzeError}
+        </div>
+      )}
+
+      {aiStemUrls.length > 0 && (
+        <div className="glass rounded-2xl p-4 space-y-3 border border-emerald-500/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+              Separated Offline Stems ({aiStemEngine})
+            </div>
+            <span className="text-[10px] font-mono text-slate-400">Preview or download isolated WAV stems</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {aiStemUrls.map(stem => (
+              <div key={stem.id} className="rounded-xl border border-slate-800 bg-[#070c18] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">{stem.label}</span>
+                  <a
+                    href={stem.url}
+                    download={`${(fileName || 'track').replace(/\.[^.]+$/, '')}-${stem.id}.wav`}
+                    className="text-[11px] text-emerald-300 hover:text-emerald-200 flex items-center gap-1"
+                  >
+                    <Download className="w-3 h-3" /> WAV
+                  </a>
+                </div>
+                <audio controls src={stem.url} className="w-full h-8" />
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

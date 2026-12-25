@@ -69,6 +69,7 @@ export type AppTab =
   | 'bandsync'
   | 'telemetry'
   | 'ailabs'
+  | 'aicoach'
   | 'drummachine'
   | 'profile'
   | 'synthfx'

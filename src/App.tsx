@@ -120,6 +120,9 @@ const TelemetryGrooveView = lazy(() =>
 const AiLabsView = lazy(() =>
   import('./features/ailabs/AiLabsView').then(m => ({ default: m.AiLabsView }))
 );
+const AiCoachView = lazy(() =>
+  import('./features/aicoach/AiCoachView').then(m => ({ default: m.AiCoachView }))
+);
 const DrumMachineView = lazy(() =>
   import('./features/drummachine/DrumMachineView').then(m => ({ default: m.DrumMachineView }))
 );
@@ -218,6 +221,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
       { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
+      { id: 'aicoach', label: 'AI Coach & Songwriter', short: 'Coach', icon: Sparkles, section: 'Studio Lab' },
       { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform, section: 'Studio Lab' },
       { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music, section: 'Studio Lab' },
       { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc, section: 'Studio Lab' },
@@ -281,6 +285,8 @@ const renderModuleView = (tab: AppTab) => {
       return <TelemetryGrooveView />;
     case 'ailabs':
       return <AiLabsView />;
+    case 'aicoach':
+      return <AiCoachView />;
     case 'drummachine':
       return <DrumMachineView />;
     case 'profile':
