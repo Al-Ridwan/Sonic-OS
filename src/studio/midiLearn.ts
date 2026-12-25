@@ -1,3 +1,5 @@
+import { applyLearnedValue } from './midiLearnDom';
+
 export interface MidiLearnMapping {
   controlId: string;
   cc: number;
@@ -83,7 +85,7 @@ export function handleMidiCc(cc: number, value: number, channel: number): void {
       const scaled = m.min + (value / 127) * (m.max - m.min);
       valueListeners.forEach(fn => fn(m.controlId, scaled));
       if (typeof document !== 'undefined') {
-        void import('./midiLearnDom').then(mod => mod.applyLearnedValue(m.controlId, scaled));
+        applyLearnedValue(m.controlId, scaled);
       }
     });
 }

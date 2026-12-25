@@ -32,15 +32,28 @@ export async function createHandTracker(): Promise<HandTrackerSession> {
   const fileset = await vision.FilesetResolver.forVisionTasks(
     'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm'
   );
-  const landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-    baseOptions: {
-      modelAssetPath:
-        'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-      delegate: 'GPU',
-    },
-    runningMode: 'VIDEO',
-    numHands: 2,
-  });
+  let landmarker: Awaited<ReturnType<typeof vision.HandLandmarker.createFromOptions>>;
+  try {
+    landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath:
+          'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        delegate: 'GPU',
+      },
+      runningMode: 'VIDEO',
+      numHands: 2,
+    });
+  } catch {
+    landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath:
+          'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        delegate: 'CPU',
+      },
+      runningMode: 'VIDEO',
+      numHands: 2,
+    });
+  }
 
   return {
     detectAndDraw(video: HTMLVideoElement, overlay: HTMLCanvasElement, nowMs: number): HandPostureMetrics {
@@ -154,7 +167,8 @@ export function formatOcrToSongbook(rawText: string): string {
       if (tokens.length > 0 && chordMatches.length / tokens.length >= 0.6) {
         return tokens.map(t => (chordMatches.includes(t) ? `[${t}]` : t)).join(' ');
       }
-      return line.replace(CHORD_TOKEN_RE, m => (m.length >= 2 || /^[A-G]$/.test(m) ? `[${m}]` : m));
+      // On prose/lyric lines, only bracket explicit multi-char chords (e.g. Am7, F#m, Cmaj7), never single English words like "A"
+      return line.replace(CHORD_TOKEN_RE, m => (m.length >= 2 ? `[${m}]` : m));
     })
     .join('\n');
 }

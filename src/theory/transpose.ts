@@ -150,12 +150,25 @@ export function detectKeyFromChords(chords: ParsedChordToken[]): DetectedKey | n
     let minScore = 0;
     chords.forEach((c, idx) => {
       const rel = mod12(c.rootPc - root);
-      const isMinQ = c.qualityId.startsWith('m') && !c.qualityId.startsWith('maj');
-      const bonus = idx === 0 ? 1.5 : 1;
-      if (MAJOR_SCALE_OFFSETS.has(rel)) majScore += bonus;
-      if (rel === 0 && !isMinQ) majScore += 1.5;
-      if (MINOR_SCALE_OFFSETS.has(rel)) minScore += bonus;
-      if (rel === 0 && isMinQ) minScore += 1.5;
+      const isMinQ =
+        c.qualityId === 'Minor' ||
+        (c.qualityId.startsWith('m') && !c.qualityId.startsWith('maj'));
+      const isFirstOrLast = idx === 0 || idx === chords.length - 1;
+      if (MAJOR_SCALE_OFFSETS.has(rel)) {
+        majScore += 1;
+        // Diatonic chord quality alignment in Major (I/IV/V major, ii/iii/vi minor)
+        if ((rel === 0 || rel === 5 || rel === 7) && !isMinQ) majScore += 0.6;
+        if ((rel === 2 || rel === 4 || rel === 9) && isMinQ) majScore += 0.6;
+      }
+      if (rel === 0 && !isMinQ) majScore += idx === 0 ? 2.5 : isFirstOrLast ? 1.5 : 1.0;
+
+      if (MINOR_SCALE_OFFSETS.has(rel)) {
+        minScore += 1;
+        // Diatonic chord quality alignment in Natural Minor (i/iv/v minor, bIII/bVI/bVII major)
+        if ((rel === 0 || rel === 5 || rel === 7) && isMinQ) minScore += 0.6;
+        if ((rel === 3 || rel === 8 || rel === 10) && !isMinQ) minScore += 0.6;
+      }
+      if (rel === 0 && isMinQ) minScore += idx === 0 ? 2.5 : isFirstOrLast ? 1.5 : 1.0;
     });
     if (majScore > best.score) best = { rootPc: root, mode: 'Major', score: majScore };
     if (minScore > best.score) best = { rootPc: root, mode: 'Minor', score: minScore };

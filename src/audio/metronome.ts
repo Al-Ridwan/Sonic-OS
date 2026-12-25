@@ -72,6 +72,10 @@ export class MetronomeEngine {
     if (!this.running) return;
     const ctx = getAudioContext();
     const lookaheadSec = 0.1;
+    // Prevent machine-gun burst of clicks after tab backgrounding/throttling
+    if (this.nextNoteTime < ctx.currentTime - 0.15) {
+      this.nextNoteTime = ctx.currentTime + 0.03;
+    }
     while (this.nextNoteTime < ctx.currentTime + lookaheadSec) {
       const totalSteps = this.beatsPerBar * this.subdivision;
       const isBarStart = this.currentStep === 0;

@@ -45,6 +45,7 @@ import { ExportDock } from './components/ExportDock';
 import { OnboardingTour } from './components/OnboardingTour';
 import { MidiLearnHost } from './components/MidiLearnHost';
 import { SYNC_APPLIED_EVENT } from './sync/refresh';
+import { decodeSharePayload, loadSnapshots, recallSnapshot, type StudioSnapshot } from './studio/snapshots';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all studio modules for fast initial load + offline PWA precaching
@@ -221,13 +222,21 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
       { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
-      { id: 'aicoach', label: 'AI Coach & Songwriter', short: 'Coach', icon: Sparkles, section: 'Studio Lab' },
-      { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform, section: 'Studio Lab' },
-      { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music, section: 'Studio Lab' },
-      { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc, section: 'Studio Lab' },
-      { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive, section: 'Studio Lab' },
-      { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders, section: 'Studio Lab' },
-      { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound, section: 'Studio Lab' },
+    ],
+  },
+  {
+    id: 'studiolab',
+    title: 'Studio Lab & AI',
+    shortTitle: 'Lab',
+    icon: Sparkles,
+    items: [
+      { id: 'aicoach', label: 'AI Coach & Songwriter', short: 'Coach', icon: Sparkles },
+      { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform },
+      { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music },
+      { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc },
+      { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive },
+      { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders },
+      { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound },
     ],
   },
 ];
@@ -352,16 +361,21 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     const raw = window.location.hash.split('share=')[1];
     if (!raw) return;
+    // Strip ?share=... immediately so reloading never loops
+    const cleanHash = window.location.hash.split('?')[0] || '#/home';
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${cleanHash}`);
     const ok = window.confirm('Restore the shared studio snapshot from this link?');
     if (!ok) return;
-    void import('./studio/snapshots').then(({ decodeSharePayload, recallSnapshot, loadSnapshots }) => {
-      const payload = decodeSharePayload<{ snapshot?: import('./studio/snapshots').StudioSnapshot }>(raw);
-      if (!payload?.snapshot) return;
+    const payload = decodeSharePayload<{ snapshot?: StudioSnapshot }>(raw);
+    if (!payload?.snapshot) return;
+    try {
       const existing = loadSnapshots().filter(s => s.id !== payload.snapshot!.id);
       localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([payload.snapshot, ...existing]));
-      recallSnapshot(payload.snapshot.id);
-      window.location.reload();
-    });
+    } catch {
+      // ignore quota overflow
+    }
+    recallSnapshot(payload.snapshot.id);
+    window.location.reload();
   }, []);
 
   // Global Hands-Free Stage Hotkeys (Alt+M Metronome, Alt+D Drone, Alt+S Split Workbench)
@@ -653,38 +667,46 @@ const AppShell: React.FC = () => {
 
         <div className={splitTab ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 items-start' : ''}>
           <div className="min-w-0">
-            <ModuleErrorBoundary resetKey={activeTab}>
-              <Suspense fallback={<ModuleFallback />}>
-                {/* Persistent Audio-Active Modules (stay mounted once opened so switching tabs never kills audio/state) */}
-                {visitedPersistent.has('looper') && (
-                  <div className={activeTab === 'looper' ? 'block' : 'hidden'}>
+            {/* Each Persistent Audio-Active Module has its own isolated ErrorBoundary */}
+            <Suspense fallback={<ModuleFallback />}>
+              {visitedPersistent.has('looper') && (
+                <div className={activeTab === 'looper' ? 'block' : 'hidden'}>
+                  <ModuleErrorBoundary resetKey="looper">
                     <LooperView />
-                  </div>
-                )}
-                {visitedPersistent.has('slowdowner') && (
-                  <div className={activeTab === 'slowdowner' ? 'block' : 'hidden'}>
+                  </ModuleErrorBoundary>
+                </div>
+              )}
+              {visitedPersistent.has('slowdowner') && (
+                <div className={activeTab === 'slowdowner' ? 'block' : 'hidden'}>
+                  <ModuleErrorBoundary resetKey="slowdowner">
                     <SlowdownerView />
-                  </div>
-                )}
-                {visitedPersistent.has('songwriter') && (
-                  <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
+                  </ModuleErrorBoundary>
+                </div>
+              )}
+              {visitedPersistent.has('songwriter') && (
+                <div className={activeTab === 'songwriter' ? 'block' : 'hidden'}>
+                  <ModuleErrorBoundary resetKey="songwriter">
                     <SongwriterView />
-                  </div>
-                )}
-                {visitedPersistent.has('drummachine') && (
-                  <div className={activeTab === 'drummachine' ? 'block' : 'hidden'}>
+                  </ModuleErrorBoundary>
+                </div>
+              )}
+              {visitedPersistent.has('drummachine') && (
+                <div className={activeTab === 'drummachine' ? 'block' : 'hidden'}>
+                  <ModuleErrorBoundary resetKey="drummachine">
                     <DrumMachineView />
-                  </div>
-                )}
+                  </ModuleErrorBoundary>
+                </div>
+              )}
 
-                {/* Standard On-Demand Modules */}
-                {!PERSISTENT_AUDIO_TABS.includes(activeTab) && (
+              {/* Standard On-Demand Modules */}
+              {!PERSISTENT_AUDIO_TABS.includes(activeTab) && (
+                <ModuleErrorBoundary resetKey={activeTab}>
                   <div key={`${activeTab}-${syncEpoch}`} className="panel-enter">
                     {renderModuleView(activeTab)}
                   </div>
-                )}
-              </Suspense>
-            </ModuleErrorBoundary>
+                </ModuleErrorBoundary>
+              )}
+            </Suspense>
           </div>
 
           {/* Secondary Dual-Pane Workbench Slot (Desktop / Wide Tablet) */}
@@ -699,7 +721,9 @@ const AppShell: React.FC = () => {
                     onChange={e => setSplitTab(e.target.value as AppTab)}
                     className="bg-[#060912] border border-cyan-500/35 rounded-lg px-2 py-1 text-xs text-white outline-none"
                   >
-                    {ALL_NAV_ITEMS.filter(i => i.id !== activeTab).map(i => (
+                    {ALL_NAV_ITEMS.filter(
+                      i => i.id !== activeTab && !PERSISTENT_AUDIO_TABS.includes(i.id)
+                    ).map(i => (
                       <option key={i.id} value={i.id}>
                         {i.label}
                       </option>

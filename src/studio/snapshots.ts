@@ -34,8 +34,14 @@ export function loadSnapshots(): StudioSnapshot[] {
   }
 }
 
+const ALLOWED_SNAPSHOT_KEYS = new Set<string>(SNAPSHOT_STORAGE_KEYS);
+
 function persistSnapshots(list: StudioSnapshot[]): void {
-  localStorage.setItem(SNAP_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(SNAP_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota overflow
+  }
 }
 
 export function captureSnapshot(name: string): StudioSnapshot {
@@ -63,8 +69,13 @@ export function recallSnapshot(id: string): StudioSnapshot | null {
   const snap = loadSnapshots().find(s => s.id === id);
   if (!snap) return null;
   Object.entries(snap.local).forEach(([key, value]) => {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    if (!ALLOWED_SNAPSHOT_KEYS.has(key)) return;
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch {
+      // ignore storage errors
+    }
   });
   setMixerState(snap.mixer);
   saveSubtractiveParams(snap.subtractive);

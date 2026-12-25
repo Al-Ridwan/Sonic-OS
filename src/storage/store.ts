@@ -234,12 +234,24 @@ const AUX_STORAGE_KEYS = [
   'sonic-os-kalimba-mastery-v1',
   'sonic-os-kalimba-saved-tabs-v1',
   'sonic-os-practice-streak-v1',
+  'sonic-os-custom-beats-v1',
+  'sonic-os-theme-v1',
+  'sonic-os-sysex-patches-v1',
+  'sonic-os-timing-telemetry-v1',
+  'sonic-os-studio-mixer-v1',
+  'sonic-os-subtractive-v1',
+  'sonic-os-midi-learn-v1',
+  'sonic-os-beat-grid-v1',
 ] as const;
 
 export const STREAK_STORAGE_KEY = 'sonic-os-practice-streak-v1';
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 export function loadPracticeStreak(): PracticeStreak {

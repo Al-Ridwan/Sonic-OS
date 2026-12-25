@@ -27,7 +27,11 @@ export function loadBeatGrid(): BeatGridPattern {
 }
 
 export function saveBeatGrid(pattern: BeatGridPattern): void {
-  localStorage.setItem(GRID_KEY, JSON.stringify(pattern));
+  try {
+    localStorage.setItem(GRID_KEY, JSON.stringify(pattern));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function toggleGridStep(pattern: BeatGridPattern, index: number): BeatGridPattern {

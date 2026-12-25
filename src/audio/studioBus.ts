@@ -179,9 +179,14 @@ function buildGraph(ctx: AudioContext): BusGraph {
     const gain = ctx.createGain();
     input.connect(panner).connect(gain);
     gain.connect(dry);
-    gain.connect(reverbSend);
-    gain.connect(delaySend);
-    gain.connect(chorusSend);
+    // Keep metronome clicks completely dry; route melodic/ambient channels to global FX sends
+    if (id !== 'metronome') {
+      gain.connect(reverbSend);
+      if (id !== 'drums') {
+        gain.connect(delaySend);
+        gain.connect(chorusSend);
+      }
+    }
     channels[id] = { input, panner, gain };
   });
 
@@ -218,6 +223,14 @@ function buildGraph(ctx: AudioContext): BusGraph {
 
 function ensureGraph(ctx: AudioContext): BusGraph {
   if (graph && graph.ctx === ctx) return graph;
+  if (graph) {
+    try {
+      graph.chorusLfo.stop();
+      graph.limiter.disconnect();
+    } catch {
+      // ignore teardown errors on stale context
+    }
+  }
   graph = buildGraph(ctx);
   return graph;
 }

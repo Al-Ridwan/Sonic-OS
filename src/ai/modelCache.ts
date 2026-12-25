@@ -78,11 +78,9 @@ export async function cacheLocalModelFile(
 ): Promise<CachedModelRecord> {
   const kind = kindOverride ?? inferPackKind(file.name);
   const cacheKey = `/local-models/${encodeURIComponent(file.name)}`;
-  const buf = await file.arrayBuffer();
-
   if (typeof caches !== 'undefined') {
     const cache = await caches.open(AI_PACK_CACHE_NAME);
-    const resp = new Response(buf, {
+    const resp = new Response(file, {
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
         'X-Sonic-Model-Kind': kind,

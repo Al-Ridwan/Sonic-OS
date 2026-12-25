@@ -56,9 +56,13 @@ export const FxRackView: React.FC = () => {
 
   const streamRef = useRef<MediaStream | null>(null);
   const nodesRef = useRef<{
+    src: MediaStreamAudioSourceNode;
+    comp: DynamicsCompressorNode;
     shaper: WaveShaperNode;
+    chorusLfo: OscillatorNode;
     chorusDepth: GainNode;
     delayNode: DelayNode;
+    delayFb: GainNode;
     delayWet: GainNode;
     convolver: ConvolverNode;
     reverbWet: GainNode;
@@ -70,10 +74,20 @@ export const FxRackView: React.FC = () => {
   const stopRack = () => {
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
-    try {
-      nodesRef.current?.output.disconnect();
-    } catch {
-      // ignore
+    const n = nodesRef.current;
+    if (n) {
+      try { n.chorusLfo.stop(); } catch { /* ignore */ }
+      try { n.src.disconnect(); } catch { /* ignore */ }
+      try { n.comp.disconnect(); } catch { /* ignore */ }
+      try { n.shaper.disconnect(); } catch { /* ignore */ }
+      try { n.chorusDepth.disconnect(); } catch { /* ignore */ }
+      try { n.delayNode.disconnect(); } catch { /* ignore */ }
+      try { n.delayFb.disconnect(); } catch { /* ignore */ }
+      try { n.delayWet.disconnect(); } catch { /* ignore */ }
+      try { n.convolver.disconnect(); } catch { /* ignore */ }
+      try { n.reverbWet.disconnect(); } catch { /* ignore */ }
+      try { n.panner.disconnect(); } catch { /* ignore */ }
+      try { n.output.disconnect(); } catch { /* ignore */ }
     }
     nodesRef.current = null;
     setLive(false);
@@ -145,9 +159,13 @@ export const FxRackView: React.FC = () => {
       panner.connect(output).connect(getChannelInput('other', ctx));
 
       nodesRef.current = {
+        src,
+        comp,
         shaper,
+        chorusLfo,
         chorusDepth,
         delayNode,
+        delayFb,
         delayWet,
         convolver,
         reverbWet,

@@ -41,24 +41,47 @@ export const ReactiveStudioBackdrop: React.FC = () => {
       vy: 0.00018 + (i % 4) * 0.00009,
     }));
 
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    let theme = 'cyber';
+    let rgb1 = '0, 240, 255';
+    let rgb2 = '208, 120, 255';
+    let bg = '#060912';
+
+    const readThemeColors = () => {
+      theme = document.documentElement.getAttribute('data-theme') || 'cyber';
+      const style = getComputedStyle(document.documentElement);
+      rgb1 = style.getPropertyValue('--sonic-accent-rgb').trim() || '0, 240, 255';
+      rgb2 = style.getPropertyValue('--sonic-accent2-rgb').trim() || '208, 120, 255';
+      bg = style.getPropertyValue('--sonic-bg').trim() || '#060912';
+      if (theme === 'oled') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      }
+    };
+    readThemeColors();
+
+    const observer = new MutationObserver(() => {
+      readThemeColors();
+      if (!raf && theme !== 'oled' && !reducedMotion && !document.hidden) {
+        raf = requestAnimationFrame(render);
+      }
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
     const render = () => {
-      t += 0.012;
-      pulseRef.current *= 0.92;
+      raf = 0;
+      if (document.hidden) return;
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const theme = document.documentElement.getAttribute('data-theme') || 'cyber';
 
       if (theme === 'oled') {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
-        raf = requestAnimationFrame(render);
         return;
       }
 
-      const style = getComputedStyle(document.documentElement);
-      const rgb1 = style.getPropertyValue('--sonic-accent-rgb').trim() || '0, 240, 255';
-      const rgb2 = style.getPropertyValue('--sonic-accent2-rgb').trim() || '208, 120, 255';
-      const bg = style.getPropertyValue('--sonic-bg').trim() || '#060912';
+      t += 0.012;
+      pulseRef.current *= 0.92;
 
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
@@ -111,12 +134,23 @@ export const ReactiveStudioBackdrop: React.FC = () => {
         ctx.fill();
       }
 
-      raf = requestAnimationFrame(render);
+      if (!reducedMotion) {
+        raf = requestAnimationFrame(render);
+      }
     };
+
+    const onVis = () => {
+      if (!document.hidden && !raf && theme !== 'oled' && !reducedMotion) {
+        raf = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
 
     raf = requestAnimationFrame(render);
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('resize', resize);
     };
   }, []);

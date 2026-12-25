@@ -83,21 +83,27 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
               ctx.fillStyle = '#00ff9d';
               ctx.fillRect(x, py - 2, bw, 2);
             }
-            onPeakHz?.(peakBinHz);
+            const now = performance.now();
+            if (now - lastPeakEmit > 100) {
+              lastPeakEmit = now;
+              onPeakHz?.(peakBinHz);
+            }
           } else {
-            // Idle baseline bars
+            // Idle baseline bars (drawn once, no 60fps loop when inactive)
             for (let b = 0; b < bars; b++) {
               const x = b * (w / bars) + 1.5;
               const bw = Math.max(2, w / bars - 3);
               ctx.fillStyle = 'rgba(0, 240, 255, 0.16)';
               ctx.fillRect(x, h - 4, bw, 4);
             }
+            return;
           }
         }
       }
       rafId = requestAnimationFrame(draw);
     };
 
+    let lastPeakEmit = 0;
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
   }, [analyser, sampleRate, active, onPeakHz]);

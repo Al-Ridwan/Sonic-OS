@@ -190,14 +190,19 @@ async function pushDirtyDocuments(): Promise<void> {
       if (!entry.dirty) continue;
       const payload = readLocalPayload(doc.key);
       if (payload === null) continue;
+      const pushedUpdatedAt = entry.updatedAt || Date.now();
       const remoteUpdatedAt = await upsertProject(
         currentUser.id,
         doc.type,
         doc.localId,
         payload,
-        entry.updatedAt || Date.now()
+        pushedUpdatedAt
       );
-      markDocSynced(doc.key, entry.updatedAt || remoteUpdatedAt, remoteUpdatedAt);
+      // Only mark clean if no newer local write occurred while the request was in flight
+      const latestEntry = getDocMeta(loadSyncMeta(), doc.key);
+      if (latestEntry.updatedAt <= pushedUpdatedAt) {
+        markDocSynced(doc.key, pushedUpdatedAt, remoteUpdatedAt);
+      }
     }
     lastSyncedAt = Date.now();
   } catch (err) {
@@ -208,11 +213,12 @@ async function pushDirtyDocuments(): Promise<void> {
   }
 }
 
-async function pullRemoteDocuments(): Promise<void> {
-  if (!canSync() || !currentUser) return;
+async function pullRemoteDocuments(): Promise<boolean> {
+  if (!canSync() || !currentUser) return false;
   syncing = true;
   lastError = null;
   emitStatus();
+  let changed = false;
   try {
     const remoteRows = await fetchRemoteProjects(currentUser.id);
     const remoteByKey = new Map(
@@ -257,6 +263,7 @@ async function pullRemoteDocuments(): Promise<void> {
 
       if (winner.source === 'remote' && !payloadsEqual(localPayload, remote.payload)) {
         writeLocalPayload(doc.key, remote.payload);
+        changed = true;
       }
       markDocSynced(
         doc.key,
@@ -271,6 +278,7 @@ async function pullRemoteDocuments(): Promise<void> {
     syncing = false;
     emitStatus();
   }
+  return changed;
 }
 
 export async function migrateLocalDataOnFirstSignIn(): Promise<void> {
@@ -352,9 +360,11 @@ async function handleSession(session: Session | null): Promise<void> {
   }
 
   await ensureProfile(currentUser);
-  channel = subscribeUserChannel(currentUser.id, () => {
-    void pullRemoteDocuments().then(() => {
-      emitSyncApplied();
+  channel = subscribeUserChannel(currentUser.id, sourceDeviceId => {
+    // Ignore realtime self-echo from this device so active views never remount on local saves
+    if (sourceDeviceId && sourceDeviceId === getDeviceId()) return;
+    void pullRemoteDocuments().then(changed => {
+      if (changed) emitSyncApplied();
     });
   });
   await syncNow();
@@ -379,6 +389,11 @@ export async function signOutCloud(): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
+  try {
+    localStorage.removeItem('sonic-os-sync-meta-v1');
+  } catch {
+    // ignore
+  }
 }
 
 export function startSyncEngine(): void {
@@ -393,8 +408,7 @@ export function startSyncEngine(): void {
   window.addEventListener('offline', () => emitStatus());
   window.addEventListener('storage', event => {
     if (event.key && isSyncKey(event.key) && !applyingRemote) {
-      markDocDirty(event.key);
-      schedulePush();
+      emitSyncApplied();
     }
   });
 
@@ -404,7 +418,7 @@ export function startSyncEngine(): void {
     return;
   }
 
-  void supabase.auth.getSession().then(({ data }) => handleSession(data.session));
+  // supabase-js v2 emits INITIAL_SESSION immediately via onAuthStateChange
   supabase.auth.onAuthStateChange((_event, session) => {
     void handleSession(session);
   });

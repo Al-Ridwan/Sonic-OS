@@ -44,9 +44,9 @@ function drumGridToMidi(grid: DrumGrid): MidiChordEvent[] {
   const events: MidiChordEvent[] = [];
   for (let step = 0; step < 16; step++) {
     const notes = DRUM_PADS.filter(pad => (grid[pad.id]?.[step] ?? 0) > 0).map(pad => DRUM_MIDI[pad.id]);
-    events.push({ midiNotes: notes.length ? notes : [], beats: 0.25 });
+    events.push({ midiNotes: notes, beats: 0.25 });
   }
-  return events.filter(ev => ev.midiNotes.length > 0);
+  return events.some(ev => ev.midiNotes.length > 0) ? events : [];
 }
 
 function chordsToMidi(symbols: string[]): MidiChordEvent[] {

@@ -256,3 +256,29 @@ input[type="range"]::-moz-range-thumb {
 ::-webkit-scrollbar { height: 6px; width: 6px; }
 ::-webkit-scrollbar-track { background: var(--sonic-bg); }
 ::-webkit-scrollbar-thumb { background: rgba(var(--sonic-accent-rgb), 0.3); border-radius: 999px; }
+
+/* Accessible focus ring for range inputs */
+input[type='range']:focus-visible {
+  outline: 2px solid rgba(0, 240, 255, 0.85);
+  outline-offset: 2px;
+}
+
+/* Clean light-mode printing for Songbook & Chord Book */
+@media print {
+  aside,
+  nav,
+  header,
+  .fixed,
+  button {
+    display: none !important;
+  }
+  body,
+  main,
+  .glass,
+  .glass-subtle {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #cccccc !important;
+    box-shadow: none !important;
+  }
+}

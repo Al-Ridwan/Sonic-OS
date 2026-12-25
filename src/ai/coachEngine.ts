@@ -767,6 +767,7 @@ export async function draftLyricsWithNeuralCoach(
 // --- Opt-In Offline Micro-LLM Worker Client ---
 
 let coachWorker: Worker | null = null;
+let coachReqSeq = 0;
 const coachPending = new Map<
   string,
   {
@@ -776,11 +777,24 @@ const coachPending = new Map<
   }
 >();
 
+function rejectAllCoachPending(reason: string): void {
+  coachPending.forEach(entry => entry.reject(new Error(reason)));
+  coachPending.clear();
+}
+
 function getCoachWorker(): Worker {
   if (!coachWorker) {
     coachWorker = new Worker(new URL('./llmCoach.worker.ts', import.meta.url), {
       type: 'module',
     });
+    coachWorker.onerror = e => {
+      rejectAllCoachPending(e.message || 'Offline AI worker crashed (possibly out of memory)');
+      coachWorker?.terminate();
+      coachWorker = null;
+    };
+    coachWorker.onmessageerror = () => {
+      rejectAllCoachPending('Offline AI worker message serialization error');
+    };
     coachWorker.onmessage = (e: MessageEvent<Record<string, unknown>>) => {
       const id = String(e.data.id || '');
       const entry = coachPending.get(id);
@@ -808,7 +822,7 @@ export async function loadNeuralCoachModel(
   modelId = DEFAULT_NEURAL_COACH_MODEL,
   onProgress?: (p: { status: string; progress?: number; file?: string }) => void
 ): Promise<{ device: string; modelId: string }> {
-  const id = `load-${Date.now()}`;
+  const id = `load-${++coachReqSeq}-${Date.now()}`;
   const worker = getCoachWorker();
   const res = await new Promise<Record<string, unknown>>((resolve, reject) => {
     coachPending.set(id, { resolve, reject, onProgress });
@@ -825,7 +839,7 @@ export async function askNeuralCoach(
   telemetry: StudioTelemetrySummary,
   activeChords: string[]
 ): Promise<string> {
-  const id = `gen-${Date.now()}`;
+  const id = `gen-${++coachReqSeq}-${Date.now()}`;
   const worker = getCoachWorker();
   const systemPrompt = [
     'You are SONIC.OS Offline Music Coach and Songwriter. Be concise, practical, and musical.',
@@ -851,9 +865,13 @@ export async function askNeuralCoach(
 
 export async function unloadNeuralCoachModel(): Promise<void> {
   if (!coachWorker) return;
-  const id = `unload-${Date.now()}`;
+  const id = `unload-${++coachReqSeq}-${Date.now()}`;
   await new Promise<void>(resolve => {
     coachPending.set(id, { resolve: () => resolve(), reject: () => resolve() });
     coachWorker?.postMessage({ id, type: 'unload' });
   });
+  // Terminate worker to genuinely reclaim WASM linear memory on mobile/iOS Safari
+  coachWorker.terminate();
+  coachWorker = null;
+  coachPending.clear();
 }

@@ -39,6 +39,25 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
         globIgnores: ['**/ai-*.js', '**/ort*.js', '**/transformers*.js', '**/*.wasm'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/(ai-|ort|transformers).*\.(js|wasm)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sonic-os-ai-runtimes-v1',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 60 },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/(cdn\.jsdelivr\.net|storage\.googleapis\.com|huggingface\.co)\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sonic-os-ai-models-cdn-v1',
+              cacheableResponse: { statuses: [0, 200] },
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 60 },
+            },
+          },
+        ],
       },
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',

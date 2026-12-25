@@ -97,10 +97,20 @@ export const SlowdownerView: React.FC = () => {
   }, [audioUrl]);
 
   useEffect(() => {
+    return () => {
+      aiStemUrls.forEach(s => URL.revokeObjectURL(s.url));
+    };
+  }, [aiStemUrls]);
+
+  useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = speed;
-      const el = audioRef.current as HTMLAudioElement & { preservesPitch?: boolean };
+      const el = audioRef.current as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
       el.preservesPitch = true;
+      el.webkitPreservesPitch = true;
     }
   }, [speed, audioUrl]);
 
@@ -108,6 +118,9 @@ export const SlowdownerView: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (audioUrl) URL.revokeObjectURL(audioUrl);
+    aiStemUrls.forEach(s => URL.revokeObjectURL(s.url));
+    setAiStemUrls([]);
+    setAiStemEngine(null);
     const url = URL.createObjectURL(file);
     setAudioUrl(url);
     setFileName(file.name);
@@ -200,8 +213,9 @@ export const SlowdownerView: React.FC = () => {
       setPlaying(false);
     } else {
       getAudioContext().resume().catch(() => {});
-      el.play().catch(() => {});
-      setPlaying(true);
+      el.play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false));
     }
   };
 

@@ -12,6 +12,13 @@ export const SYNC_DOCUMENTS: SyncDocumentDef[] = [
   { key: 'sonic-os-theme-v1', type: 'theme', localId: 'main' },
   { key: 'sonic-os-sysex-patches-v1', type: 'sysex_patch', localId: 'library' },
   { key: 'sonic-os-timing-telemetry-v1', type: 'telemetry', localId: 'main' },
+  { key: 'sonic-os-studio-mixer-v1', type: 'fx_preset', localId: 'mixer' },
+  { key: 'sonic-os-subtractive-v1', type: 'fx_preset', localId: 'subtractive' },
+  { key: 'sonic-os-midi-learn-v1', type: 'studio_lab', localId: 'midi_learn' },
+  { key: 'sonic-os-beat-grid-v1', type: 'studio_lab', localId: 'beat_grid' },
+  { key: 'sonic-os-live-progression-v1', type: 'studio_lab', localId: 'live_progression' },
+  { key: 'sonic-os-live-drum-grid-v1', type: 'studio_lab', localId: 'live_drum_grid' },
+  { key: 'sonic-os-live-songwriter-v1', type: 'studio_lab', localId: 'live_songwriter' },
 ];
 
 export const SYNC_META_KEY = 'sonic-os-sync-meta-v1';

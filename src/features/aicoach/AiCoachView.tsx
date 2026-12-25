@@ -126,6 +126,7 @@ export const AiCoachView: React.FC = () => {
       };
     });
     localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+    window.dispatchEvent(new CustomEvent('sonic-os-songwriter-updated'));
     setStatusBanner(`Sent ${bars.length} composed bars (${activeChords.join(' – ')}) to Songwriter & MIDI.`);
     setActiveTab('songwriter');
   };
@@ -251,7 +252,7 @@ export const AiCoachView: React.FC = () => {
             Offline AI Practice Coach &amp; Songwriter
           </h1>
           <p className="text-xs text-slate-400">
-            Zero-bloat 2-tier offline AI: instant 0 MB telemetry + music-theory coach, plus opt-in ~105 MB quantized SmolLM2 Neural Pack
+            Zero-bloat 2-tier offline AI: instant 0 MB telemetry + music-theory coach, plus opt-in quantized Qwen 2.5 0.5B / SmolLM2 Neural Packs
           </p>
         </div>
 

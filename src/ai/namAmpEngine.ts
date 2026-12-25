@@ -21,8 +21,8 @@ class SonicNamProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.bias = 0.08;
-    this.z1 = 0;
-    this.z2 = 0;
+    this.z1 = [0, 0];
+    this.z2 = [0, 0];
     this.weights = [0.6, -0.25, 0.12, 0.05];
     this.port.onmessage = (e) => {
       const msg = e.data || {};
@@ -49,11 +49,11 @@ class SonicNamProcessor extends AudioWorkletProcessor {
       const inCh = input[Math.min(ch, input.length - 1)];
       const outCh = output[ch];
       if (!inCh || !outCh) continue;
-      let z1 = this.z1;
-      let z2 = this.z2;
+      let z1 = this.z1[ch] ?? 0;
+      let z2 = this.z2[ch] ?? 0;
       for (let i = 0; i < outCh.length; i++) {
         const x = inCh[i] * preGain;
-        // Asymmetric WaveNet/tube activation + 2-tap tone feedback
+        // Asymmetric WaveNet/tube activation + 2-tap tone feedback (per-channel state)
         const stage1 = Math.tanh(x + this.bias) - Math.tanh(this.bias);
         const stage2 = Math.tanh(stage1 * (1.2 + Math.abs(w0)) + z1 * (w1 * 0.15));
         const lp = z2 + (0.18 + bright * 0.62) * (stage2 - z2);
@@ -61,8 +61,8 @@ class SonicNamProcessor extends AudioWorkletProcessor {
         z2 = lp;
         outCh[i] = lp * outGain;
       }
-      this.z1 = z1;
-      this.z2 = z2;
+      this.z1[ch] = z1;
+      this.z2[ch] = z2;
     }
     return true;
   }
@@ -70,21 +70,26 @@ class SonicNamProcessor extends AudioWorkletProcessor {
 registerProcessor('sonic-nam-processor', SonicNamProcessor);
 `;
 
-const loadedContexts = new WeakSet<AudioContext>();
+const loadingContexts = new WeakMap<AudioContext, Promise<boolean>>();
 
 async function ensureNamWorklet(ctx: AudioContext): Promise<boolean> {
   if (!ctx.audioWorklet) return false;
-  if (loadedContexts.has(ctx)) return true;
-  try {
-    const blob = new Blob([NAM_WORKLET_CODE], { type: 'application/javascript' });
-    const url = URL.createObjectURL(blob);
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    loadedContexts.add(ctx);
-    return true;
-  } catch {
-    return false;
-  }
+  const existing = loadingContexts.get(ctx);
+  if (existing) return existing;
+  const promise = (async () => {
+    try {
+      const blob = new Blob([NAM_WORKLET_CODE], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      loadingContexts.delete(ctx);
+      return false;
+    }
+  })();
+  loadingContexts.set(ctx, promise);
+  return promise;
 }
 
 export async function createNamAmpNode(

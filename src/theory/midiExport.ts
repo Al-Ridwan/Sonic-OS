@@ -35,15 +35,21 @@ export function buildMidiFileBytes(events: MidiChordEvent[], bpm = 120): Uint8Ar
     usPerBeat & 0xff
   );
 
+  let pendingRestTicks = 0;
   for (const ev of events) {
     const notes = ev.midiNotes.filter(n => n >= 0 && n <= 127);
     const durTicks = Math.max(60, Math.round(ev.beats * ticksPerQuarter));
-    if (notes.length === 0) continue;
+    if (notes.length === 0) {
+      pendingRestTicks += durTicks;
+      continue;
+    }
 
-    // Note On events at delta 0
-    notes.forEach(n => {
-      track.push(0x00, 0x90, n, 88);
+    // Note On events (carry forward any accumulated rest delta)
+    notes.forEach((n, idx) => {
+      const delta = idx === 0 ? writeVarLen(pendingRestTicks) : [0x00];
+      track.push(...delta, 0x90, n, 88);
     });
+    pendingRestTicks = 0;
 
     // Note Off events after durTicks
     notes.forEach((n, idx) => {
@@ -53,7 +59,7 @@ export function buildMidiFileBytes(events: MidiChordEvent[], bpm = 120): Uint8Ar
   }
 
   // End of Track Meta Event (FF 2F 00)
-  track.push(0x00, 0xff, 0x2f, 0x00);
+  track.push(...writeVarLen(pendingRestTicks), 0xff, 0x2f, 0x00);
 
   // Header chunk: MThd + length(6) + format(0) + tracks(1) + division
   const header = [
@@ -88,5 +94,5 @@ export function downloadMidiFile(events: MidiChordEvent[], bpm: number, filename
   a.href = url;
   a.download = filename.endsWith('.mid') ? filename : `${filename}.mid`;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }

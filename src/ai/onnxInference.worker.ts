@@ -80,6 +80,29 @@ function freqToMidi(freq: number): number {
   return Math.round(69 + 12 * Math.log2(freq / 440));
 }
 
+function resampleMono(pcm: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (fromRate === toRate || fromRate <= 0) return pcm;
+  const ratio = fromRate / toRate;
+  const outLen = Math.max(1, Math.floor(pcm.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = pcm[idx] ?? 0;
+    const b = pcm[Math.min(pcm.length - 1, idx + 1)] ?? a;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+
+interface OrtSessionLike {
+  inputNames: readonly string[];
+  outputNames: readonly string[];
+  run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: unknown; dims: readonly number[] }>>;
+  release?: () => Promise<void>;
+}
+
 /**
  * Polyphonic multi-pitch transcription via Harmonic Product Spectrum (HPS)
  * with optional ONNX Runtime Web acceleration when a Basic Pitch .onnx model is supplied.
@@ -90,44 +113,54 @@ async function runPolyphonicTranscribe(
   modelBytes?: ArrayBuffer | null
 ): Promise<{ notes: PolyphonicNoteEvent[]; engine: 'onnx-basic-pitch' | 'hps-polyphonic-worker' }> {
   if (modelBytes && modelBytes.byteLength > 1024) {
+    let session: OrtSessionLike | null = null;
     try {
       const ort = await import('onnxruntime-web');
-      const session = await ort.InferenceSession.create(modelBytes, {
+      session = (await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['webgpu', 'wasm'],
-      });
-      // Attempt Basic Pitch tensor shape [1, samples, 1] or [1, samples]
-      const targetLen = Math.min(pcm.length, 43844);
-      const sliced = pcm.subarray(0, targetLen);
-      const inputName = session.inputNames[0];
-      if (inputName) {
-        const tensor = new ort.Tensor('float32', sliced, [1, targetLen, 1]);
-        const outputs = await session.run({ [inputName]: tensor });
-        const firstOut = outputs[session.outputNames[0]];
-        if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
-          const frames = firstOut.dims[1] ?? 0;
-          const bins = firstOut.dims[2] ?? 88;
-          const events: PolyphonicNoteEvent[] = [];
-          const frameSec = (targetLen / sampleRate) / Math.max(1, frames);
-          for (let f = 0; f < frames; f += 3) {
-            for (let b = 0; b < Math.min(88, bins); b++) {
-              const prob = firstOut.data[f * bins + b];
-              if (prob > 0.52) {
-                events.push({
-                  midi: 21 + b,
-                  timeSec: Number((f * frameSec).toFixed(3)),
-                  durationSec: Number((frameSec * 3).toFixed(3)),
-                  confidence: Number(prob.toFixed(2)),
-                });
+      })) as unknown as OrtSessionLike;
+      if (session) {
+        // Basic Pitch expects 22,050 Hz mono audio in 43,844-sample (~2s) windows
+        const resampled = resampleMono(pcm, sampleRate, 22050);
+        const targetLen = Math.min(resampled.length, 43844);
+        const sliced = resampled.subarray(0, targetLen);
+        const inputName = session.inputNames[0];
+        if (inputName) {
+          const tensor = new ort.Tensor('float32', sliced, [1, targetLen, 1]);
+          const outputs = await session.run({ [inputName]: tensor });
+          const noteOutName =
+            session.outputNames.find(n => n.toLowerCase().includes('note')) ?? session.outputNames[0];
+          const firstOut = outputs[noteOutName];
+          if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
+            const frames = firstOut.dims[1] ?? 0;
+            const bins = firstOut.dims[2] ?? 88;
+            const events: PolyphonicNoteEvent[] = [];
+            const frameSec = (targetLen / 22050) / Math.max(1, frames);
+            for (let f = 0; f < frames; f += 3) {
+              for (let b = 0; b < Math.min(88, bins); b++) {
+                const prob = firstOut.data[f * bins + b];
+                if (prob > 0.52) {
+                  events.push({
+                    midi: 21 + b,
+                    timeSec: Number((f * frameSec).toFixed(3)),
+                    durationSec: Number((frameSec * 3).toFixed(3)),
+                    confidence: Number(prob.toFixed(2)),
+                  });
+                }
               }
             }
-          }
-          if (events.length > 0) {
-            return { notes: events.slice(0, 128), engine: 'onnx-basic-pitch' };
+            if (events.length > 0) {
+              return { notes: events.slice(0, 128), engine: 'onnx-basic-pitch' };
+            }
           }
         }
       }
     } catch {
       // Fall through cleanly to built-in polyphonic HPS worker engine
+    } finally {
+      if (session?.release) {
+        await session.release().catch(() => {});
+      }
     }
   }
 
@@ -218,7 +251,7 @@ async function runSpectralStemSeparation(
   left: Float32Array,
   right: Float32Array,
   sampleRate: number,
-  modelBytes?: ArrayBuffer | null
+  _modelBytes?: ArrayBuffer | null
 ): Promise<{
   vocals: Float32Array;
   bass: Float32Array;
@@ -226,18 +259,8 @@ async function runSpectralStemSeparation(
   instruments: Float32Array;
   engine: 'onnx-stems' | 'spectral-mask-worker';
 }> {
-  let engine: 'onnx-stems' | 'spectral-mask-worker' = 'spectral-mask-worker';
-  if (modelBytes && modelBytes.byteLength > 1024) {
-    try {
-      const ort = await import('onnxruntime-web');
-      await ort.InferenceSession.create(modelBytes, {
-        executionProviders: ['webgpu', 'wasm'],
-      });
-      engine = 'onnx-stems';
-    } catch {
-      engine = 'spectral-mask-worker';
-    }
-  }
+  void _modelBytes;
+  const engine: 'onnx-stems' | 'spectral-mask-worker' = 'spectral-mask-worker';
 
   const len = Math.min(left.length, right.length);
   const vocals = new Float32Array(len);

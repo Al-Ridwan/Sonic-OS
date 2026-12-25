@@ -11,7 +11,7 @@ export function getRealtimeClient(): SupabaseClient | null {
 
 export function subscribeUserChannel(
   userId: string,
-  onChange: () => void
+  onChange: (sourceDeviceId?: string | null) => void
 ): RealtimeChannel | null {
   const supabase = getRealtimeClient();
   if (!supabase) return null;
@@ -20,12 +20,15 @@ export function subscribeUserChannel(
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'projects', filter: `user_id=eq.${userId}` },
-      () => onChange()
+      payload => {
+        const rec = (payload.new || payload.old) as { device_id?: string | null } | null;
+        onChange(rec?.device_id ?? null);
+      }
     )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'settings', filter: `user_id=eq.${userId}` },
-      () => onChange()
+      () => onChange(null)
     )
     .subscribe();
 }

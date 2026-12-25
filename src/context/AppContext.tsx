@@ -212,6 +212,7 @@ const VALID_TABS = new Set<AppTab>([
   'bandsync',
   'telemetry',
   'ailabs',
+  'aicoach',
   'drummachine',
   'profile',
   'synthfx',

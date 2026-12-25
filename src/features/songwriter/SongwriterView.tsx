@@ -75,6 +75,22 @@ export const SongwriterView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const reload = () => {
+      try {
+        const raw = localStorage.getItem(LIVE_SONGWRITER_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as TimelineBar[];
+          if (Array.isArray(parsed) && parsed.length > 0) setBars(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('sonic-os-songwriter-updated', reload);
+    return () => window.removeEventListener('sonic-os-songwriter-updated', reload);
+  }, []);
+
+  useEffect(() => {
     localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
   }, [bars]);
 

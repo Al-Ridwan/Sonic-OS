@@ -23,7 +23,7 @@ create table if not exists public.projects (
   user_id uuid not null references public.users (id) on delete cascade,
   type text not null,
   local_id text not null,
-  payload jsonb not null default '{}'::jsonb,
+  payload jsonb not null default '{}'::jsonb check (octet_length(payload::text) <= 2097152),
   updated_at timestamptz not null default now(),
   device_id text,
   unique (user_id, type, local_id)
@@ -50,8 +50,14 @@ alter table public.settings enable row level security;
 alter table public.projects enable row level security;
 alter table public.audio_assets enable row level security;
 
-create policy "users_own_row" on public.users
-  for all using (id = auth.uid()) with check (id = auth.uid());
+create policy "users_select_own" on public.users
+  for select using (id = auth.uid());
+
+create policy "users_insert_own" on public.users
+  for insert with check (id = auth.uid());
+
+create policy "users_update_own" on public.users
+  for update using (id = auth.uid()) with check (id = auth.uid());
 
 create policy "settings_own_row" on public.settings
   for all using (user_id = auth.uid()) with check (user_id = auth.uid());

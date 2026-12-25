@@ -244,17 +244,24 @@ export const ResynthReelView: React.FC = () => {
         ...videoStream.getVideoTracks(),
         ...audioStream.getAudioTracks(),
       ]);
-      const rec = new MediaRecorder(combined, { mimeType: 'video/webm' });
+      const mimeType =
+        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/mp4')
+            ? 'video/mp4'
+            : '';
+      const rec = mimeType ? new MediaRecorder(combined, { mimeType }) : new MediaRecorder(combined);
       const chunks: Blob[] = [];
       rec.ondataavailable = e => {
         if (e.data.size > 0) chunks.push(e.data);
       };
       rec.onstop = () => {
         audioStream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(chunks, { type: 'video/webm' });
+        const outMime = mimeType || 'video/webm';
+        const blob = new Blob(chunks, { type: outMime });
         if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
         setReelDownloadUrl(URL.createObjectURL(blob));
-        setStatusMsg('Riff Reel rendered offline! Click Download .WEBM Video.');
+        setStatusMsg(`Riff Reel rendered offline (${outMime})! Click Download Video.`);
       };
       reelRecRef.current = rec;
       rec.start();

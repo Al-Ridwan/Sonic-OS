@@ -46,6 +46,8 @@ export interface StemMixerHandle {
   destroy: () => void;
 }
 
+const mediaElementSourceCache = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
+
 /**
  * Real-Time Offline 4-Stem Isolator using Mid/Side + 3-Band Crossover Matrix.
  * Reconstructs L = M + S, R = M - S with zero external model downloads (0 MB bloat).
@@ -55,7 +57,11 @@ export function attachStemMixerToAudioElement(
   initial: StemLevels = DEFAULT_STEM_LEVELS
 ): StemMixerHandle {
   const ctx = getAudioContext();
-  const source = ctx.createMediaElementSource(audioEl);
+  let source = mediaElementSourceCache.get(audioEl);
+  if (!source) {
+    source = ctx.createMediaElementSource(audioEl);
+    mediaElementSourceCache.set(audioEl, source);
+  }
 
   const splitter = ctx.createChannelSplitter(2);
   const merger = ctx.createChannelMerger(2);

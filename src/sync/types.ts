@@ -9,7 +9,8 @@ export type SyncDocType =
   | 'theme'
   | 'fx_preset'
   | 'sysex_patch'
-  | 'telemetry';
+  | 'telemetry'
+  | 'studio_lab';
 
 export interface SyncDocumentDef {
   key: string;

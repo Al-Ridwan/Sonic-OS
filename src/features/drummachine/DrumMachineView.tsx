@@ -37,7 +37,7 @@ function loadSavedBeats(): DrumPreset[] {
 }
 
 export const DrumMachineView: React.FC = () => {
-  const { bpm, setBpm } = useStudio();
+  const { bpm, setBpm, activeTab } = useStudio();
 
   const [viewMode, setViewMode] = useState<'pads' | 'acoustic'>('pads');
   const [kit, setKit] = useState<DrumKitId>(DRUM_PRESETS[0].kit);
@@ -152,9 +152,10 @@ export const DrumMachineView: React.FC = () => {
 
   useEffect(() => () => stopSequencer(), []);
 
-  // Laptop keys 1–8 trigger the 8 pads/drums
+  // Laptop keys 1–8 trigger the 8 pads/drums (only when Drum Machine is active)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (activeTab !== 'drummachine') return;
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -166,7 +167,7 @@ export const DrumMachineView: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handlePadHit]);
+  }, [activeTab, handlePadHit]);
 
   const toggleCell = (pad: DrumPadId, stepIdx: number) => {
     setGrid(prev => ({

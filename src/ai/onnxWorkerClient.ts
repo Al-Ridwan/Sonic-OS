@@ -25,6 +25,16 @@ function getWorker(): Worker {
     sharedWorker = new Worker(new URL('./onnxInference.worker.ts', import.meta.url), {
       type: 'module',
     });
+    sharedWorker.onerror = e => {
+      pending.forEach(item => item.reject(new Error(e.message || 'AI audio worker crashed')));
+      pending.clear();
+      sharedWorker?.terminate();
+      sharedWorker = null;
+    };
+    sharedWorker.onmessageerror = () => {
+      pending.forEach(item => item.reject(new Error('AI audio worker message error')));
+      pending.clear();
+    };
     sharedWorker.onmessage = (e: MessageEvent<{ id: string; ok: boolean; result?: unknown; error?: string }>) => {
       const item = pending.get(e.data.id);
       if (!item) return;
