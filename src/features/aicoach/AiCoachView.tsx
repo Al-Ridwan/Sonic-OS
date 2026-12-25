@@ -130,15 +130,15 @@ export const AiCoachView: React.FC = () => {
     if (lyricsBusy) return;
     if (neuralState === 'ready') {
       setLyricsBusy(true);
-      setStatusBanner('Writing fresh lyrics with your offline Neural Pack…');
+      setStatusBanner('Writing a fresh take with your offline Neural Pack…');
       try {
-        const draft = await draftLyricsWithNeuralCoach(songTitle, songTheme, activeChords, style);
-        setLyricDraft(draft);
-        setStatusBanner('Generated original lyrics offline with Neural Pack (anti-repeat decoding active).');
+        const res = await draftLyricsWithNeuralCoach(songTitle, songTheme, activeChords, style, lyricDraft);
+        setLyricDraft(res.draft);
+        setStatusBanner(`Take #${res.takeNumber} (${res.angleName}) — click Draft Lyrics again for a totally different angle.`);
       } catch {
         const fallback = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
         setLyricDraft(fallback);
-        setStatusBanner('Generated fresh offline Songbook draft.');
+        setStatusBanner('Generated fresh offline Songbook variation.');
       } finally {
         setLyricsBusy(false);
       }
@@ -146,7 +146,7 @@ export const AiCoachView: React.FC = () => {
     }
     const draft = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
     setLyricDraft(draft);
-    setStatusBanner('Generated fresh Songbook chart offline (0 MB) — click again for a new variation.');
+    setStatusBanner('Generated fresh Songbook variation (0 MB) — click again for a different take.');
   };
 
   const handleSaveToSongbook = () => {

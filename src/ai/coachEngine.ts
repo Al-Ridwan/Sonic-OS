@@ -603,22 +603,66 @@ export function generateOfflineSongwriterDraft(
   ].join('\n');
 }
 
+const LYRIC_CREATIVE_ANGLES = [
+  {
+    name: 'First-Person Confessional',
+    directive: 'Write from an intimate first-person perspective using concrete everyday details and conversational phrasing.',
+  },
+  {
+    name: 'Cinematic Sensory Imagery',
+    directive: 'Focus on vivid visual and sound imagery (light, weather, textures, movement) with an ABAB rhyme scheme.',
+  },
+  {
+    name: 'Punchy Rhythmic Hook',
+    directive: 'Use short, syncopated lines with internal rhymes and a tight, memorable, chantable chorus.',
+  },
+  {
+    name: 'Direct Letter ("You")',
+    directive: 'Address someone directly in second person ("you"), contrasting quiet vulnerability in the verse with bold honesty in the chorus.',
+  },
+  {
+    name: 'Poetic Minimalist',
+    directive: 'Use sparse, evocative lines with surprising metaphors and an unexpected emotional twist in the bridge.',
+  },
+  {
+    name: 'Tension-to-Anthem Contrast',
+    directive: 'Keep the verse restrained and moody, then open the chorus into wide, soaring, uplifting imagery.',
+  },
+];
+
+let neuralTakeCounter = 0;
+
 export async function draftLyricsWithNeuralCoach(
   title: string,
   theme: string,
   chords: string[],
-  style: CoachStyle
-): Promise<string> {
+  style: CoachStyle,
+  previousDraft?: string
+): Promise<{ draft: string; angleName: string; takeNumber: number }> {
   const safeChords = chords.length >= 4 ? chords.slice(0, 4) : ['C', 'G', 'Am7', 'Fmaj7'];
-  const id = `lyrics-${Date.now()}`;
+  const takeNumber = ++neuralTakeCounter;
+  const angle = LYRIC_CREATIVE_ANGLES[(takeNumber - 1) % LYRIC_CREATIVE_ANGLES.length];
+
+  const id = `lyrics-${Date.now()}-${Math.random()}`;
   const worker = getCoachWorker();
+  const prevFirstLine = previousDraft
+    ? previousDraft
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .find(l => l.startsWith('[') && !/^\[(verse|chorus|bridge)/i.test(l))
+    : undefined;
+
   const systemPrompt =
-    'You are an original songwriter. Write vivid, varied lyrics with fresh rhymes and zero repeated lines. Put chord brackets like [C] at the start of each line.';
+    'You are an original songwriter. Every take must feel like a brand-new song with fresh imagery, unique rhymes, and zero repeated lines. Put chord brackets like [C] at the start of each line.';
   const userPrompt = [
+    `Take #${takeNumber} (${angle.name}): ${angle.directive}`,
     `Write a ${style} song titled "${title.trim() || 'Untitled'}" about "${theme.trim() || 'late night city glow'}".`,
     `Use these 4 chords in order: [${safeChords.join('], [')}].`,
+    prevFirstLine ? `Make this a totally different angle and do NOT reuse wording like "${prevFirstLine}".` : '',
     'Output exactly: [Verse 1] (4 unique lines), [Chorus] (4 unique lines), [Bridge] (2 unique lines). Do not repeat lines.',
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const res = await new Promise<Record<string, unknown>>((resolve, reject) => {
     coachPending.set(id, { resolve, reject });
@@ -632,7 +676,11 @@ export async function draftLyricsWithNeuralCoach(
   });
 
   const reply = String(res.reply || '').trim();
-  return reply || generateOfflineSongwriterDraft(title, theme, chords, style);
+  return {
+    draft: reply || generateOfflineSongwriterDraft(title, theme, chords, style),
+    angleName: angle.name,
+    takeNumber,
+  };
 }
 
 // --- Opt-In Offline Micro-LLM Worker Client ---
