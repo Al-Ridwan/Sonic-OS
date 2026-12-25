@@ -21,18 +21,52 @@ interface UnloadMsg {
 
 type CoachWorkerMsg = LoadMsg | GenerateMsg | UnloadMsg;
 
-type GeneratorFn = (
+type GeneratorFn = ((
   messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
   options: Record<string, unknown>
-) => Promise<Array<{ generated_text?: Array<{ role: string; content: string }> | string }>>;
+) => Promise<Array<{ generated_text?: Array<{ role: string; content: string }> | string }>>) & {
+  dispose?: () => Promise<void>;
+};
 
 let generator: GeneratorFn | null = null;
 let loadedModelId: string | null = null;
+
+/**
+ * Strips consecutive duplicate lines or runaway phrase loops if a small model repeats itself.
+ */
+function cleanRepeatedLines(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  const recentNormalized: string[] = [];
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    const norm = trimmed.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ');
+    // Allow section headers like [Chorus] to appear, otherwise suppress near-immediate duplicates
+    const isHeader = /^\[?(verse|chorus|bridge|pre-chorus|outro|intro)/i.test(trimmed);
+    if (!isHeader && norm.length > 8 && recentNormalized.includes(norm)) {
+      continue;
+    }
+    out.push(raw);
+    if (!isHeader && norm.length > 8) {
+      recentNormalized.push(norm);
+      if (recentNormalized.length > 6) recentNormalized.shift();
+    }
+  }
+  return out.join('\n').trim();
+}
 
 self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
   const msg = event.data;
   try {
     if (msg.type === 'unload') {
+      if (generator?.dispose) {
+        await generator.dispose().catch(() => {});
+      }
       generator = null;
       loadedModelId = null;
       self.postMessage({ id: msg.id, ok: true, unloaded: true });
@@ -44,6 +78,12 @@ self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
         self.postMessage({ id: msg.id, ok: true, ready: true, modelId: loadedModelId });
         return;
       }
+      if (generator?.dispose) {
+        await generator.dispose().catch(() => {});
+      }
+      generator = null;
+      loadedModelId = null;
+
       const transformers = await import('@huggingface/transformers');
       transformers.env.allowLocalModels = false;
       transformers.env.useBrowserCache = true;
@@ -86,9 +126,12 @@ self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
           { role: 'user', content: msg.userPrompt },
         ],
         {
-          max_new_tokens: msg.maxNewTokens ?? 220,
-          temperature: 0.72,
-          top_p: 0.9,
+          max_new_tokens: msg.maxNewTokens ?? 260,
+          temperature: 0.85,
+          top_p: 0.92,
+          top_k: 45,
+          repetition_penalty: 1.24,
+          no_repeat_ngram_size: 3,
           do_sample: true,
         }
       );
@@ -102,7 +145,7 @@ self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
         reply = first.trim();
       }
 
-      self.postMessage({ id: msg.id, ok: true, reply });
+      self.postMessage({ id: msg.id, ok: true, reply: cleanRepeatedLines(reply) });
     }
   } catch (err) {
     self.postMessage({

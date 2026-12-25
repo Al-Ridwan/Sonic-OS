@@ -2,7 +2,35 @@ import { LIVE_SONGWRITER_KEY } from '../studio/currentMidi';
 import { parseChordSymbol } from '../theory/chords';
 import { mod12, pitchClassToName, shouldUseFlatsForKey } from '../theory/notes';
 
-export const DEFAULT_NEURAL_COACH_MODEL = 'onnx-community/SmolLM2-135M-Instruct-ONNX';
+export interface NeuralModelOption {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  note: string;
+}
+
+export const NEURAL_COACH_MODELS: NeuralModelOption[] = [
+  {
+    id: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    label: 'Qwen 2.5 0.5B (Best Lyrics)',
+    sizeLabel: '~350 MB q4',
+    note: 'Recommended for creative, non-repetitive lyrics & coaching (great on iPhone 17 Pro & desktop).',
+  },
+  {
+    id: 'onnx-community/SmolLM2-360M-Instruct',
+    label: 'SmolLM2 360M (Balanced)',
+    sizeLabel: '~220 MB q4',
+    note: 'Faster download with solid lyric variety and songwriting structure.',
+  },
+  {
+    id: 'onnx-community/SmolLM2-135M-Instruct-ONNX',
+    label: 'SmolLM2 135M (Ultra-Light)',
+    sizeLabel: '~105 MB q4',
+    note: 'Smallest footprint for low-RAM devices.',
+  },
+];
+
+export const DEFAULT_NEURAL_COACH_MODEL = NEURAL_COACH_MODELS[0].id;
 
 export interface TimingSampleRecord {
   beat: number;
@@ -403,11 +431,143 @@ export function reharmonizeChordSymbols(chords: string[], flavor: ReharmFlavor):
   return { chords: result, notes: notesMap[flavor] };
 }
 
+const VERSE_BANKS: Record<CoachStyle, string[][]> = {
+  'neo-soul': [
+    [
+      'Warm Rhodes humming low beneath the amber street',
+      'Counting every heartbeat on the back edge of the beat',
+      'Static in the skyline fading out to blue',
+      'Every minor ninth keeps leading back to you',
+    ],
+    [
+      'Coffee getting cold beside the window sill',
+      'City traffic breathing slow and standing still',
+      'Fingers tracing chords I never meant to play',
+      'Watching all the heavy hours melt away',
+    ],
+    [
+      'Velvet shadows drifting down the hallway wall',
+      'Voices in the stairwell barely heard at all',
+      'Leave the amp on standby, let the silence ring',
+      'There is something honest in the notes we bring',
+    ],
+  ],
+  'lofi-jazz': [
+    [
+      'Raindrops tapping triplets on the bedroom pane',
+      'Vinyl crackle spinning through a midnight train',
+      'No one in a hurry, nowhere left to be',
+      'Just a dusty snare and quiet company',
+    ],
+    [
+      'Neon reflection swimming in the puddle glass',
+      'Headlights painting gold on every cab that passed',
+      'Sipping on the quiet till the morning breaks',
+      'Finding little beauty in the small mistakes',
+    ],
+  ],
+  pop: [
+    [
+      'Caught a sudden spark across a crowded room',
+      'Turned an ordinary night into a boom',
+      'Heartbeat racing faster than the stereo',
+      'Saying everything we never dared to show',
+    ],
+    [
+      'Windows rolled all down along the boulevard',
+      'Laughing at the times we thought we had it hard',
+      'Every traffic light is turning green tonight',
+      'Chasing down the horizon in the fading light',
+    ],
+  ],
+  cinematic: [
+    [
+      'Distant thunder rolling past the mountain ridge',
+      'Footsteps echoing across the iron bridge',
+      'Ash and silver floating in the open air',
+      'Calling out a promise into everywhere',
+    ],
+    [
+      'Maps we drew in pencil blowing out to sea',
+      'Standing on the edge of who we used to be',
+      'Horizons waking up beneath a violet sky',
+      'No more looking backward as the years go by',
+    ],
+  ],
+  'acoustic-folk': [
+    [
+      'Cedar strings and gravel on a quiet road',
+      'Carrying a lighter kind of heavy load',
+      'Porch light flickering against the evening chill',
+      'Crickets keeping tempo from the western hill',
+    ],
+    [
+      'Polaroids and postcards in a wooden box',
+      'River water smoothing down the jagged rocks',
+      'Every mile behind us taught us how to stay',
+      'Singing simple truths to keep the dark at bay',
+    ],
+  ],
+  'alt-rock': [
+    [
+      'Feedback humming sharp inside the basement door',
+      'Chalk lines and distortion on the concrete floor',
+      'Tired of pretending that the static is fine',
+      'Breaking out of patterns every single time',
+    ],
+    [
+      'Blinking streetlights buzzing on the empty block',
+      'Counting down the seconds on a broken clock',
+      'Turn the gain past seven till the rafters shake',
+      'Wide awake and ready for the noise we make',
+    ],
+  ],
+};
+
+const CHORUS_BANK: string[][] = [
+  [
+    'Let the {topic} pull us out of the grey',
+    'Sing it loud enough to carry yesterday away',
+    'Every chord is burning brighter than before',
+    'Leave the doubt and heavy weather at the door',
+  ],
+  [
+    'Hold onto {topic} while the night is wide',
+    'No more running circles from the voice inside',
+    'Drop into the pocket, let the rhythm breathe',
+    'Everything we needed was right underneath',
+  ],
+  [
+    'We are chasing {topic} through the open dark',
+    'Turning quiet embers to a blinding spark',
+    'Play it till the walls remember every line',
+    'Right here in the moment everything aligns',
+  ],
+];
+
+const BRIDGE_BANK: string[][] = [
+  [
+    'Strip it back to bass and vocal, let the tension climb',
+    'Hit the turnaround together right on beat one time',
+  ],
+  [
+    'Half-time feel, let the harmony suspend and glow',
+    'One bar breath before the final chorus starts to blow',
+  ],
+  [
+    'Quiet out the cymbals, let the open chords ring clear',
+    'Build it from a whisper till the whole room stops to hear',
+  ],
+];
+
+let draftCounter = 0;
+
 export function generateOfflineSongwriterDraft(
   title: string,
   theme: string,
   chords: string[],
-  style: CoachStyle
+  style: CoachStyle,
+  variationSeed?: number
 ): string {
   const safeChords = chords.length >= 4 ? chords : ['C', 'G', 'Am7', 'Fmaj7'];
   const c0 = safeChords[0];
@@ -415,34 +575,64 @@ export function generateOfflineSongwriterDraft(
   const c2 = safeChords[2 % safeChords.length];
   const c3 = safeChords[3 % safeChords.length];
   const topic = theme.trim() || 'midnight city lights';
-  const vibeWord =
-    style === 'neo-soul' || style === 'lofi-jazz'
-      ? 'velvet'
-      : style === 'cinematic'
-        ? 'echoing'
-        : style === 'alt-rock'
-          ? 'electric'
-          : 'golden';
+
+  const seed = variationSeed ?? draftCounter++;
+  const verses = VERSE_BANKS[style] || VERSE_BANKS.pop;
+  const verse = verses[seed % verses.length];
+  const chorus = CHORUS_BANK[(seed + 1) % CHORUS_BANK.length].map(l => l.replace(/\{topic\}/g, topic));
+  const bridge = BRIDGE_BANK[(seed + 2) % BRIDGE_BANK.length];
 
   return [
     `# ${title.trim() || 'Untitled Studio Sketch'} (${style})`,
     '',
     '[Verse 1]',
-    `[${c0}]Shadows stretching slow across the ${vibeWord} floor`,
-    `[${c1}]Thinking about ${topic} like I've been here before`,
-    `[${c2}]Every little melody is pulling me back home`,
-    `[${c3}]Holding onto quiet sparks when the night feels alone`,
+    `[${c0}]${verse[0]}`,
+    `[${c1}]${verse[1]}`,
+    `[${c2}]${verse[2]}`,
+    `[${c3}]${verse[3]}`,
     '',
     '[Chorus]',
-    `[${c0}]Turn it up and let the ${topic} glow`,
-    `[${c1}]Every chord we're playing tells the story that we know`,
-    `[${c2}]Nothing left to hide under the ${vibeWord} sky`,
-    `[${c3}]Stay right in the pocket till the morning rolls by`,
+    `[${c0}]${chorus[0]}`,
+    `[${c1}]${chorus[1]}`,
+    `[${c2}]${chorus[2]}`,
+    `[${c3}]${chorus[3]}`,
     '',
     '[Bridge]',
-    `[${c2}]Drop the drums to half-time, let the chords breathe wide`,
-    `[${c3}]Build back on the snare roll and let the chorus collide`,
+    `[${c2}]${bridge[0]}`,
+    `[${c3}]${bridge[1]}`,
   ].join('\n');
+}
+
+export async function draftLyricsWithNeuralCoach(
+  title: string,
+  theme: string,
+  chords: string[],
+  style: CoachStyle
+): Promise<string> {
+  const safeChords = chords.length >= 4 ? chords.slice(0, 4) : ['C', 'G', 'Am7', 'Fmaj7'];
+  const id = `lyrics-${Date.now()}`;
+  const worker = getCoachWorker();
+  const systemPrompt =
+    'You are an original songwriter. Write vivid, varied lyrics with fresh rhymes and zero repeated lines. Put chord brackets like [C] at the start of each line.';
+  const userPrompt = [
+    `Write a ${style} song titled "${title.trim() || 'Untitled'}" about "${theme.trim() || 'late night city glow'}".`,
+    `Use these 4 chords in order: [${safeChords.join('], [')}].`,
+    'Output exactly: [Verse 1] (4 unique lines), [Chorus] (4 unique lines), [Bridge] (2 unique lines). Do not repeat lines.',
+  ].join(' ');
+
+  const res = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    coachPending.set(id, { resolve, reject });
+    worker.postMessage({
+      id,
+      type: 'generate',
+      systemPrompt,
+      userPrompt,
+      maxNewTokens: 280,
+    });
+  });
+
+  const reply = String(res.reply || '').trim();
+  return reply || generateOfflineSongwriterDraft(title, theme, chords, style);
 }
 
 // --- Opt-In Offline Micro-LLM Worker Client ---

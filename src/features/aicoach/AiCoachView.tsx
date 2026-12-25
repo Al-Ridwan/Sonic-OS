@@ -16,9 +16,11 @@ import {
   analyzeStudioTelemetry,
   askNeuralCoach,
   DEFAULT_NEURAL_COACH_MODEL,
+  draftLyricsWithNeuralCoach,
   generateOfflineSongwriterDraft,
   generateStyleProgression,
   loadNeuralCoachModel,
+  NEURAL_COACH_MODELS,
   reharmonizeChordSymbols,
   unloadNeuralCoachModel,
   type CoachStyle,
@@ -78,9 +80,11 @@ export const AiCoachView: React.FC = () => {
   const activeChords = customChords ?? generated.chords.map(c => c.symbol);
 
   // Opt-in Offline Micro-LLM state
+  const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_NEURAL_COACH_MODEL);
   const [neuralState, setNeuralState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [neuralProgress, setNeuralProgress] = useState<string>('');
   const [neuralDevice, setNeuralDevice] = useState<string>(detectWebGpuSupport() ? 'webgpu' : 'wasm');
+  const [lyricsBusy, setLyricsBusy] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -88,7 +92,7 @@ export const AiCoachView: React.FC = () => {
       id: 'welcome',
       role: 'assistant',
       source: 'instant',
-      text: 'Offline AI Coach ready (0 MB Instant Mode). Ask for practice drills, chord reharmonizations, or lyric ideas—or opt in above to download the ~105 MB quantized SmolLM2 Neural Pack for free-form offline generation.',
+      text: 'Offline AI Coach ready (0 MB Instant Mode). Ask for practice drills, chord reharmonizations, or lyric ideas—or enable Qwen 2.5 0.5B above for creative, non-repetitive offline lyrics & coaching.',
     },
   ]);
 
@@ -122,10 +126,27 @@ export const AiCoachView: React.FC = () => {
     setActiveTab('songwriter');
   };
 
-  const handleGenerateLyrics = () => {
+  const handleGenerateLyrics = async () => {
+    if (lyricsBusy) return;
+    if (neuralState === 'ready') {
+      setLyricsBusy(true);
+      setStatusBanner('Writing fresh lyrics with your offline Neural Pack…');
+      try {
+        const draft = await draftLyricsWithNeuralCoach(songTitle, songTheme, activeChords, style);
+        setLyricDraft(draft);
+        setStatusBanner('Generated original lyrics offline with Neural Pack (anti-repeat decoding active).');
+      } catch {
+        const fallback = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
+        setLyricDraft(fallback);
+        setStatusBanner('Generated fresh offline Songbook draft.');
+      } finally {
+        setLyricsBusy(false);
+      }
+      return;
+    }
     const draft = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
     setLyricDraft(draft);
-    setStatusBanner('Generated structured Songbook chart offline (0 MB).');
+    setStatusBanner('Generated fresh Songbook chart offline (0 MB) — click again for a new variation.');
   };
 
   const handleSaveToSongbook = () => {
@@ -145,15 +166,16 @@ export const AiCoachView: React.FC = () => {
 
   const handleEnableNeuralPack = async () => {
     setNeuralState('loading');
-    setNeuralProgress('Initializing Transformers.js worker (q4 quantized ONNX)…');
+    const chosen = NEURAL_COACH_MODELS.find(m => m.id === selectedModelId) ?? NEURAL_COACH_MODELS[0];
+    setNeuralProgress(`Loading ${chosen.label} (${chosen.sizeLabel}) in worker…`);
     try {
-      const res = await loadNeuralCoachModel(DEFAULT_NEURAL_COACH_MODEL, p => {
+      const res = await loadNeuralCoachModel(selectedModelId, p => {
         const pct = typeof p.progress === 'number' ? ` ${p.progress}%` : '';
         setNeuralProgress(`${p.status}${pct}${p.file ? ` • ${p.file}` : ''}`);
       });
       setNeuralDevice(res.device);
       setNeuralState('ready');
-      setNeuralProgress(`Cached offline (${res.device.toUpperCase()})`);
+      setNeuralProgress(`${chosen.label} cached offline (${res.device.toUpperCase()})`);
     } catch (err) {
       setNeuralState('error');
       setNeuralProgress(err instanceof Error ? err.message : 'Could not download neural pack (offline or blocked).');
@@ -226,6 +248,22 @@ export const AiCoachView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Neural Model"
+            value={selectedModelId}
+            disabled={neuralState === 'loading'}
+            onChange={e => {
+              setSelectedModelId(e.target.value);
+              if (neuralState === 'ready') setNeuralState('idle');
+            }}
+            className="rounded-xl bg-[#060a14] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+          >
+            {NEURAL_COACH_MODELS.map(m => (
+              <option key={m.id} value={m.id}>
+                {m.label} ({m.sizeLabel})
+              </option>
+            ))}
+          </select>
           {neuralState !== 'ready' ? (
             <button
               onClick={handleEnableNeuralPack}
@@ -233,7 +271,7 @@ export const AiCoachView: React.FC = () => {
               className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              {neuralState === 'loading' ? 'Downloading Neural Pack…' : 'Enable Neural LLM Pack (~105 MB)'}
+              {neuralState === 'loading' ? 'Downloading Neural Pack…' : 'Enable Neural Pack'}
             </button>
           ) : (
             <button
@@ -434,9 +472,10 @@ export const AiCoachView: React.FC = () => {
             <div className="flex gap-2">
               <button
                 onClick={handleGenerateLyrics}
-                className="flex-1 btn-neon py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                disabled={lyricsBusy}
+                className="flex-1 btn-neon py-1.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                Draft Lyrics
+                {lyricsBusy ? 'Writing…' : 'Draft Lyrics'}
               </button>
               <button
                 onClick={handleSaveToSongbook}
@@ -466,7 +505,7 @@ export const AiCoachView: React.FC = () => {
               Engine:{' '}
               <span className="text-emerald-300 font-mono">
                 {neuralState === 'ready'
-                  ? `SmolLM2-135M ONNX (${neuralDevice.toUpperCase()})`
+                  ? `${NEURAL_COACH_MODELS.find(m => m.id === selectedModelId)?.label ?? 'Neural Pack'} (${neuralDevice.toUpperCase()})`
                   : 'Instant Offline Theory & Telemetry Engine (0 MB)'}
               </span>
             </p>
