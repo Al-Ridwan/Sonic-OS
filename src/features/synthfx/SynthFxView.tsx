@@ -1,12 +1,26 @@
-import React, { useEffect, useState } from 'react';
-import { playSubtractiveNote, loadSubtractiveParams, saveSubtractiveParams, type SubtractiveParams } from '../../audio/subtractive';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  allSubtractiveNotesOff,
+  playSubtractiveNote,
+  subtractiveNoteOff,
+  subtractiveNoteOn,
+  loadSubtractiveParams,
+  saveSubtractiveParams,
+  type SubtractiveParams,
+} from '../../audio/subtractive';
 import { getMixerState, setFxRack, subscribeMixer, type FxRackState } from '../../audio/studioBus';
+import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
 import { Button, Knob, Panel, Select } from '../../components/ui';
 import { registerLearnControl, subscribeMidiLearnValues } from '../../studio/midiLearn';
+
+const KEY_START = 48;
+const KEY_END = 72;
 
 export const SynthFxView: React.FC = () => {
   const [params, setParams] = useState<SubtractiveParams>(() => loadSubtractiveParams());
   const [fx, setFx] = useState<FxRackState>(() => getMixerState().fx);
+  const [held, setHeld] = useState<number[]>([]);
+  const heldRef = useRef<number[]>([]);
 
   useEffect(() => subscribeMixer(state => setFx(state.fx)), []);
   const update = (patch: Partial<SubtractiveParams>) => {
@@ -49,42 +63,88 @@ export const SynthFxView: React.FC = () => {
     });
   }, []);
 
+  const press = (midi: number) => {
+    if (heldRef.current.includes(midi)) return;
+    subtractiveNoteOn(midi);
+    heldRef.current = [...heldRef.current, midi];
+    setHeld(heldRef.current);
+  };
+
+  const releaseAll = () => {
+    heldRef.current.forEach(subtractiveNoteOff);
+    heldRef.current = [];
+    setHeld([]);
+  };
+
+  useEffect(() => () => allSubtractiveNotesOff(), []);
+
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold text-white">Subtractive Synth &amp; Studio FX</h1>
-        <p className="text-xs text-slate-400">Filters, envelopes, and the shared reverb / delay / chorus rack for synth and drums.</p>
+        <h1 className="text-2xl font-bold text-white">Subtractive Synth &amp; Studio FX</h1>
+        <p className="text-sm text-slate-300">Shape the oscillator, filter, and envelope, then play the keyboard. The FX rack is shared with the rest of the studio.</p>
       </div>
-      <Panel className="p-4 space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <Select value={params.wave} onChange={e => update({ wave: e.target.value as OscillatorType })}>
-            <option value="sawtooth">Saw</option>
-            <option value="square">Square</option>
-            <option value="triangle">Triangle</option>
-            <option value="sine">Sine</option>
-          </Select>
-          <Select value={params.filterType} onChange={e => update({ filterType: e.target.value as BiquadFilterType })}>
-            <option value="lowpass">Low-pass</option>
-            <option value="highpass">High-pass</option>
-            <option value="bandpass">Band-pass</option>
-          </Select>
+      <Panel className="p-4 space-y-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>Wave</span>
+            <Select aria-label="Oscillator wave" value={params.wave} onChange={e => update({ wave: e.target.value as OscillatorType })}>
+              <option value="sawtooth">Saw</option>
+              <option value="square">Square</option>
+              <option value="triangle">Triangle</option>
+              <option value="sine">Sine</option>
+            </Select>
+          </label>
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>Filter</span>
+            <Select aria-label="Filter type" value={params.filterType} onChange={e => update({ filterType: e.target.value as BiquadFilterType })}>
+              <option value="lowpass">Low-pass</option>
+              <option value="highpass">High-pass</option>
+              <option value="bandpass">Band-pass</option>
+            </Select>
+          </label>
           <Button variant="neon" onClick={() => playSubtractiveNote(60, 1.1)}>Play C4</Button>
           <Button onClick={() => playSubtractiveNote(67, 1.1)}>Play G4</Button>
         </div>
-        <Knob learnId="synth.cutoff" label="Cutoff" value={params.cutoff} min={200} max={8000} step={10} onChange={cutoff => update({ cutoff })} />
-        <Knob learnId="synth.resonance" label="Resonance" value={params.resonance} min={0.2} max={18} step={0.1} onChange={resonance => update({ resonance })} />
-        <Knob learnId="synth.attack" label="Attack" value={params.attack} min={0.004} max={0.8} step={0.005} onChange={attack => update({ attack })} />
-        <Knob learnId="synth.decay" label="Decay" value={params.decay} min={0.02} max={1.2} step={0.01} onChange={decay => update({ decay })} />
-        <Knob learnId="synth.sustain" label="Sustain" value={params.sustain} min={0.05} max={1} step={0.01} onChange={sustain => update({ sustain })} />
-        <Knob learnId="synth.release" label="Release" value={params.release} min={0.04} max={1.6} step={0.01} onChange={release => update({ release })} />
-        <Knob learnId="synth.detune" label="Detune" value={params.detune} min={0} max={24} step={0.5} onChange={detune => update({ detune })} />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
+          <Knob learnId="synth.cutoff" label="Cutoff" value={params.cutoff} min={200} max={8000} step={10} onChange={cutoff => update({ cutoff })} formatValue={v => `${Math.round(v)} Hz`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.resonance" label="Resonance" value={params.resonance} min={0.2} max={18} step={0.1} onChange={resonance => update({ resonance })} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.attack" label="Attack" value={params.attack} min={0.004} max={0.8} step={0.005} onChange={attack => update({ attack })} formatValue={v => `${Math.round(v * 1000)} ms`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.decay" label="Decay" value={params.decay} min={0.02} max={1.2} step={0.01} onChange={decay => update({ decay })} formatValue={v => `${Math.round(v * 1000)} ms`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.sustain" label="Sustain" value={params.sustain} min={0.05} max={1} step={0.01} onChange={sustain => update({ sustain })} formatValue={v => `${Math.round(v * 100)}%`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.release" label="Release" value={params.release} min={0.04} max={1.6} step={0.01} onChange={release => update({ release })} formatValue={v => `${Math.round(v * 1000)} ms`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="synth.detune" label="Detune" value={params.detune} min={0} max={24} step={0.5} onChange={detune => update({ detune })} formatValue={v => `${v.toFixed(1)} ct`} className="w-full" inputClassName="flex-1" />
+        </div>
+      </Panel>
+      <Panel className="p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-bold uppercase tracking-widest text-cyan-300">Keyboard</h2>
+          <span className="text-xs text-slate-400">C3 to C5 · click or tap a key</span>
+        </div>
+        <div
+          className="touch-none select-none"
+          onPointerDown={e => {
+            const key = (e.target as Element).closest('[data-midi]');
+            const midi = Number(key?.getAttribute('data-midi'));
+            if (Number.isFinite(midi)) {
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              press(midi);
+            }
+          }}
+          onPointerUp={releaseAll}
+          onPointerCancel={releaseAll}
+        >
+          <PianoKeyboardSVG startMidi={KEY_START} endMidi={KEY_END} activeMidiNotes={held} interactive={false} />
+        </div>
       </Panel>
       <Panel className="p-4 space-y-3">
         <h2 className="text-xs font-bold uppercase tracking-widest text-cyan-300">Effects Rack</h2>
-        <Knob learnId="fx.reverb" label="Reverb" value={fx.reverb} min={0} max={0.8} step={0.01} onChange={reverb => setFxRack({ reverb })} />
-        <Knob learnId="fx.delay" label="Delay" value={fx.delay} min={0} max={0.7} step={0.01} onChange={delay => setFxRack({ delay })} />
-        <Knob learnId="fx.delayTime" label="Delay Time" value={fx.delayTime} min={0.05} max={0.9} step={0.01} onChange={delayTime => setFxRack({ delayTime })} />
-        <Knob learnId="fx.chorus" label="Chorus" value={fx.chorus} min={0} max={0.6} step={0.01} onChange={chorus => setFxRack({ chorus })} />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
+          <Knob learnId="fx.reverb" label="Reverb" value={fx.reverb} min={0} max={0.8} step={0.01} onChange={reverb => setFxRack({ reverb })} formatValue={v => `${Math.round(v * 100)}%`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="fx.delay" label="Delay" value={fx.delay} min={0} max={0.7} step={0.01} onChange={delay => setFxRack({ delay })} formatValue={v => `${Math.round(v * 100)}%`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="fx.delayTime" label="Delay Time" value={fx.delayTime} min={0.05} max={0.9} step={0.01} onChange={delayTime => setFxRack({ delayTime })} formatValue={v => `${Math.round(v * 1000)} ms`} className="w-full" inputClassName="flex-1" />
+          <Knob learnId="fx.chorus" label="Chorus" value={fx.chorus} min={0} max={0.6} step={0.01} onChange={chorus => setFxRack({ chorus })} formatValue={v => `${Math.round(v * 100)}%`} className="w-full" inputClassName="flex-1" />
+        </div>
       </Panel>
     </div>
   );

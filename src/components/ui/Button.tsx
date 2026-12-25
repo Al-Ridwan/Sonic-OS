@@ -19,7 +19,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   neon: 'btn-neon px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40',
   ghost:
-    'px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer',
+    'px-3 py-1.5 rounded-xl border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
   toggle:
     'px-3 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 cursor-pointer',
   tab: 'px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer',

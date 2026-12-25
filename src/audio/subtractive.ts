@@ -100,6 +100,7 @@ export function playSubtractiveNote(
 }
 
 export function subtractiveNoteOn(midi: number, velocity = 100, params = loadSubtractiveParams()): void {
+  recordSessionEvent({ track: 'synth', kind: 'note', midi: [midi], durationMs: 400 });
   subtractiveNoteOff(midi);
   const ctx = getAudioContext();
   const dest = getChannelInput('synth', ctx);

@@ -6,6 +6,16 @@ export interface ScannedControl {
   min: number;
   max: number;
   kind: 'range' | 'select' | 'checkbox' | 'number';
+  group: string;
+}
+
+export function groupForControl(id: string, kind: ScannedControl['kind']): string {
+  if (id.startsWith('mixer.')) return 'Mixer';
+  if (id.startsWith('synth.') || id.startsWith('fx.')) return 'Synth & FX';
+  if (kind === 'select') return 'Menus';
+  if (kind === 'checkbox') return 'Toggles';
+  if (kind === 'number') return 'Number fields';
+  return 'Sliders';
 }
 
 const ATTR = 'data-midi-learn-id';
@@ -26,10 +36,16 @@ function slug(value: string): string {
 function labelFor(el: HTMLElement, index: number): string {
   const aria = el.getAttribute('aria-label') || el.getAttribute('title');
   if (aria) return aria;
-  const parentLabel = el.closest('label')?.textContent?.trim();
+  if (el instanceof HTMLSelectElement) {
+    const nearby = el.previousElementSibling?.textContent?.trim();
+    if (nearby && nearby.length < 40) return nearby;
+    return `Menu ${index + 1}`;
+  }
+  const parentLabel = el.closest('label')?.childNodes[0]?.textContent?.trim()
+    || el.closest('label')?.querySelector('span')?.textContent?.trim();
   if (parentLabel) return parentLabel.replace(/\s+/g, ' ').slice(0, 48);
   const prev = el.previousElementSibling?.textContent?.trim();
-  if (prev) return prev.slice(0, 48);
+  if (prev && prev.length < 40) return prev.slice(0, 48);
   return `Control ${index + 1}`;
 }
 
@@ -86,7 +102,8 @@ export function scanLearnableControls(root: ParentNode = document): ScannedContr
       ev.preventDefault();
       armMidiLearn(id);
     };
-    const scanned = { id, label, min, max, kind: kindOf(el) };
+    const kind = kindOf(el);
+    const scanned = { id, label, min, max, kind, group: groupForControl(id, kind) };
     catalog.set(id, scanned);
     return scanned;
   });

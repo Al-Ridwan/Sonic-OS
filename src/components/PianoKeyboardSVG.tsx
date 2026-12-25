@@ -86,6 +86,7 @@ export const PianoKeyboardSVG: React.FC<PianoKeyboardSVGProps> = ({
           return (
             <g
               key={k.midi}
+              data-midi={k.midi}
               className={interactive ? 'cursor-pointer' : undefined}
               onClick={() => interactive && onToggleMidi?.(k.midi)}
             >
@@ -137,6 +138,7 @@ export const PianoKeyboardSVG: React.FC<PianoKeyboardSVGProps> = ({
           return (
             <g
               key={k.midi}
+              data-midi={k.midi}
               className={interactive ? 'cursor-pointer' : undefined}
               onClick={() => interactive && onToggleMidi?.(k.midi)}
             >

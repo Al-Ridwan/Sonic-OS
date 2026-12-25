@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Square, Minus, Plus, Radio, SlidersHorizontal, Play, X } from 'lucide-react';
-import { getMasterSynthVolume, setMasterSynthVolume } from '../audio/synth';
+import { setMasterSynthVolume } from '../audio/synth';
 import {
   MIXER_CHANNELS,
   getMixerState,
@@ -30,7 +30,6 @@ export const FloatingMetronome: React.FC = () => {
   const { metroRunning, metroBeat, beatPulseKey } = useTransport();
 
   const [mixerOpen, setMixerOpen] = useState(false);
-  const [synthVol, setSynthVol] = useState(() => getMasterSynthVolume());
   const [mixer, setMixer] = useState<StudioMixerState>(() => getMixerState());
 
   useEffect(() => subscribeMixer(setMixer), []);
@@ -45,7 +44,6 @@ export const FloatingMetronome: React.FC = () => {
     return subscribeMidiLearnValues((id, value) => {
       if (id === 'mixer.master') setMasterMix(value);
       else if (id === 'mixer.legacySynth') {
-        setSynthVol(value);
         setMasterSynthVolume(value);
       } else if (id === 'mixer.droneVol') setDroneVol(value);
       else {
@@ -62,16 +60,15 @@ export const FloatingMetronome: React.FC = () => {
   const showDrone = droneOn && activeTab !== 'practice';
 
   const handleSynthVol = (v: number) => {
-    setSynthVol(v);
     setMasterSynthVolume(v);
   };
 
   return (
-    <div className="fixed bottom-20 md:bottom-5 right-4 z-50 flex flex-col items-end gap-2">
+    <div className="fixed bottom-[5.75rem] md:bottom-5 right-4 z-50 flex flex-col items-end gap-2">
       {/* Live Global Studio Mixer Drawer */}
       {mixerOpen && (
         <div
-          className="glass rounded-2xl p-3.5 w-72 max-h-[70vh] overflow-y-auto border-cyan-400/50 space-y-3"
+          className="glass rounded-2xl p-3.5 w-[min(22rem,calc(100vw-2rem))] max-h-[70vh] overflow-y-auto border-cyan-400/50 space-y-4"
           style={{ boxShadow: '0 10px 32px rgba(0,0,0,0.7), 0 0 22px rgba(0,240,255,0.2)' }}
         >
           <div className="flex items-center justify-between">
@@ -88,73 +85,74 @@ export const FloatingMetronome: React.FC = () => {
             </button>
           </div>
 
-          <Knob
-            learnId="mixer.master"
-            label="Master"
-            title={`Master ${Math.round(mixer.master * 100)}%`}
-            value={mixer.master}
-            min={0}
-            max={1}
-            step={0.02}
-            onChange={setMasterMix}
-            className="w-full justify-between"
-            inputClassName="w-28 accent-cyan-400"
-          />
-          {MIXER_CHANNELS.map(ch => (
-            <div key={ch.id} className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-300">
-                <span>{ch.label}</span>
-                <button
-                  onClick={() => setChannelMix(ch.id, { mute: !mixer.channels[ch.id].mute })}
-                  className="text-[10px] text-cyan-300 cursor-pointer"
-                >
-                  {mixer.channels[ch.id].mute ? 'Muted' : 'Live'}
-                </button>
-              </div>
-              <Knob
-                learnId={`mixer.${ch.id}.volume`}
-                label={`${ch.label} vol`}
-                value={mixer.channels[ch.id].volume}
-                min={0}
-                max={1}
-                step={0.02}
-                onChange={volume => setChannelMix(ch.id, { volume })}
-                inputClassName="w-24 accent-cyan-400"
-              />
-              <Knob
-                learnId={`mixer.${ch.id}.pan`}
-                label={`${ch.label} pan`}
-                value={mixer.channels[ch.id].pan}
-                min={-1}
-                max={1}
-                step={0.05}
-                onChange={pan => setChannelMix(ch.id, { pan })}
-                inputClassName="w-24 accent-fuchsia-400"
-              />
-            </div>
-          ))}
-          <div className="space-y-1">
-            <div className="flex justify-between text-[11px] text-slate-300">
-              <span>Legacy synth fader</span>
-              <span className="font-mono text-cyan-300">{Math.round(synthVol * 100)}%</span>
-            </div>
-            <input
-              type="range"
+          <div className="rounded-xl border border-cyan-500/25 bg-black/30 p-3 space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Master</div>
+            <Knob
+              learnId="mixer.master"
+              label="Level"
+              title={`Master ${Math.round(mixer.master * 100)}%`}
+              value={mixer.master}
               min={0}
               max={1}
               step={0.02}
-              value={synthVol}
-              aria-label="Legacy synth fader"
-              data-midi-learn-id="mixer.legacySynth"
-              onChange={e => handleSynthVol(Number(e.target.value))}
-              className="w-full accent-cyan-400"
+              onChange={setMasterMix}
+              formatValue={v => `${Math.round(v * 100)}%`}
+              className="w-full justify-between"
+              inputClassName="flex-1 accent-cyan-400"
             />
           </div>
 
-          {/* Background Drone Pad */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span>Drone ({SHARP_NOTES[droneRoot]})</span>
+          <div className="space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Channels</div>
+            {MIXER_CHANNELS.map(ch => (
+              <div key={ch.id} className="rounded-xl border border-slate-800 bg-black/25 p-2.5 space-y-1.5">
+                <div className="flex justify-between items-center text-xs text-slate-200">
+                  <span className="font-semibold">{ch.label}</span>
+                  <button
+                    onClick={() => setChannelMix(ch.id, { mute: !mixer.channels[ch.id].mute })}
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer ${
+                      mixer.channels[ch.id].mute
+                        ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                        : 'border-emerald-400/40 text-emerald-200'
+                    }`}
+                  >
+                    {mixer.channels[ch.id].mute ? 'Muted' : 'Live'}
+                  </button>
+                </div>
+                <Knob
+                  learnId={`mixer.${ch.id}.volume`}
+                  label="Vol"
+                  value={mixer.channels[ch.id].volume}
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  onChange={volume => {
+                    setChannelMix(ch.id, { volume });
+                    if (ch.id === 'synth') handleSynthVol(volume);
+                  }}
+                  formatValue={v => `${Math.round(v * 100)}%`}
+                  className="w-full"
+                  inputClassName="flex-1 accent-cyan-400"
+                />
+                <Knob
+                  learnId={`mixer.${ch.id}.pan`}
+                  label="Pan"
+                  value={mixer.channels[ch.id].pan}
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  onChange={pan => setChannelMix(ch.id, { pan })}
+                  formatValue={v => (v === 0 ? 'C' : v < 0 ? `L${Math.round(Math.abs(v) * 100)}` : `R${Math.round(v * 100)}`)}
+                  className="w-full"
+                  inputClassName="flex-1 accent-fuchsia-400"
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-fuchsia-500/20 bg-black/25 p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-200">
+              <span className="font-semibold">Drone ({SHARP_NOTES[droneRoot]})</span>
               <button
                 onClick={toggleDrone}
                 className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
@@ -166,21 +164,21 @@ export const FloatingMetronome: React.FC = () => {
                 {droneOn ? 'ON' : 'OFF'}
               </button>
             </div>
-            <input
-              type="range"
+            <Knob
+              learnId="mixer.droneVol"
+              label="Level"
+              value={droneVol}
               min={0.05}
               max={1}
               step={0.05}
-              value={droneVol}
-              aria-label="Drone volume"
-              data-midi-learn-id="mixer.droneVol"
-              onChange={e => setDroneVol(Number(e.target.value))}
-              className="w-full accent-fuchsia-400"
+              onChange={setDroneVol}
+              formatValue={v => `${Math.round(v * 100)}%`}
+              className="w-full"
+              inputClassName="flex-1 accent-fuchsia-400"
             />
           </div>
 
-          {/* Metronome Quick Toggle */}
-          <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
+          <div className="flex items-center justify-between pt-1 border-t border-slate-800 text-xs">
             <span className="font-mono text-cyan-200">{bpm} BPM</span>
             <button
               onClick={toggleMetronome}
@@ -194,8 +192,8 @@ export const FloatingMetronome: React.FC = () => {
               {metroRunning ? 'Stop Click' : 'Start Click'}
             </button>
           </div>
-          <div className="text-[10px] text-slate-500 font-mono">
-            Hotkeys: Alt+M Metro &bull; Alt+D Drone &bull; Alt+S Split
+          <div className="text-[11px] text-slate-400 font-mono">
+            Hotkeys: Alt+M Metro · Alt+D Drone · Alt+S Split
           </div>
         </div>
       )}

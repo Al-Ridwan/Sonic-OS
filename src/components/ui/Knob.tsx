@@ -12,6 +12,8 @@ export interface KnobProps {
   inputClassName?: string;
   title?: string;
   learnId?: string;
+  showValue?: boolean;
+  formatValue?: (value: number) => string;
 }
 
 export const Knob: React.FC<KnobProps> = ({
@@ -26,9 +28,11 @@ export const Knob: React.FC<KnobProps> = ({
   inputClassName = '',
   title,
   learnId,
+  showValue = true,
+  formatValue,
 }) => (
-  <label className={`text-xs text-slate-300 flex items-center gap-2 ${className}`.trim()}>
-    {label ? <span className={labelClassName}>{label}</span> : null}
+  <label className={`text-sm text-slate-200 flex items-center gap-2 ${className}`.trim()}>
+    {label ? <span className={`min-w-20 ${labelClassName}`.trim()}>{label}</span> : null}
     <input
       type="range"
       min={min}
@@ -39,7 +43,12 @@ export const Knob: React.FC<KnobProps> = ({
       aria-label={label}
       data-midi-learn-id={learnId}
       onChange={e => onChange(Number(e.target.value))}
-      className={inputClassName}
+      className={`accent-cyan-400 ${inputClassName}`.trim()}
     />
+    {showValue ? (
+      <span className="min-w-12 text-right font-mono text-xs text-cyan-200">
+        {formatValue ? formatValue(value) : Number.isInteger(value) ? String(value) : value.toFixed(2)}
+      </span>
+    ) : null}
   </label>
 );

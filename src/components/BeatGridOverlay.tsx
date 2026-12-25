@@ -31,7 +31,7 @@ export const BeatGridOverlay: React.FC<{ open: boolean; onClose: () => void }> =
   };
 
   return (
-    <div className="fixed inset-x-3 bottom-24 md:bottom-6 z-40">
+    <div className="fixed inset-x-3 bottom-[7.75rem] md:left-[17.5rem] md:right-6 md:bottom-6 z-[56]">
       <Panel className="p-3 space-y-2 border border-cyan-400/30">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold uppercase tracking-widest text-cyan-300">Visual Beat Grid</span>
@@ -64,14 +64,14 @@ export const BeatGridOverlay: React.FC<{ open: boolean; onClose: () => void }> =
                     ? pattern.accents[idx]
                       ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100'
                       : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
-                    : 'border-slate-700 text-slate-500'
+                    : 'border-slate-700 text-slate-400'
               }`}
             >
               {idx + 1}
             </button>
           ))}
         </div>
-        <p className="text-[10px] text-slate-500">Click to draw hits. Right-click to accent. Custom rhythms play with the click.</p>
+        <p className="text-xs text-slate-300">Click to draw hits. Right-click to accent. Custom rhythms play with the click.</p>
       </Panel>
     </div>
   );

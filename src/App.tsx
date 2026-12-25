@@ -150,6 +150,7 @@ interface NavItem {
   label: string;
   short: string;
   icon: React.FC<{ className?: string }>;
+  section?: string;
 }
 
 interface NavGroup {
@@ -217,12 +218,12 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'resynth', label: 'Resynth & Riff Reel', short: 'Reel', icon: Video },
       { id: 'bandsync', label: 'Band Mesh & SysEx', short: 'Mesh', icon: Wifi },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
-      { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform },
-      { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music },
-      { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc },
-      { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive },
-      { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders },
-      { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound },
+      { id: 'synthfx', label: 'Synth & Studio FX', short: 'Synth', icon: AudioWaveform, section: 'Studio Lab' },
+      { id: 'progression', label: 'Progression Builder', short: 'Prog', icon: Music, section: 'Studio Lab' },
+      { id: 'session', label: 'Session Recorder', short: 'Session', icon: Disc, section: 'Studio Lab' },
+      { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive, section: 'Studio Lab' },
+      { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders, section: 'Studio Lab' },
+      { id: 'profile', label: 'Profile & Cloud Sync', short: 'Profile', icon: UserRound, section: 'Studio Lab' },
     ],
   },
 ];
@@ -532,43 +533,50 @@ const AppShell: React.FC = () => {
         <nav className="flex-1 overflow-y-auto space-y-3 pr-1">
           {NAV_GROUPS.map(group => (
             <div key={group.id} className="space-y-1">
-              <div className="px-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+              <div className="px-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
                 {group.title}
               </div>
-              {group.items.map(item => {
+              {group.items.map((item, idx) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const showSection = Boolean(item.section && item.section !== group.items[idx - 1]?.section);
                 return (
-                  <button
-                    key={item.id}
-                    onClick={() => setActiveTab(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl border border-transparent text-xs font-medium transition cursor-pointer ${
-                      active
-                        ? 'nav-active'
-                        : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </span>
-                    {item.id === 'metronome' && metroRunning && (
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    )}
-                    {item.id === 'practice' && droneOn && (
-                      <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse" />
-                    )}
-                    {item.id === 'midi' && midiConnected && (
-                      <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                    )}
-                  </button>
+                  <React.Fragment key={item.id}>
+                    {showSection ? (
+                      <div className="px-2 pt-2 text-[10px] font-bold uppercase tracking-widest text-cyan-400/80">
+                        {item.section}
+                      </div>
+                    ) : null}
+                    <button
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl border border-transparent text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? 'nav-active'
+                          : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.id === 'metronome' && metroRunning && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      )}
+                      {item.id === 'practice' && droneOn && (
+                        <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse" />
+                      )}
+                      {item.id === 'midi' && midiConnected && (
+                        <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                      )}
+                    </button>
+                  </React.Fragment>
                 );
               })}
             </div>
           ))}
         </nav>
 
-        <div className="text-[10px] text-slate-500 px-1 pt-2 border-t border-slate-800/80">
+        <div className="text-[10px] text-slate-400 px-1 pt-2 border-t border-slate-800/80">
           100% Offline PWA &bull; Zero Cloud
         </div>
       </aside>
@@ -618,7 +626,7 @@ const AppShell: React.FC = () => {
 
       {/* Main Content */}
       <main
-        className={`flex-1 min-w-0 p-4 md:p-6 pb-24 md:pb-10 w-full mx-auto ${
+        className={`flex-1 min-w-0 p-4 md:p-6 pb-36 md:pb-24 w-full mx-auto ${
           splitTab ? 'max-w-[1640px]' : 'max-w-6xl'
         }`}
       >
@@ -721,7 +729,7 @@ const AppShell: React.FC = () => {
       <BeatGridOverlay open={beatGridOpen} onClose={() => setBeatGridOpen(false)} />
       <button
         onClick={() => setBeatGridOpen(o => !o)}
-        className="fixed bottom-20 md:bottom-5 left-28 z-50 glass rounded-full px-3 py-2 text-[11px] text-cyan-200 border border-cyan-500/35 cursor-pointer"
+        className="fixed bottom-[5.75rem] md:bottom-5 left-[6.75rem] md:left-[23.75rem] z-50 glass rounded-full px-3 py-2 text-[11px] text-cyan-200 border border-cyan-500/35 cursor-pointer"
       >
         Beat Grid
       </button>
@@ -729,7 +737,7 @@ const AppShell: React.FC = () => {
       {/* Mobile Floating Group Picker Drawer */}
       {openMobileGroup && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-black/60 flex items-end"
+          className="md:hidden fixed inset-0 z-[70] bg-black/60 flex items-end"
           onClick={() => setMobileGroupId(null)}
         >
           <div
@@ -747,26 +755,33 @@ const AppShell: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {openMobileGroup.items.map(item => {
+            <div className="grid grid-cols-2 gap-2 max-h-[60vh] overflow-y-auto">
+              {openMobileGroup.items.map((item, idx) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const showSection = Boolean(item.section && item.section !== openMobileGroup.items[idx - 1]?.section);
                 return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileGroupId(null);
-                    }}
-                    className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left ${
-                      active
-                        ? 'nav-active'
-                        : 'border-slate-800 bg-slate-900/70 text-slate-200'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
+                  <React.Fragment key={item.id}>
+                    {showSection ? (
+                      <div className="col-span-2 pt-1 text-[10px] font-bold uppercase tracking-widest text-cyan-400/80">
+                        {item.section}
+                      </div>
+                    ) : null}
+                    <button
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileGroupId(null);
+                      }}
+                      className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left ${
+                        active
+                          ? 'nav-active'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -775,7 +790,7 @@ const AppShell: React.FC = () => {
       )}
 
       {/* Mobile 4-Group Bottom Dock */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-4 px-2 py-1.5 gap-1">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-4 px-2 py-1.5 gap-1">
         {NAV_GROUPS.map(group => {
           const Icon = group.icon;
           const isGroupActive = activeGroupId === group.id;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Square } from 'lucide-react';
+import { Circle, Play, Square } from 'lucide-react';
 import { Button } from './Button';
 
 export interface TransportProps {
@@ -11,6 +11,7 @@ export interface TransportProps {
   filledIcons?: boolean;
   className?: string;
   stopVariant?: 'neon' | 'danger';
+  record?: boolean;
 }
 
 export const Transport: React.FC<TransportProps> = ({
@@ -22,9 +23,10 @@ export const Transport: React.FC<TransportProps> = ({
   filledIcons = false,
   className = '',
   stopVariant = 'neon',
+  record = false,
 }) => {
   const iconClass = filledIcons ? 'w-3.5 h-3.5 fill-current' : 'w-3.5 h-3.5';
-  const variant = playing && stopVariant === 'danger' ? 'danger' : 'neon';
+  const variant = playing && (stopVariant === 'danger' || record) ? 'danger' : 'neon';
 
   return (
     <Button
@@ -33,7 +35,7 @@ export const Transport: React.FC<TransportProps> = ({
       disabled={disabled}
       className={className}
     >
-      {playing ? <Square className={iconClass} /> : <Play className={iconClass} />}
+      {playing ? <Square className={iconClass} /> : record ? <Circle className="w-3.5 h-3.5 fill-current" /> : <Play className={iconClass} />}
       {playing ? stopLabel : playLabel}
     </Button>
   );

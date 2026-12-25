@@ -21,7 +21,7 @@ export const MidiLearnHost: React.FC = () => {
 
   if (!armed) return null;
   return (
-    <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[60] rounded-full border border-amber-400/50 bg-black/80 px-3 py-1 text-[11px] text-amber-200">
+    <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[80] rounded-full border border-amber-400/50 bg-black/80 px-3 py-1 text-[11px] text-amber-200">
       MIDI Learn armed: move a hardware knob for {armed}. Right-click any slider to arm it.
     </div>
   );

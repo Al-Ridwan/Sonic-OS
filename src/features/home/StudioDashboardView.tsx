@@ -240,7 +240,7 @@ export const StudioDashboardView: React.FC = () => {
           <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">
             Flagship Studio Modules
           </h2>
-          <span className="text-[11px] font-mono text-slate-500">Press Ctrl+K for instant jump</span>
+          <span className="text-[11px] font-mono text-slate-400">Press Ctrl+K for instant jump</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -270,6 +270,28 @@ export const StudioDashboardView: React.FC = () => {
                     {tool.subtitle}
                   </p>
                 </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Studio Lab</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {QUICK_PRO_LABS.filter(lab => ['synthfx', 'progression', 'session', 'takes', 'snapshots', 'midilearn'].includes(lab.tab)).map(lab => {
+            const Icon = lab.icon;
+            return (
+              <button
+                key={lab.tab}
+                onClick={() => setActiveTab(lab.tab)}
+                className="studio-card text-left rounded-2xl p-4 border border-cyan-500/25 bg-black/35 hover:border-cyan-400/50 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Icon className="w-4 h-4 text-cyan-300" />
+                  {lab.label}
+                </div>
+                <p className="text-xs text-slate-300 mt-1">Open this studio tool</p>
               </button>
             );
           })}
