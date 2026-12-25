@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ensureChordsOnLyrics,
   generateOfflineSongwriterDraft,
   generateStyleProgression,
   reharmonizeChordSymbols,
@@ -56,5 +57,15 @@ describe('Offline AI Coach, Model Cache & OCR utilities', () => {
     const formatted = formatOcrToSongbook('C G Am F\nHello world');
     expect(formatted).toContain('[C] [G] [Am] [F]');
     expect(formatted).toContain('Hello world');
+  });
+
+  it('guarantees chords on every lyric line even when LLM omits brackets', () => {
+    const res = ensureChordsOnLyrics(
+      'CHORDS: Dm9 G9 Cmaj7 A7\n[Verse 1]\nWalking down the quiet street tonight\nShadows dancing in the neon light',
+      ['C', 'G', 'Am', 'F']
+    );
+    expect(res.composedChords).toEqual(['Dm9', 'G9', 'Cmaj7', 'A7']);
+    expect(res.formatted).toContain('[Dm9]Walking');
+    expect(res.formatted).toContain('[G9]Shadows');
   });
 });

@@ -630,6 +630,77 @@ const LYRIC_CREATIVE_ANGLES = [
   },
 ];
 
+const SECTION_HEADER_RE = /^\[?(intro|verse\s*\d*|pre-?chorus|chorus|bridge|outro|hook)\]?:?$/i;
+const INLINE_CHORD_RE = /\[([A-G](?:#|b)?(?:maj7|min7|m7|m9|maj9|m|dim|aug|sus2|sus4|add9|7|9|6)?(?:\/[A-G](?:#|b)?)?)\]/g;
+
+/**
+ * Guarantees every lyric line in a generated song has Songbook [Chord] brackets,
+ * and extracts any valid chords composed by the model.
+ */
+export function ensureChordsOnLyrics(
+  rawText: string,
+  fallbackChords: string[]
+): { formatted: string; composedChords: string[] } {
+  const safeFallback = fallbackChords.length >= 4 ? fallbackChords : ['C', 'G', 'Am7', 'Fmaj7'];
+  const lines = rawText.split(/\r?\n/);
+
+  // Extract any chords the model explicitly proposed on a CHORDS: line or inline brackets
+  const extracted: string[] = [];
+  const cleanedLines: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^chords\s*:/i.test(trimmed)) {
+      const tokens = trimmed
+        .replace(/^chords\s*:/i, '')
+        .split(/[\s,|→-]+/)
+        .map(t => t.replace(/[[\]]/g, '').trim())
+        .filter(t => Boolean(parseChordSymbol(t)));
+      extracted.push(...tokens);
+      continue;
+    }
+    const matches = [...trimmed.matchAll(INLINE_CHORD_RE)];
+    for (const m of matches) {
+      if (m[1] && parseChordSymbol(m[1])) extracted.push(m[1]);
+    }
+    cleanedLines.push(rawLine);
+  }
+
+  const uniqueExtracted = Array.from(new Set(extracted));
+  const chordPool = uniqueExtracted.length >= 3 ? uniqueExtracted : safeFallback;
+
+  let lineChordIdx = 0;
+  const formattedLines = cleanedLines.map(rawLine => {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#') || SECTION_HEADER_RE.test(trimmed)) {
+      return rawLine;
+    }
+    // Reset chord index slightly on section starts handled above; check if line already has a valid chord bracket
+    if (INLINE_CHORD_RE.test(trimmed)) {
+      INLINE_CHORD_RE.lastIndex = 0;
+      lineChordIdx++;
+      return rawLine;
+    }
+    INLINE_CHORD_RE.lastIndex = 0;
+    const primary = chordPool[lineChordIdx % chordPool.length];
+    lineChordIdx++;
+
+    // For longer lyric lines (7+ words), also place the next chord mid-line for natural harmonic movement
+    const words = trimmed.split(/\s+/);
+    if (words.length >= 7) {
+      const splitAt = Math.floor(words.length / 2);
+      const secondary = chordPool[lineChordIdx % chordPool.length];
+      return `[${primary}]${words.slice(0, splitAt).join(' ')} [${secondary}]${words.slice(splitAt).join(' ')}`;
+    }
+    return `[${primary}]${trimmed}`;
+  });
+
+  return {
+    formatted: formattedLines.join('\n').trim(),
+    composedChords: chordPool.slice(0, 8),
+  };
+}
+
 let neuralTakeCounter = 0;
 
 export async function draftLyricsWithNeuralCoach(
@@ -638,7 +709,7 @@ export async function draftLyricsWithNeuralCoach(
   chords: string[],
   style: CoachStyle,
   previousDraft?: string
-): Promise<{ draft: string; angleName: string; takeNumber: number }> {
+): Promise<{ draft: string; composedChords: string[]; angleName: string; takeNumber: number }> {
   const safeChords = chords.length >= 4 ? chords.slice(0, 4) : ['C', 'G', 'Am7', 'Fmaj7'];
   const takeNumber = ++neuralTakeCounter;
   const angle = LYRIC_CREATIVE_ANGLES[(takeNumber - 1) % LYRIC_CREATIVE_ANGLES.length];
@@ -653,13 +724,12 @@ export async function draftLyricsWithNeuralCoach(
     : undefined;
 
   const systemPrompt =
-    'You are an original songwriter. Every take must feel like a brand-new song with fresh imagery, unique rhymes, and zero repeated lines. Put chord brackets like [C] at the start of each line.';
+    'You are a songwriter who composes both chords and lyrics together. Put chord brackets like [Am7] or [Cmaj7] directly before the lyrics on EVERY line. Never repeat lines.';
   const userPrompt = [
     `Take #${takeNumber} (${angle.name}): ${angle.directive}`,
-    `Write a ${style} song titled "${title.trim() || 'Untitled'}" about "${theme.trim() || 'late night city glow'}".`,
-    `Use these 4 chords in order: [${safeChords.join('], [')}].`,
+    `Compose chords and original ${style} lyrics titled "${title.trim() || 'Untitled'}" about "${theme.trim() || 'late night city glow'}".`,
+    `Start with a line "CHORDS: ${safeChords.join(' ')}" (or compose your own 4 fitting chords), then write [Verse 1] (4 lines), [Chorus] (4 lines), [Bridge] (2 lines) with [Chord] brackets on every lyric line.`,
     prevFirstLine ? `Make this a totally different angle and do NOT reuse wording like "${prevFirstLine}".` : '',
-    'Output exactly: [Verse 1] (4 unique lines), [Chorus] (4 unique lines), [Bridge] (2 unique lines). Do not repeat lines.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -676,8 +746,19 @@ export async function draftLyricsWithNeuralCoach(
   });
 
   const reply = String(res.reply || '').trim();
+  if (!reply) {
+    return {
+      draft: generateOfflineSongwriterDraft(title, theme, chords, style),
+      composedChords: safeChords,
+      angleName: angle.name,
+      takeNumber,
+    };
+  }
+
+  const { formatted, composedChords } = ensureChordsOnLyrics(reply, safeChords);
   return {
-    draft: reply || generateOfflineSongwriterDraft(title, theme, chords, style),
+    draft: formatted,
+    composedChords,
     angleName: angle.name,
     takeNumber,
   };

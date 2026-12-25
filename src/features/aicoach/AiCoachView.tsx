@@ -30,7 +30,7 @@ import { detectWebGpuSupport } from '../../ai/modelCache';
 import { playChordAudio } from '../../audio/synth';
 import { useStudio } from '../../context/AppContext';
 import { LIVE_SONGWRITER_KEY } from '../../studio/currentMidi';
-import { getChordData } from '../../theory/chords';
+import { getChordData, parseChordSymbol } from '../../theory/chords';
 import { SHARP_NOTES } from '../../theory/notes';
 
 interface ChatMessage {
@@ -114,15 +114,19 @@ export const AiCoachView: React.FC = () => {
   };
 
   const handleSendToSongwriter = () => {
-    const bars = generated.chords.map((c, idx) => ({
-      id: `ai-bar-${Date.now()}-${idx}`,
-      section: c.section,
-      rootPc: c.rootPc,
-      qualityId: c.qualityId,
-      beats: 4,
-    }));
+    const bars = activeChords.map((sym, idx) => {
+      const parsed = parseChordSymbol(sym);
+      const fallback = generated.chords[idx % generated.chords.length];
+      return {
+        id: `ai-bar-${Date.now()}-${idx}`,
+        section: idx < 4 ? 'Verse' : 'Chorus',
+        rootPc: parsed ? parsed.rootPc : fallback.rootPc,
+        qualityId: parsed ? parsed.qualityId : fallback.qualityId,
+        beats: 4,
+      };
+    });
     localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
-    setStatusBanner(`Sent ${bars.length} bars (${generated.keyLabel} ${style}) to Songwriter & MIDI.`);
+    setStatusBanner(`Sent ${bars.length} composed bars (${activeChords.join(' – ')}) to Songwriter & MIDI.`);
     setActiveTab('songwriter');
   };
 
@@ -130,15 +134,19 @@ export const AiCoachView: React.FC = () => {
     if (lyricsBusy) return;
     if (neuralState === 'ready') {
       setLyricsBusy(true);
-      setStatusBanner('Writing a fresh take with your offline Neural Pack…');
+      setStatusBanner('Composing fresh chords + lyrics with your offline Neural Pack…');
       try {
         const res = await draftLyricsWithNeuralCoach(songTitle, songTheme, activeChords, style, lyricDraft);
         setLyricDraft(res.draft);
-        setStatusBanner(`Take #${res.takeNumber} (${res.angleName}) — click Draft Lyrics again for a totally different angle.`);
+        if (res.composedChords.length >= 3) {
+          setCustomChords(res.composedChords);
+          setReharmNote(`Composed chords: ${res.composedChords.join(' → ')}`);
+        }
+        setStatusBanner(`Take #${res.takeNumber} (${res.angleName}) — chords & lyrics composed together.`);
       } catch {
         const fallback = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
         setLyricDraft(fallback);
-        setStatusBanner('Generated fresh offline Songbook variation.');
+        setStatusBanner('Generated fresh offline chord + lyric chart.');
       } finally {
         setLyricsBusy(false);
       }
@@ -146,7 +154,7 @@ export const AiCoachView: React.FC = () => {
     }
     const draft = generateOfflineSongwriterDraft(songTitle, songTheme, activeChords, style);
     setLyricDraft(draft);
-    setStatusBanner('Generated fresh Songbook variation (0 MB) — click again for a different take.');
+    setStatusBanner('Generated fresh chord + lyric variation (0 MB) — click again for a different take.');
   };
 
   const handleSaveToSongbook = () => {
@@ -412,10 +420,14 @@ export const AiCoachView: React.FC = () => {
         <div className="flex flex-wrap gap-2">
           {activeChords.map((sym, idx) => {
             const meta = generated.chords[idx];
+            const parsed = parseChordSymbol(sym);
             return (
               <button
                 key={`${sym}-${idx}`}
-                onClick={() => meta && handleAuditionChord(meta.rootPc, meta.qualityId)}
+                onClick={() => {
+                  if (parsed) handleAuditionChord(parsed.rootPc, parsed.qualityId);
+                  else if (meta) handleAuditionChord(meta.rootPc, meta.qualityId);
+                }}
                 className="px-3 py-2 rounded-xl border border-fuchsia-500/35 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-left cursor-pointer"
               >
                 <div className="text-xs font-bold text-white font-mono">{sym}</div>
@@ -475,7 +487,7 @@ export const AiCoachView: React.FC = () => {
                 disabled={lyricsBusy}
                 className="flex-1 btn-neon py-1.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                {lyricsBusy ? 'Writing…' : 'Draft Lyrics'}
+                {lyricsBusy ? 'Composing…' : 'Compose Chords + Lyrics'}
               </button>
               <button
                 onClick={handleSaveToSongbook}
@@ -486,13 +498,41 @@ export const AiCoachView: React.FC = () => {
             </div>
           </div>
 
-          <textarea
-            rows={6}
-            value={lyricDraft}
-            onChange={e => setLyricDraft(e.target.value)}
-            placeholder="Click 'Draft Lyrics' to generate a Verse / Chorus / Bridge mapped to your chords in Songbook format..."
-            className="md:col-span-2 w-full rounded-xl bg-[#060a14] border border-fuchsia-500/30 p-2.5 font-mono text-xs text-fuchsia-100 outline-none"
-          />
+          <div className="md:col-span-2 space-y-2">
+            <textarea
+              rows={6}
+              value={lyricDraft}
+              onChange={e => setLyricDraft(e.target.value)}
+              placeholder="Click 'Compose Chords + Lyrics' to generate a Verse / Chorus / Bridge with chords mapped onto every line..."
+              className="w-full rounded-xl bg-[#060a14] border border-fuchsia-500/30 p-2.5 font-mono text-xs text-fuchsia-100 outline-none"
+            />
+            {lyricDraft.trim() && (
+              <div className="rounded-xl bg-[#070c18] border border-cyan-500/25 p-3 space-y-1 text-xs font-mono max-h-48 overflow-y-auto">
+                <div className="text-[10px] uppercase tracking-wider text-cyan-300 mb-1">
+                  Live Chord + Lyric Sheet Preview
+                </div>
+                {lyricDraft.split(/\r?\n/).map((line, i) => {
+                  const parts = line.split(/(\[[^\]]+\])/g);
+                  return (
+                    <div key={i} className="leading-relaxed text-slate-200 min-h-[1em]">
+                      {parts.map((part, j) =>
+                        part.startsWith('[') && part.endsWith(']') ? (
+                          <span
+                            key={j}
+                            className="inline-block px-1.5 py-0.2 mr-1 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold"
+                          >
+                            {part.slice(1, -1)}
+                          </span>
+                        ) : (
+                          <span key={j}>{part}</span>
+                        )
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
