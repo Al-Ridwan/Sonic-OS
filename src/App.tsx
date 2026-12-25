@@ -468,14 +468,19 @@ const AppShell: React.FC = () => {
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md p-4 gap-3 sticky top-0 h-screen">
         <div className="flex items-center justify-between px-1">
-          <div>
-            <div className="text-lg font-black tracking-widest neon-cyan">
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            className="text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-lg"
+            title="Go to Studio Cockpit Dashboard"
+          >
+            <div className="text-lg font-black tracking-widest neon-cyan group-hover:opacity-85 transition">
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              31 Pro Studio Tools
+              33 Pro Studio Tools
             </div>
-          </div>
+          </button>
           <div className="flex flex-col items-end gap-1">
             <span className="text-[10px] px-2 py-0.5 rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300 font-mono">
               OFFLINE
@@ -597,16 +602,24 @@ const AppShell: React.FC = () => {
         </nav>
 
         <div className="text-[10px] text-slate-400 px-1 pt-2 border-t border-slate-800/80">
-          100% Offline PWA &bull; Zero Cloud
+          Offline-First PWA &bull; Optional Cloud Sync
         </div>
       </aside>
 
       {/* Mobile Top Header (with Command Search + Sound Voice parity!) */}
       <header className="md:hidden flex items-center justify-between gap-2 px-3 py-2.5 border-b border-cyan-500/15 bg-[#070b15]/96 sticky top-0 z-30">
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-sm font-black tracking-widest neon-cyan">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('home');
+              setMobileGroupId(null);
+            }}
+            className="text-sm font-black tracking-widest neon-cyan active:scale-95 transition cursor-pointer"
+            title="Go to Studio Cockpit Dashboard"
+          >
             SONIC<span className="neon-violet">.OS</span>
-          </span>
+          </button>
           <span className="text-[9px] px-1.5 py-0.5 rounded-full border border-amber-400/40 bg-amber-400/10 text-amber-300 font-mono">
             {practiceStreak.currentDays}d
           </span>
@@ -764,14 +777,14 @@ const AppShell: React.FC = () => {
         Beat Grid
       </button>
 
-      {/* Mobile Floating Group Picker Drawer */}
+      {/* Mobile Floating Group Picker Drawer (sits strictly above bottom dock & overlays) */}
       {openMobileGroup && (
         <div
-          className="md:hidden fixed inset-0 z-[70] bg-black/60 flex items-end"
+          className="md:hidden fixed inset-0 z-[75] bg-black/65 backdrop-blur-[2px] flex items-end"
           onClick={() => setMobileGroupId(null)}
         >
           <div
-            className="w-full bg-[#090f1e] border-t border-cyan-500/35 rounded-t-2xl p-4 pb-20 space-y-3"
+            className="w-full bg-[#090f1e] border-t border-cyan-500/40 rounded-t-2xl p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 shadow-2xl"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -819,8 +832,8 @@ const AppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile 4-Group Bottom Dock */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-4 px-2 py-1.5 gap-1">
+      {/* Mobile 5-Group Bottom Dock */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-5 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-1">
         {NAV_GROUPS.map(group => {
           const Icon = group.icon;
           const isGroupActive = activeGroupId === group.id;
