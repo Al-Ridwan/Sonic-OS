@@ -877,6 +877,13 @@ const AppShell: React.FC = () => {
                   </ModuleErrorBoundary>
                 </div>
               )}
+              {visitedPersistent.has('deconstructor') && (
+                <div className={activeTab === 'deconstructor' ? 'block' : 'hidden'}>
+                  <ModuleErrorBoundary resetKey="deconstructor">
+                    <SongDeconstructorView />
+                  </ModuleErrorBoundary>
+                </div>
+              )}
 
               {/* Standard On-Demand Modules */}
               {!PERSISTENT_AUDIO_TABS.includes(activeTab) && (
@@ -1014,8 +1021,8 @@ const AppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile 5-Group Bottom Dock */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] sonic-chrome border-t grid grid-cols-5 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-1">
+      {/* Mobile 6-Group Bottom Dock */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] sonic-chrome border-t grid grid-cols-6 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-0.5">
         {NAV_GROUPS.map(group => {
           const Icon = group.icon;
           const isGroupActive = activeGroupId === group.id;
@@ -1023,13 +1030,20 @@ const AppShell: React.FC = () => {
           return (
             <button
               key={group.id}
-              onClick={() => setMobileGroupId(isDrawerOpen ? null : group.id)}
+              onClick={() => {
+                if (group.items.length === 1) {
+                  setActiveTab(group.items[0].id);
+                  setMobileGroupId(null);
+                } else {
+                  setMobileGroupId(isDrawerOpen ? null : group.id);
+                }
+              }}
               className={`min-h-[44px] py-1.5 rounded-xl border border-transparent flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
                 isGroupActive || isDrawerOpen ? 'nav-active' : 'text-slate-300'
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{group.shortTitle}</span>
+              <span className="truncate max-w-full px-0.5">{group.shortTitle}</span>
             </button>
           );
         })}
