@@ -123,6 +123,7 @@ const FLAGSHIP_TOOLS: LaunchCard[] = [
 ];
 
 const QUICK_PRO_LABS: { tab: AppTab; label: string; icon: React.FC<{ className?: string }> }[] = [
+  { tab: 'deconstructor', label: 'Song Deconstructor & Solo Analyzer', icon: Activity },
   { tab: 'drummachine', label: 'Drum Machine & Beat Pads', icon: Disc3 },
   { tab: 'songbook', label: 'OLED Songbook & Stage', icon: FileText },
   { tab: 'looper', label: '4-Track Riff Looper', icon: Disc },

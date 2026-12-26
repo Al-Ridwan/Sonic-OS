@@ -1,0 +1,799 @@
+import { detectPitchFromBuffer } from './pitch';
+import { analyzePcmChords, type AnalyzedChordSegment } from './songAnalyzer';
+import { mod12, pitchClassToName, SHARP_NOTES } from '../theory/notes';
+import type { MidiChordEvent } from '../theory/midiExport';
+
+export interface SongSection {
+  id: string;
+  label: 'Intro' | 'Verse' | 'Pre-Chorus' | 'Chorus' | 'Bridge' | 'Solo' | 'Outro';
+  startSec: number;
+  endSec: number;
+  avgEnergy: number; // 0..1
+  avgBrightness: number; // 0..1
+  dominantChords: string[];
+  color: string;
+}
+
+export interface MixBandProfile {
+  subBassPct: number; // < 220 Hz
+  chordsMidPct: number; // 220..900 Hz
+  leadVocalPct: number; // 900..3500 Hz
+  airCymbalPct: number; // > 3500 Hz
+  dynamicRangeDb: number;
+}
+
+export interface RomanChordItem {
+  startSec: number;
+  endSec: number;
+  symbol: string;
+  roman: string;
+  rootPc: number;
+  qualityId: string;
+  isBorrowed: boolean;
+}
+
+export interface SoloNoteEvent {
+  timeSec: number;
+  durationSec: number;
+  midi: number;
+  noteName: string;
+  isChordTone: boolean;
+  isBend: boolean;
+}
+
+export interface SoloDissection {
+  startSec: number;
+  endSec: number;
+  detectedScale: string;
+  scaleConfidencePct: number;
+  chordToneHitPct: number;
+  notesPerSec: number;
+  spacePct: number;
+  bendsDetected: number;
+  lowestNote: string;
+  highestNote: string;
+  climaxNote: string;
+  climaxTimeSec: number;
+  noteCount: number;
+  activePitchClasses: number[];
+  events: SoloNoteEvent[];
+  midiSteps: MidiChordEvent[];
+}
+
+export interface MusicologyCard {
+  id: string;
+  title: string;
+  badge: string;
+  body: string;
+  bullets: string[];
+}
+
+export interface SongDeconstruction {
+  durationSec: number;
+  sampleRate: number;
+  bpm: number;
+  grooveFeel: 'Laid-Back Ballad' | 'Mid-Tempo Pocket' | 'Driving Rock/Pop' | 'Up-Tempo Energy';
+  detectedKey: string;
+  keyRootPc: number;
+  isMinorKey: boolean;
+  modulationHint: string | null;
+  waveformPeaks: number[]; // 120 normalized bars 0..1
+  energyCurve: number[]; // 120 normalized bars 0..1
+  brightnessCurve: number[]; // 120 normalized bars 0..1
+  sections: SongSection[];
+  chordTimeline: RomanChordItem[];
+  uniqueChords: string[];
+  progressionLine: string;
+  mixProfile: MixBandProfile;
+  suggestedSoloRegion: { startSec: number; endSec: number };
+}
+
+function midiToLabel(midi: number): string {
+  return `${SHARP_NOTES[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
+}
+
+function parseKeyLabel(keyLabel: string): { rootPc: number; isMinor: boolean } {
+  const isMinor = /minor/i.test(keyLabel);
+  const rootToken = keyLabel.split(/\s+/)[0] || 'C';
+  const map: Record<string, number> = {
+    C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5,
+    'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11,
+  };
+  return { rootPc: map[rootToken] ?? 0, isMinor };
+}
+
+function chordToRoman(
+  rootPc: number,
+  qualityId: string,
+  keyRootPc: number,
+  isMinorKey: boolean
+): { roman: string; isBorrowed: boolean } {
+  const interval = mod12(rootPc - keyRootPc);
+  const isChordMinor = qualityId === 'Minor' || qualityId === 'm7' || qualityId === 'm9';
+  const isChordDim = qualityId === 'dim' || qualityId === 'm7b5';
+
+  const majorMap: Record<number, { deg: string; expectedMinor: boolean; diatonic: boolean }> = {
+    0: { deg: 'I', expectedMinor: false, diatonic: true },
+    1: { deg: 'bII', expectedMinor: false, diatonic: false },
+    2: { deg: 'II', expectedMinor: true, diatonic: true },
+    3: { deg: 'bIII', expectedMinor: false, diatonic: false },
+    4: { deg: 'III', expectedMinor: true, diatonic: true },
+    5: { deg: 'IV', expectedMinor: false, diatonic: true },
+    6: { deg: '#IV', expectedMinor: false, diatonic: false },
+    7: { deg: 'V', expectedMinor: false, diatonic: true },
+    8: { deg: 'bVI', expectedMinor: false, diatonic: false },
+    9: { deg: 'VI', expectedMinor: true, diatonic: true },
+    10: { deg: 'bVII', expectedMinor: false, diatonic: false },
+    11: { deg: 'VII', expectedMinor: true, diatonic: true },
+  };
+
+  const minorMap: Record<number, { deg: string; expectedMinor: boolean; diatonic: boolean }> = {
+    0: { deg: 'I', expectedMinor: true, diatonic: true },
+    1: { deg: 'bII', expectedMinor: false, diatonic: false },
+    2: { deg: 'II', expectedMinor: true, diatonic: true },
+    3: { deg: 'bIII', expectedMinor: false, diatonic: true },
+    4: { deg: 'III', expectedMinor: false, diatonic: false },
+    5: { deg: 'IV', expectedMinor: true, diatonic: true },
+    6: { deg: '#IV', expectedMinor: false, diatonic: false },
+    7: { deg: 'V', expectedMinor: true, diatonic: true },
+    8: { deg: 'bVI', expectedMinor: false, diatonic: true },
+    9: { deg: 'VI', expectedMinor: false, diatonic: false },
+    10: { deg: 'bVII', expectedMinor: false, diatonic: true },
+    11: { deg: 'VII', expectedMinor: true, diatonic: false },
+  };
+
+  const entry = (isMinorKey ? minorMap : majorMap)[interval] ?? {
+    deg: '?',
+    expectedMinor: false,
+    diatonic: false,
+  };
+  let roman = isChordMinor || isChordDim ? entry.deg.toLowerCase() : entry.deg;
+  if (isChordDim) roman += '°';
+  else if (qualityId === '7') roman += '7';
+  else if (qualityId === 'maj7') roman += 'maj7';
+  else if (qualityId === 'm7') roman += '7';
+
+  const isBorrowed =
+    !entry.diatonic || (entry.expectedMinor !== isChordMinor && !(isMinorKey && interval === 7 && !isChordMinor));
+  return { roman, isBorrowed };
+}
+
+/**
+ * Estimates BPM using onset energy flux + autocorrelation across 65..175 BPM.
+ */
+function estimateBpm(samples: Float32Array, sampleRate: number): number {
+  const frameSize = 1024;
+  const hop = 512;
+  const numFrames = Math.min(4000, Math.floor((samples.length - frameSize) / hop));
+  if (numFrames < 32) return 100;
+
+  const energies = new Float32Array(numFrames);
+  for (let f = 0; f < numFrames; f++) {
+    let sum = 0;
+    const base = f * hop;
+    for (let i = 0; i < frameSize; i++) {
+      const v = samples[base + i];
+      sum += v * v;
+    }
+    energies[f] = Math.sqrt(sum / frameSize);
+  }
+
+  // Half-wave rectified onset flux
+  const flux = new Float32Array(numFrames);
+  for (let f = 1; f < numFrames; f++) {
+    const diff = energies[f] - energies[f - 1];
+    flux[f] = diff > 0 ? diff : 0;
+  }
+
+  const fps = sampleRate / hop;
+  const minLag = Math.max(4, Math.floor((60 / 175) * fps));
+  const maxLag = Math.min(numFrames - 2, Math.ceil((60 / 65) * fps));
+
+  let bestLag = Math.round((60 / 100) * fps);
+  let bestScore = -1;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let score = 0;
+    for (let i = 0; i < numFrames - lag; i++) {
+      score += flux[i] * flux[i + lag];
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestLag = lag;
+    }
+  }
+
+  const rawBpm = Math.round((60 * fps) / Math.max(1, bestLag));
+  return Math.max(65, Math.min(175, rawBpm));
+}
+
+function estimateMixBands(samples: Float32Array, sampleRate: number): MixBandProfile {
+  // Use simple 1-pole crossover filters on up to 20s of audio to measure 4-band energy distribution
+  const maxSamples = Math.min(samples.length, Math.floor(sampleRate * 20));
+  const start = Math.max(0, Math.floor((samples.length - maxSamples) / 2));
+
+  const alphaLow = 1 - Math.exp((-2 * Math.PI * 220) / sampleRate);
+  const alphaMid = 1 - Math.exp((-2 * Math.PI * 900) / sampleRate);
+  const alphaHi = 1 - Math.exp((-2 * Math.PI * 3500) / sampleRate);
+
+  let lpLow = 0;
+  let lpMid = 0;
+  let lpHi = 0;
+  let eSub = 0;
+  let eChords = 0;
+  let eLead = 0;
+  let eAir = 0;
+  let peak = 0;
+  let rmsSum = 0;
+
+  for (let i = 0; i < maxSamples; i++) {
+    const x = samples[start + i];
+    const ax = Math.abs(x);
+    if (ax > peak) peak = ax;
+    rmsSum += x * x;
+
+    lpLow += alphaLow * (x - lpLow);
+    lpMid += alphaMid * (x - lpMid);
+    lpHi += alphaHi * (x - lpHi);
+
+    const sub = lpLow;
+    const chords = lpMid - lpLow;
+    const lead = lpHi - lpMid;
+    const air = x - lpHi;
+
+    eSub += sub * sub;
+    eChords += chords * chords;
+    eLead += lead * lead;
+    eAir += air * air;
+  }
+
+  const total = eSub + eChords + eLead + eAir + 1e-9;
+  const rms = Math.sqrt(rmsSum / Math.max(1, maxSamples)) + 1e-6;
+  const crestDb = Math.max(3, Math.min(24, Math.round(20 * Math.log10((peak + 1e-6) / rms))));
+
+  return {
+    subBassPct: Math.round((eSub / total) * 100),
+    chordsMidPct: Math.round((eChords / total) * 100),
+    leadVocalPct: Math.round((eLead / total) * 100),
+    airCymbalPct: Math.round((eAir / total) * 100),
+    dynamicRangeDb: crestDb,
+  };
+}
+
+export function mixDownToMono(buffer: AudioBuffer): Float32Array {
+  const len = buffer.length;
+  const mono = new Float32Array(len);
+  const chCount = buffer.numberOfChannels;
+  for (let c = 0; c < chCount; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      mono[i] += data[i] / chCount;
+    }
+  }
+  return mono;
+}
+
+export function deconstructPcm(
+  mono: Float32Array,
+  sampleRate: number,
+  preferFlats = false
+): SongDeconstruction {
+  const durationSec = mono.length / sampleRate;
+  const bpm = estimateBpm(mono, sampleRate);
+  const grooveFeel: SongDeconstruction['grooveFeel'] =
+    bpm < 82
+      ? 'Laid-Back Ballad'
+      : bpm < 110
+        ? 'Mid-Tempo Pocket'
+        : bpm < 136
+          ? 'Driving Rock/Pop'
+          : 'Up-Tempo Energy';
+
+  const chordRes = analyzePcmChords(mono, sampleRate, 1.5, preferFlats);
+  const { rootPc: keyRootPc, isMinor: isMinorKey } = parseKeyLabel(chordRes.detectedKey);
+
+  const chordTimeline: RomanChordItem[] = chordRes.segments.map(seg => {
+    const { roman, isBorrowed } = chordToRoman(seg.rootPc, seg.qualityId, keyRootPc, isMinorKey);
+    return {
+      startSec: seg.startSec,
+      endSec: seg.endSec,
+      symbol: seg.symbol,
+      roman,
+      rootPc: seg.rootPc,
+      qualityId: seg.qualityId,
+      isBorrowed,
+    };
+  });
+
+  // 120-bin waveform peaks, RMS energy, and zero-crossing brightness curve
+  const bins = 120;
+  const binLen = Math.max(1, Math.floor(mono.length / bins));
+  const waveformPeaks: number[] = [];
+  const energyCurve: number[] = [];
+  const brightnessCurve: number[] = [];
+  let maxPeak = 1e-6;
+  let maxRms = 1e-6;
+  let maxZcr = 1e-6;
+
+  for (let b = 0; b < bins; b++) {
+    const s0 = b * binLen;
+    const s1 = Math.min(mono.length, s0 + binLen);
+    let pk = 0;
+    let sumSq = 0;
+    let zcr = 0;
+    for (let i = s0; i < s1; i++) {
+      const v = mono[i];
+      const av = Math.abs(v);
+      if (av > pk) pk = av;
+      sumSq += v * v;
+      if (i > s0 && (mono[i - 1] >= 0) !== (v >= 0)) zcr++;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, s1 - s0));
+    const zcrRate = zcr / Math.max(1, s1 - s0);
+    waveformPeaks.push(pk);
+    energyCurve.push(rms);
+    brightnessCurve.push(zcrRate);
+    if (pk > maxPeak) maxPeak = pk;
+    if (rms > maxRms) maxRms = rms;
+    if (zcrRate > maxZcr) maxZcr = zcrRate;
+  }
+
+  for (let b = 0; b < bins; b++) {
+    waveformPeaks[b] = Number((waveformPeaks[b] / maxPeak).toFixed(3));
+    energyCurve[b] = Number((energyCurve[b] / maxRms).toFixed(3));
+    brightnessCurve[b] = Number((brightnessCurve[b] / maxZcr).toFixed(3));
+  }
+
+  // Segment song into 4..7 structural sections based on duration, energy, and brightness
+  const targetSections = durationSec < 25 ? 3 : durationSec < 70 ? 4 : durationSec < 140 ? 5 : 6;
+  const secDur = durationSec / targetSections;
+  const rawSections: Array<{ startSec: number; endSec: number; avgEnergy: number; avgBrightness: number }> = [];
+  for (let i = 0; i < targetSections; i++) {
+    const startSec = i * secDur;
+    const endSec = Math.min(durationSec, (i + 1) * secDur);
+    const b0 = Math.floor((startSec / durationSec) * bins);
+    const b1 = Math.max(b0 + 1, Math.floor((endSec / durationSec) * bins));
+    let eSum = 0;
+    let brSum = 0;
+    for (let b = b0; b < b1 && b < bins; b++) {
+      eSum += energyCurve[b];
+      brSum += brightnessCurve[b];
+    }
+    rawSections.push({
+      startSec: Number(startSec.toFixed(1)),
+      endSec: Number(endSec.toFixed(1)),
+      avgEnergy: Number((eSum / Math.max(1, b1 - b0)).toFixed(2)),
+      avgBrightness: Number((brSum / Math.max(1, b1 - b0)).toFixed(2)),
+    });
+  }
+
+  // Identify brightest high-energy section in the second half as Solo candidate
+  let soloIdx = Math.max(1, targetSections - 2);
+  let bestSoloScore = -1;
+  for (let i = Math.floor(targetSections / 2); i < targetSections; i++) {
+    const score = rawSections[i].avgEnergy * 0.55 + rawSections[i].avgBrightness * 0.45;
+    if (score > bestSoloScore) {
+      bestSoloScore = score;
+      soloIdx = i;
+    }
+  }
+
+  const sectionColors: Record<SongSection['label'], string> = {
+    Intro: '#38bdf8',
+    Verse: '#818cf8',
+    'Pre-Chorus': '#a855f7',
+    Chorus: '#f59e0b',
+    Bridge: '#10b981',
+    Solo: '#f43f5e',
+    Outro: '#64748b',
+  };
+
+  const sections: SongSection[] = rawSections.map((rs, idx) => {
+    let label: SongSection['label'];
+    if (idx === 0 && rs.avgEnergy < 0.65) label = 'Intro';
+    else if (idx === targetSections - 1 && idx !== soloIdx && rs.avgEnergy < 0.6) label = 'Outro';
+    else if (idx === soloIdx) label = 'Solo';
+    else if (rs.avgEnergy >= 0.72) label = 'Chorus';
+    else if (idx === Math.floor(targetSections / 2)) label = 'Bridge';
+    else label = 'Verse';
+
+    const domChords = Array.from(
+      new Set(
+        chordTimeline
+          .filter(c => c.startSec < rs.endSec && c.endSec > rs.startSec)
+          .map(c => c.symbol)
+      )
+    ).slice(0, 4);
+
+    return {
+      id: `sec-${idx}`,
+      label,
+      startSec: rs.startSec,
+      endSec: rs.endSec,
+      avgEnergy: rs.avgEnergy,
+      avgBrightness: rs.avgBrightness,
+      dominantChords: domChords,
+      color: sectionColors[label],
+    };
+  });
+
+  // Detect potential relative major/minor or key lift between calm verses and high-energy choruses
+  let modulationHint: string | null = null;
+  const relMajorPc = mod12(keyRootPc + 3);
+  const relMinorPc = mod12(keyRootPc + 9);
+  const relLabel = isMinorKey
+    ? `${pitchClassToName(relMajorPc, preferFlats)} Major`
+    : `${pitchClassToName(relMinorPc, preferFlats)} Minor`;
+  const hasRelativeRoot = chordTimeline.some(
+    c => c.rootPc === (isMinorKey ? relMajorPc : relMinorPc) && c.qualityId === (isMinorKey ? 'Major' : 'Minor')
+  );
+  const hasBorrowed = chordTimeline.some(c => c.isBorrowed);
+  if (hasRelativeRoot) {
+    modulationHint = `Pivots smoothly between ${chordRes.detectedKey} and its relative ${relLabel} for emotional contrast.`;
+  } else if (hasBorrowed) {
+    modulationHint = `Uses borrowed / chromatic color chords outside pure ${chordRes.detectedKey} for tension & lift.`;
+  }
+
+  const mixProfile = estimateMixBands(mono, sampleRate);
+  const soloSec = sections[soloIdx] ?? sections[sections.length - 1];
+
+  return {
+    durationSec,
+    sampleRate,
+    bpm,
+    grooveFeel,
+    detectedKey: chordRes.detectedKey,
+    keyRootPc,
+    isMinorKey,
+    modulationHint,
+    waveformPeaks,
+    energyCurve,
+    brightnessCurve,
+    sections,
+    chordTimeline,
+    uniqueChords: chordRes.uniqueChords,
+    progressionLine: chordRes.progressionLine,
+    mixProfile,
+    suggestedSoloRegion: {
+      startSec: soloSec?.startSec ?? 0,
+      endSec: soloSec?.endSec ?? Math.min(durationSec, 12),
+    },
+  };
+}
+
+export function deconstructAudioBuffer(buffer: AudioBuffer, preferFlats = false): SongDeconstruction {
+  return deconstructPcm(mixDownToMono(buffer), buffer.sampleRate, preferFlats);
+}
+
+const SCALE_TEMPLATES: { name: string; intervals: number[] }[] = [
+  { name: 'Minor Pentatonic', intervals: [0, 3, 5, 7, 10] },
+  { name: 'Major Pentatonic', intervals: [0, 2, 4, 7, 9] },
+  { name: 'Blues Scale', intervals: [0, 3, 5, 6, 7, 10] },
+  { name: 'Natural Minor (Aeolian)', intervals: [0, 2, 3, 5, 7, 8, 10] },
+  { name: 'Major (Ionian)', intervals: [0, 2, 4, 5, 7, 9, 11] },
+  { name: 'Dorian Mode', intervals: [0, 2, 3, 5, 7, 9, 10] },
+  { name: 'Mixolydian Mode', intervals: [0, 2, 4, 5, 7, 9, 10] },
+];
+
+export function dissectSoloPcm(
+  mono: Float32Array,
+  sampleRate: number,
+  startSec: number,
+  endSec: number,
+  keyRootPc: number,
+  isMinorKey: boolean,
+  chords: Pick<AnalyzedChordSegment, 'startSec' | 'endSec' | 'rootPc' | 'qualityId'>[],
+  bpm = 100
+): SoloDissection {
+  const s0 = Math.max(0, Math.floor(startSec * sampleRate));
+  const s1 = Math.min(mono.length, Math.floor(endSec * sampleRate));
+  const regionDur = Math.max(0.5, (s1 - s0) / sampleRate);
+
+  const frameSize = 2048;
+  const hop = Math.max(512, Math.floor(sampleRate * 0.045)); // ~45ms frames
+  const frameBuf = new Float32Array(frameSize);
+
+  // Simple high-pass at ~180 Hz so kick/sub-bass doesn't confuse lead pitch detection
+  const hpAlpha = Math.exp((-2 * Math.PI * 180) / sampleRate);
+
+  const rawPitches: Array<{ t: number; midi: number; exactMidi: number } | null> = [];
+  let voicedFrames = 0;
+  let totalFrames = 0;
+
+  for (let pos = s0; pos + frameSize < s1; pos += hop) {
+    totalFrames++;
+    let prevX = mono[pos] ?? 0;
+    let prevY = 0;
+    for (let i = 0; i < frameSize; i++) {
+      const x = mono[pos + i];
+      const y = hpAlpha * (prevY + x - prevX);
+      prevX = x;
+      prevY = y;
+      frameBuf[i] = y;
+    }
+    const { freq: hz } = detectPitchFromBuffer(frameBuf, sampleRate);
+    if (hz !== null && hz >= 140 && hz <= 1600) {
+      voicedFrames++;
+      const exactMidi = 69 + 12 * Math.log2(hz / 440);
+      rawPitches.push({ t: pos / sampleRate, midi: Math.round(exactMidi), exactMidi });
+    } else {
+      rawPitches.push(null);
+    }
+  }
+
+  // Group contiguous frames into note events and detect pitch bends (> 0.55 semitone continuous glide)
+  const events: SoloNoteEvent[] = [];
+  let bendsDetected = 0;
+  let idx = 0;
+  while (idx < rawPitches.length) {
+    const cur = rawPitches[idx];
+    if (!cur) {
+      idx++;
+      continue;
+    }
+    let j = idx + 1;
+    let minExact = cur.exactMidi;
+    let maxExact = cur.exactMidi;
+    while (j < rawPitches.length && rawPitches[j] && Math.abs(rawPitches[j]!.midi - cur.midi) <= 1) {
+      const em = rawPitches[j]!.exactMidi;
+      if (em < minExact) minExact = em;
+      if (em > maxExact) maxExact = em;
+      j++;
+    }
+    const dur = Math.max(0.05, (j - idx) * (hop / sampleRate));
+    if (dur >= 0.08) {
+      const isBend = maxExact - minExact >= 0.55;
+      if (isBend) bendsDetected++;
+      const activeChord = chords.find(c => cur.t >= c.startSec && cur.t <= c.endSec);
+      let isChordTone = false;
+      if (activeChord) {
+        const third = activeChord.qualityId.startsWith('m') || activeChord.qualityId === 'Minor' ? 3 : 4;
+        const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
+        isChordTone = chordPcs.includes(mod12(cur.midi));
+      }
+      events.push({
+        timeSec: Number(cur.t.toFixed(2)),
+        durationSec: Number(dur.toFixed(2)),
+        midi: cur.midi,
+        noteName: midiToLabel(cur.midi),
+        isChordTone,
+        isBend,
+      });
+    }
+    idx = j;
+  }
+
+  // Score best-matching scale rooted on the song's key
+  const pcCounts = new Array<number>(12).fill(0);
+  for (const ev of events) pcCounts[mod12(ev.midi)]++;
+  const totalNotes = Math.max(1, events.length);
+
+  let bestScaleName = isMinorKey ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic` : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
+  let bestScalePct = 0;
+  for (const tpl of SCALE_TEMPLATES) {
+    const set = new Set(tpl.intervals.map(i => mod12(keyRootPc + i)));
+    let hits = 0;
+    for (let pc = 0; pc < 12; pc++) {
+      if (set.has(pc)) hits += pcCounts[pc];
+    }
+    const pct = Math.round((hits / totalNotes) * 100);
+    // Prefer tighter scales (pentatonic/blues) slightly on ties for musical clarity
+    const score = pct + (tpl.intervals.length <= 6 ? 2 : 0);
+    if (score > bestScalePct) {
+      bestScalePct = pct;
+      bestScaleName = `${SHARP_NOTES[keyRootPc]} ${tpl.name}`;
+    }
+  }
+
+  const chordToneHits = events.filter(e => e.isChordTone).length;
+  const chordToneHitPct = events.length > 0 ? Math.round((chordToneHits / events.length) * 100) : 0;
+  const notesPerSec = Number((events.length / regionDur).toFixed(1));
+  const spacePct = totalFrames > 0 ? Math.max(0, Math.min(100, Math.round((1 - voicedFrames / totalFrames) * 100))) : 0;
+
+  let lowest = events[0]?.midi ?? 60;
+  let highest = events[0]?.midi ?? 60;
+  let climaxEv = events[0] ?? null;
+  for (const ev of events) {
+    if (ev.midi < lowest) lowest = ev.midi;
+    if (ev.midi > highest) {
+      highest = ev.midi;
+      climaxEv = ev;
+    }
+  }
+
+  const activePitchClasses = Array.from(new Set(events.map(e => mod12(e.midi))));
+  const beatsPerSec = bpm / 60;
+  const midiSteps: MidiChordEvent[] = events.slice(0, 96).map(ev => ({
+    midiNotes: [ev.midi],
+    beats: Math.max(0.25, Math.min(4, Number((ev.durationSec * beatsPerSec).toFixed(2)))),
+  }));
+
+  return {
+    startSec: Number(startSec.toFixed(1)),
+    endSec: Number(endSec.toFixed(1)),
+    detectedScale: bestScaleName,
+    scaleConfidencePct: Math.min(100, bestScalePct),
+    chordToneHitPct,
+    notesPerSec,
+    spacePct,
+    bendsDetected,
+    lowestNote: events.length ? midiToLabel(lowest) : '—',
+    highestNote: events.length ? midiToLabel(highest) : '—',
+    climaxNote: climaxEv ? climaxEv.noteName : '—',
+    climaxTimeSec: climaxEv ? climaxEv.timeSec : startSec,
+    noteCount: events.length,
+    activePitchClasses,
+    events: events.slice(0, 80),
+    midiSteps,
+  };
+}
+
+export function buildMusicologyReport(
+  analysis: SongDeconstruction,
+  solo: SoloDissection | null,
+  songTitle: string,
+  userNotes = ''
+): MusicologyCard[] {
+  const borrowedChords = Array.from(new Set(analysis.chordTimeline.filter(c => c.isBorrowed).map(c => `${c.symbol} (${c.roman})`)));
+  const romanSeq = analysis.chordTimeline.slice(0, 8).map(c => c.roman).join(' → ');
+  const highSection = [...analysis.sections].sort((a, b) => b.avgEnergy - a.avgEnergy)[0];
+  const lowSection = [...analysis.sections].sort((a, b) => a.avgEnergy - b.avgEnergy)[0];
+
+  const cards: MusicologyCard[] = [
+    {
+      id: 'harmonic-dna',
+      title: '1. Harmonic DNA & Emotional Architecture',
+      badge: `${analysis.detectedKey} • ${analysis.bpm} BPM`,
+      body:
+        `"${songTitle}" sits in ${analysis.detectedKey} at ${analysis.bpm} BPM (${analysis.grooveFeel}). ` +
+        (analysis.modulationHint
+          ? analysis.modulationHint
+          : `Its core harmonic gravity revolves around ${analysis.uniqueChords.slice(0, 4).join(', ')}.`),
+      bullets: [
+        `Opening Roman-numeral movement: ${romanSeq || 'Static pedal drone'}`,
+        borrowedChords.length > 0
+          ? `Color / borrowed chords creating tension: ${borrowedChords.slice(0, 4).join(', ')}`
+          : 'Pure diatonic harmony — emotional lift relies heavily on dynamics, melody, and vocal delivery.',
+        'Click any chord pill in the timeline above to audition it and inspect its Guitar & Piano voicings.',
+      ],
+    },
+    {
+      id: 'arrangement-mix',
+      title: '2. Arrangement, Dynamics & Mix X-Ray',
+      badge: `${analysis.mixProfile.dynamicRangeDb} dB Crest`,
+      body:
+        `The track builds clear contrast between its quietest zone (${lowSection?.label ?? 'Verse'} at ${Math.round((lowSection?.avgEnergy ?? 0.3) * 100)}% energy) ` +
+        `and its peak payoff (${highSection?.label ?? 'Chorus'} at ${Math.round((highSection?.avgEnergy ?? 0.9) * 100)}% energy).`,
+      bullets: [
+        `4-Band Mix Balance: Sub/Bass ${analysis.mixProfile.subBassPct}% • Chords/Mids ${analysis.mixProfile.chordsMidPct}% • Lead/Vocals ${analysis.mixProfile.leadVocalPct}% • Air/Cymbals ${analysis.mixProfile.airCymbalPct}%`,
+        analysis.mixProfile.dynamicRangeDb >= 12
+          ? 'Wide, breathing analog dynamic range — loud sections genuinely hit harder because verses stay restrained.'
+          : 'Tight, modern compressed density — consistent loudness keeps the groove driving forward.',
+        'Use the Stem Solo buttons (Vocals, Guitar, Bass, Drums) on the waveform to hear each layer like a studio console.',
+      ],
+    },
+  ];
+
+  if (solo && solo.noteCount > 0) {
+    cards.push({
+      id: 'solo-dna',
+      title: '3. Solo & Lead Phrasing Dissection ("Why It Hits")',
+      badge: `${solo.detectedScale} (${solo.scaleConfidencePct}%)`,
+      body:
+        `Across ${solo.startSec}s–${solo.endSec}s, the lead line centers on ${solo.detectedScale} ` +
+        `spanning ${solo.lowestNote} up to its climax peak at ${solo.climaxNote} (${solo.climaxTimeSec}s).`,
+      bullets: [
+        `Chord-Tone Targeting: ${solo.chordToneHitPct}% of notes land on active chord tones (1, 3, or 5) — ${solo.chordToneHitPct >= 45 ? 'strong melodic storytelling that outlines the changes.' : 'heavy tension/pentatonic color hovering over the harmony.'}`,
+        `Phrasing Speed & Breath: ${solo.notesPerSec} notes/sec with ${solo.spacePct}% breathing space — ${solo.spacePct >= 30 ? 'vocal-style phrasing that lets motifs sink in.' : 'dense, high-energy shred/run momentum.'}`,
+        `Expressive Bends & Glides: ${solo.bendsDetected} pitch bends/vibrato glides detected across ${solo.noteCount} lead phrases.`,
+      ],
+    });
+  }
+
+  cards.push({
+    id: 'practice-playbook',
+    title: solo && solo.noteCount > 0 ? '4. How to Study & Master This Track' : '3. How to Study & Master This Track',
+    badge: 'Action Plan',
+    body: `Use SONIC.OS's connected studio tools to internalize "${songTitle}" in 15 minutes:`,
+    bullets: [
+      `Set global BPM to ${analysis.bpm} and loop the ${highSection?.label ?? 'Chorus'} section at 75% speed with Guitar/Lead Solo ON.`,
+      `Send the extracted chords (${analysis.uniqueChords.slice(0, 5).join(', ')}) straight to Songbook & Stage for full-screen play-along.`,
+      `Open Guitar Solo Lab or Piano Coach in ${analysis.detectedKey} and improvise your own response over the same Roman-numeral arc.`,
+    ],
+  });
+
+  if (userNotes.trim()) {
+    cards.push({
+      id: 'song-history',
+      title: 'Song History & Personal Studio Notes',
+      badge: 'Background',
+      body: userNotes.trim(),
+      bullets: ['Saved with your analysis context so the optional offline AI Coach can reference this history in Q&A.'],
+    });
+  }
+
+  return cards;
+}
+
+/**
+ * Generates an instant synthetic demo track (inspired by a dramatic B Minor → D Major ballad + soaring lead solo)
+ * so users can test the full Song Deconstructor immediately with 1 click.
+ */
+export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
+  const sampleRate = ctx.sampleRate;
+  const durationSec = 24;
+  const length = Math.floor(sampleRate * durationSec);
+  const buffer = ctx.createBuffer(2, length, sampleRate);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+
+  // 0..8s: Dark B Minor Verse (Bm -> A -> G -> Em)
+  // 8..16s: Bright D Major Chorus Lift (D -> A -> C -> G)
+  // 16..24s: Soaring B Minor Guitar Solo over Bm -> A -> G -> Em
+  const chordProg: Array<{ start: number; end: number; midis: number[]; amp: number }> = [
+    { start: 0, end: 2, midis: [47, 54, 59, 62], amp: 0.22 }, // Bm
+    { start: 2, end: 4, midis: [45, 52, 57, 61], amp: 0.22 }, // A
+    { start: 4, end: 6, midis: [43, 50, 55, 59], amp: 0.24 }, // G
+    { start: 6, end: 8, midis: [40, 47, 52, 55], amp: 0.22 }, // Em
+    { start: 8, end: 10, midis: [50, 57, 62, 66], amp: 0.36 }, // D (Chorus Lift!)
+    { start: 10, end: 12, midis: [45, 52, 57, 61], amp: 0.36 }, // A
+    { start: 12, end: 14, midis: [48, 55, 60, 64], amp: 0.38 }, // C
+    { start: 14, end: 16, midis: [43, 50, 55, 59], amp: 0.36 }, // G
+    { start: 16, end: 18, midis: [47, 54, 59, 62], amp: 0.32 }, // Bm (Solo!)
+    { start: 18, end: 20, midis: [45, 52, 57, 61], amp: 0.32 }, // A
+    { start: 20, end: 22, midis: [43, 50, 55, 59], amp: 0.34 }, // G
+    { start: 22, end: 24, midis: [40, 47, 52, 55], amp: 0.32 }, // Em
+  ];
+
+  // Expressive B Minor pentatonic solo phrase with pitch bend in 16..24s
+  const soloNotes: Array<{ start: number; end: number; fromMidi: number; toMidi: number }> = [
+    { start: 16.2, end: 17.3, fromMidi: 71, toMidi: 71 }, // B4
+    { start: 17.5, end: 18.4, fromMidi: 74, toMidi: 76 }, // D5 -> E5 bend!
+    { start: 18.6, end: 19.5, fromMidi: 74, toMidi: 74 }, // D5
+    { start: 19.7, end: 20.5, fromMidi: 71, toMidi: 71 }, // B4
+    { start: 20.8, end: 22.0, fromMidi: 76, toMidi: 78 }, // E5 -> F#5 climax bend!
+    { start: 22.2, end: 23.6, fromMidi: 74, toMidi: 71 }, // D5 -> B4 resolve
+  ];
+
+  const bpm = 120;
+  const beatDur = 60 / bpm;
+
+  for (let i = 0; i < length; i++) {
+    const t = i / sampleRate;
+    let sig = 0;
+
+    // Warm chord pad
+    const ch = chordProg.find(c => t >= c.start && t < c.end);
+    if (ch) {
+      const localT = t - ch.start;
+      const env = Math.min(1, localT * 6) * Math.exp(-localT * 0.45);
+      for (const m of ch.midis) {
+        const f = 440 * Math.pow(2, (m - 69) / 12);
+        sig += (Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(4 * Math.PI * f * t)) * (ch.amp / ch.midis.length) * env;
+      }
+    }
+
+    // Kick pulse on beats 1 & 3 + snare hiss on 2 & 4
+    const beatPos = (t % beatDur) / beatDur;
+    const beatNum = Math.floor(t / beatDur) % 4;
+    if ((beatNum === 0 || beatNum === 2) && beatPos < 0.16) {
+      const kf = 120 * Math.exp(-beatPos * 22) + 48;
+      sig += Math.sin(2 * Math.PI * kf * t) * Math.exp(-beatPos * 18) * 0.25;
+    }
+
+    // Lead guitar solo in 16..24s
+    const sn = soloNotes.find(n => t >= n.start && t < n.end);
+    if (sn) {
+      const frac = (t - sn.start) / Math.max(0.01, sn.end - sn.start);
+      const curMidi = sn.fromMidi + (sn.toMidi - sn.fromMidi) * Math.min(1, frac * 1.4);
+      const vib = 0.12 * Math.sin(2 * Math.PI * 5.8 * t);
+      const f = 440 * Math.pow(2, (curMidi + vib - 69) / 12);
+      const rawLead = Math.sin(2 * Math.PI * f * t) + 0.45 * Math.sin(4 * Math.PI * f * t) + 0.2 * Math.sin(6 * Math.PI * f * t);
+      sig += Math.tanh(rawLead * 1.8) * 0.34;
+    }
+
+    left[i] = Math.max(-0.95, Math.min(0.95, sig));
+    right[i] = left[i];
+  }
+
+  return buffer;
+}

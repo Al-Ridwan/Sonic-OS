@@ -118,6 +118,11 @@ const FxRackView = lazy(() =>
 const TranscriberView = lazy(() =>
   import('./features/transcriber/TranscriberView').then(m => ({ default: m.TranscriberView }))
 );
+const SongDeconstructorView = lazy(() =>
+  import('./features/deconstructor/SongDeconstructorView').then(m => ({
+    default: m.SongDeconstructorView,
+  }))
+);
 const MicrotonalView = lazy(() =>
   import('./features/microtonal/MicrotonalView').then(m => ({ default: m.MicrotonalView }))
 );
@@ -249,6 +254,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Sparkles,
     items: [
       { id: 'aicoach', label: 'AI Coach & Songwriter', short: 'Coach', icon: Sparkles },
+      { id: 'deconstructor', label: 'Song Deconstructor', short: 'Analyze', icon: AudioWaveform },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
       { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive },
       { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders },
@@ -330,6 +336,8 @@ const renderModuleView = (tab: AppTab) => {
       return <ProgressionView />;
     case 'midilearn':
       return <MidiLearnView />;
+    case 'deconstructor':
+      return <SongDeconstructorView />;
   }
 };
 

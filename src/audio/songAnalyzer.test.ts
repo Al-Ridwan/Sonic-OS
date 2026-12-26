@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { midiToFreq } from '../theory/notes';
 import { analyzePcmChords } from './songAnalyzer';
+import { buildMusicologyReport, deconstructPcm, dissectSoloPcm } from './songDeconstructor';
 
 function synthesizeChordSection(
   midiNotes: number[],
@@ -36,5 +37,43 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(res.segments.map(s => s.symbol)).toEqual(['C', 'G', 'Am', 'F']);
     expect(res.detectedKey).toBe('C Major');
     expect(res.uniqueChords).toEqual(['C', 'G', 'Am', 'F']);
+  });
+
+  it('deconstructs sections, Roman numerals, solo scale/bends, and grounded musicology cards', () => {
+    const sr = 22050;
+    const c = synthesizeChordSection([48, 52, 55, 60], sr, 2.0);
+    const g = synthesizeChordSection([55, 59, 62, 67], sr, 2.0);
+    const am = synthesizeChordSection([57, 60, 64, 69], sr, 2.0);
+    const f = synthesizeChordSection([53, 57, 60, 65], sr, 2.0);
+
+    const full = new Float32Array(c.length + g.length + am.length + f.length);
+    full.set(c, 0);
+    full.set(g, c.length);
+    full.set(am, c.length + g.length);
+    full.set(f, c.length + g.length + am.length);
+
+    const deconstructed = deconstructPcm(full, sr, false);
+    expect(deconstructed.detectedKey).toBe('C Major');
+    expect(deconstructed.bpm).toBeGreaterThanOrEqual(65);
+    expect(deconstructed.sections.length).toBeGreaterThanOrEqual(3);
+    expect(deconstructed.waveformPeaks.length).toBe(120);
+    expect(deconstructed.chordTimeline[0]?.roman).toBe('I');
+
+    // Synthesize a clean solo sine melody (C5 -> E5 -> G5) for solo dissector test
+    const soloPcm = new Float32Array(sr * 3);
+    const soloNotes = [72, 76, 79];
+    for (let n = 0; n < soloNotes.length; n++) {
+      const freq = midiToFreq(soloNotes[n]);
+      for (let i = 0; i < sr; i++) {
+        soloPcm[n * sr + i] = 0.4 * Math.sin((2 * Math.PI * freq * i) / sr);
+      }
+    }
+    const solo = dissectSoloPcm(soloPcm, sr, 0, 3, 0, false, deconstructed.chordTimeline, 110);
+    expect(solo.noteCount).toBeGreaterThanOrEqual(2);
+    expect(solo.detectedScale).toContain('C');
+
+    const report = buildMusicologyReport(deconstructed, solo, 'Test Anthem', 'Recorded in 1979.');
+    expect(report.length).toBeGreaterThanOrEqual(4);
+    expect(report.some(r => r.id === 'song-history')).toBe(true);
   });
 });

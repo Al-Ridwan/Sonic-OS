@@ -78,7 +78,8 @@ export type AppTab =
   | 'session'
   | 'snapshots'
   | 'progression'
-  | 'midilearn';
+  | 'midilearn'
+  | 'deconstructor';
 
 export interface SpeedTrainerState {
   enabled: boolean;
@@ -223,6 +224,7 @@ const VALID_TABS = new Set<AppTab>([
   'snapshots',
   'progression',
   'midilearn',
+  'deconstructor',
 ]);
 
 function readTabFromHash(): AppTab {

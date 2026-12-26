@@ -47,6 +47,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'snapshots', label: 'Full Studio Snapshots & Presets' },
   { tab: 'progression', label: 'Chord Progression Builder with Bass & Drums' },
   { tab: 'midilearn', label: 'MIDI Learn Controller Mapping' },
+  { tab: 'deconstructor', label: 'Song Deconstructor — What Makes This Song Great? (MP3 & Solo Analyzer)' },
 ];
 
 export const CommandPalette: React.FC = () => {

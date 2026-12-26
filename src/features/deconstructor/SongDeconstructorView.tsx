@@ -1,0 +1,915 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AudioWaveform,
+  BookOpen,
+  Download,
+  Guitar,
+  Layers,
+  Mic,
+  Music,
+  Play,
+  Repeat,
+  Send,
+  Sparkles,
+  Square,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { askNeuralCoach, analyzeStudioTelemetry } from '../../ai/coachEngine';
+import { getAudioContext } from '../../audio/context';
+import {
+  buildMusicologyReport,
+  buildSyntheticDemoBuffer,
+  deconstructAudioBuffer,
+  dissectSoloPcm,
+  mixDownToMono,
+  type RomanChordItem,
+  type SoloDissection,
+  type SongDeconstruction,
+} from '../../audio/songDeconstructor';
+import { playChordAudio } from '../../audio/synth';
+import { GuitarChordSVG } from '../../components/GuitarChordSVG';
+import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
+import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
+import { showToast } from '../../components/studioDialogBus';
+import { Button, Panel } from '../../components/ui';
+import { useStudio } from '../../context/AppContext';
+import { getChordData, getGuitarVoicings } from '../../theory/chords';
+import { downloadMidiFile } from '../../theory/midiExport';
+import { mod12, pitchClassToName } from '../../theory/notes';
+import { STANDARD_GUITAR_HIGH_TO_LOW, type FretPosition } from '../../theory/scales';
+
+type StemSoloMode = 'full' | 'lead' | 'guitar' | 'bass' | 'air';
+
+const STEM_MODES: { id: StemSoloMode; label: string; desc: string }[] = [
+  { id: 'full', label: 'Full Mix', desc: 'Unfiltered master mix' },
+  { id: 'lead', label: 'Vocals / Lead', desc: '900 Hz – 3.5 kHz presence band' },
+  { id: 'guitar', label: 'Guitar / Chords', desc: '250 Hz – 2.8 kHz harmonic mids' },
+  { id: 'bass', label: 'Bass Solo', desc: 'Sub & bass below 240 Hz' },
+  { id: 'air', label: 'Drums / Air', desc: 'Cymbals, transients & air > 3 kHz' },
+];
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export const SongDeconstructorView: React.FC = () => {
+  const { instrument, preferFlats, setBpm, saveSong, setActiveTab } = useStudio();
+
+  const [songTitle, setSongTitle] = useState('Untitled Track');
+  const [userNotes, setUserNotes] = useState('');
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [analysis, setAnalysis] = useState<SongDeconstruction | null>(null);
+  const [solo, setSolo] = useState<SoloDissection | null>(null);
+  const [selectedChord, setSelectedChord] = useState<RomanChordItem | null>(null);
+
+  // Playback + Beato Stem Soloing + A-B Loop state
+  const [playing, setPlaying] = useState(false);
+  const [playheadSec, setPlayheadSec] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [stemMode, setStemMode] = useState<StemSoloMode>('full');
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [loopA, setLoopA] = useState(0);
+  const [loopB, setLoopB] = useState(8);
+
+  // Optional grounded AI Q&A
+  const [qaInput, setQaInput] = useState('');
+  const [qaBusy, setQaBusy] = useState(false);
+  const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
+
+  const bufferRef = useRef<AudioBuffer | null>(null);
+  const monoRef = useRef<Float32Array | null>(null);
+  const srcRef = useRef<AudioBufferSourceNode | null>(null);
+  const filterRef = useRef<BiquadFilterNode | null>(null);
+  const startCtxTimeRef = useRef(0);
+  const startOffsetRef = useRef(0);
+  const rafRef = useRef(0);
+
+  const stopPlayback = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    try {
+      srcRef.current?.stop();
+    } catch {
+      // already stopped
+    }
+    srcRef.current?.disconnect();
+    filterRef.current?.disconnect();
+    srcRef.current = null;
+    filterRef.current = null;
+    setPlaying(false);
+  }, []);
+
+  useEffect(() => () => stopPlayback(), [stopPlayback]);
+
+  const applyFilterMode = useCallback((filter: BiquadFilterNode, mode: StemSoloMode) => {
+    if (mode === 'full') {
+      filter.type = 'allpass';
+      filter.frequency.value = 1000;
+      filter.Q.value = 0.7;
+    } else if (mode === 'bass') {
+      filter.type = 'lowpass';
+      filter.frequency.value = 240;
+      filter.Q.value = 1.1;
+    } else if (mode === 'guitar') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 1050;
+      filter.Q.value = 0.65;
+    } else if (mode === 'lead') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 1950;
+      filter.Q.value = 0.85;
+    } else if (mode === 'air') {
+      filter.type = 'highpass';
+      filter.frequency.value = 3000;
+      filter.Q.value = 0.8;
+    }
+  }, []);
+
+  const startPlaybackAt = useCallback(
+    (offsetSec: number) => {
+      const buf = bufferRef.current;
+      if (!buf) return;
+      stopPlayback();
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = speed;
+      if (loopEnabled && loopB > loopA + 0.5) {
+        src.loop = true;
+        src.loopStart = Math.max(0, loopA);
+        src.loopEnd = Math.min(buf.duration, loopB);
+      }
+
+      const filter = ctx.createBiquadFilter();
+      applyFilterMode(filter, stemMode);
+
+      src.connect(filter);
+      filter.connect(ctx.destination);
+
+      const safeOffset = Math.max(0, Math.min(buf.duration - 0.05, offsetSec));
+      src.start(0, safeOffset);
+      srcRef.current = src;
+      filterRef.current = filter;
+      startCtxTimeRef.current = ctx.currentTime;
+      startOffsetRef.current = safeOffset;
+      setPlaying(true);
+
+      src.onended = () => {
+        if (srcRef.current === src) {
+          cancelAnimationFrame(rafRef.current);
+          setPlaying(false);
+        }
+      };
+
+      const tick = () => {
+        if (!srcRef.current) return;
+        const elapsed = (ctx.currentTime - startCtxTimeRef.current) * speed;
+        let cur = startOffsetRef.current + elapsed;
+        if (loopEnabled && loopB > loopA + 0.5) {
+          const span = loopB - loopA;
+          cur = loopA + (((cur - loopA) % span) + span) % span;
+        } else if (cur >= buf.duration) {
+          cur = buf.duration;
+        }
+        setPlayheadSec(cur);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [applyFilterMode, loopA, loopB, loopEnabled, speed, stemMode, stopPlayback]
+  );
+
+  // Live-update stem filter or playback speed while playing
+  useEffect(() => {
+    if (filterRef.current) {
+      applyFilterMode(filterRef.current, stemMode);
+    }
+  }, [stemMode, applyFilterMode]);
+
+  useEffect(() => {
+    if (srcRef.current) {
+      srcRef.current.playbackRate.value = speed;
+    }
+  }, [speed]);
+
+  const runAnalysisOnBuffer = useCallback(
+    (buf: AudioBuffer, title: string) => {
+      stopPlayback();
+      bufferRef.current = buf;
+      const mono = mixDownToMono(buf);
+      monoRef.current = mono;
+
+      const res = deconstructAudioBuffer(buf, preferFlats);
+      setSongTitle(title);
+      setAnalysis(res);
+      setPlayheadSec(0);
+      setLoopA(res.suggestedSoloRegion.startSec);
+      setLoopB(res.suggestedSoloRegion.endSec);
+      setSelectedChord(res.chordTimeline[0] ?? null);
+      setQaHistory([]);
+
+      // Auto-dissect the suggested Solo region right away!
+      const autoSolo = dissectSoloPcm(
+        mono,
+        buf.sampleRate,
+        res.suggestedSoloRegion.startSec,
+        res.suggestedSoloRegion.endSec,
+        res.keyRootPc,
+        res.isMinorKey,
+        res.chordTimeline,
+        res.bpm
+      );
+      setSolo(autoSolo);
+      showToast(`Deconstructed "${title}" — ${res.detectedKey} @ ${res.bpm} BPM`, 'success');
+    },
+    [preferFlats, stopPlayback]
+  );
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusyMsg(`Decoding & analyzing "${file.name}" offline...`);
+    try {
+      const ctx = getAudioContext();
+      const arr = await file.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      runAnalysisOnBuffer(decoded, cleanName);
+    } catch {
+      showToast('Could not decode audio file. Try MP3, WAV, M4A, or OGG.', 'danger');
+    } finally {
+      setBusyMsg(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleLoadDemo = () => {
+    setBusyMsg('Synthesizing B Minor → D Major Ballad + Guitar Solo demo...');
+    window.setTimeout(() => {
+      try {
+        const ctx = getAudioContext();
+        const demoBuf = buildSyntheticDemoBuffer(ctx);
+        setUserNotes(
+          'Demo inspired by classic progressive rock ballads: dark B Minor verse lifting to bright relative D Major chorus, followed by a soaring B Minor pentatonic guitar solo with expressive bends.'
+        );
+        runAnalysisOnBuffer(demoBuf, 'Progressive Ballad Demo (Bm → D)');
+      } finally {
+        setBusyMsg(null);
+      }
+    }, 30);
+  };
+
+  const handleDissectCustomSolo = () => {
+    if (!analysis || !monoRef.current) return;
+    const a = Math.max(0, Math.min(analysis.durationSec - 0.5, loopA));
+    const b = Math.max(a + 0.5, Math.min(analysis.durationSec, loopB));
+    const res = dissectSoloPcm(
+      monoRef.current,
+      analysis.sampleRate,
+      a,
+      b,
+      analysis.keyRootPc,
+      analysis.isMinorKey,
+      analysis.chordTimeline,
+      analysis.bpm
+    );
+    setSolo(res);
+    showToast(`Solo dissected (${a.toFixed(1)}s–${b.toFixed(1)}s): ${res.detectedScale}`, 'success');
+  };
+
+  const handleExportSoloMidi = () => {
+    if (!solo || solo.midiSteps.length === 0 || !analysis) return;
+    downloadMidiFile(solo.midiSteps, analysis.bpm, `${songTitle.replace(/\s+/g, '-').toLowerCase()}-solo.mid`);
+    showToast('Exported dissected solo to MIDI!', 'success');
+  };
+
+  const handleSendToSongbook = () => {
+    if (!analysis) return;
+    const chartLines = analysis.sections
+      .map(
+        sec =>
+          `[${sec.label.toUpperCase()} — ${formatTime(sec.startSec)}]\n` +
+          (sec.dominantChords.length ? sec.dominantChords.map(c => `[${c}]`).join('   ') : analysis.progressionLine)
+      )
+      .join('\n\n');
+    saveSong({
+      id: `decon-${Date.now()}`,
+      title: `${songTitle} (Analyzed)`,
+      artist: 'Song Deconstructor',
+      key: analysis.detectedKey,
+      bpm: analysis.bpm,
+      capo: 0,
+      content: chartLines,
+      updatedAt: Date.now(),
+    });
+    showToast(`Saved "${songTitle}" chord map to Songbook & Stage!`, 'success');
+  };
+
+  const selectedChordData = useMemo(() => {
+    if (!selectedChord) return null;
+    return getChordData(selectedChord.rootPc, selectedChord.qualityId, preferFlats);
+  }, [selectedChord, preferFlats]);
+
+  const selectedGuitarVoicing = useMemo(() => {
+    if (!selectedChord) return null;
+    return getGuitarVoicings(selectedChord.rootPc, selectedChord.qualityId)[0] ?? null;
+  }, [selectedChord]);
+
+  const soloFretPositions = useMemo<FretPosition[]>(() => {
+    if (!solo || !analysis || solo.activePitchClasses.length === 0) return [];
+    const pcSet = new Set(solo.activePitchClasses);
+    const out: FretPosition[] = [];
+    for (let s = 0; s < STANDARD_GUITAR_HIGH_TO_LOW.length; s++) {
+      const openMidi = STANDARD_GUITAR_HIGH_TO_LOW[s];
+      for (let f = 0; f <= 15; f++) {
+        const pc = mod12(openMidi + f);
+        if (pcSet.has(pc)) {
+          out.push({
+            stringIndex: s,
+            fret: f,
+            pitchClass: pc,
+            noteName: pitchClassToName(pc, preferFlats),
+            intervalLabel: pc === analysis.keyRootPc ? 'R' : '',
+            isRoot: pc === analysis.keyRootPc,
+          });
+        }
+      }
+    }
+    return out;
+  }, [solo, analysis, preferFlats]);
+
+  const musicologyCards = useMemo(() => {
+    if (!analysis) return [];
+    return buildMusicologyReport(analysis, solo, songTitle, userNotes);
+  }, [analysis, solo, songTitle, userNotes]);
+
+  const handleAskTrackQa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = qaInput.trim();
+    if (!q || !analysis || qaBusy) return;
+    setQaInput('');
+    setQaBusy(true);
+    const factPrompt = [
+      `Song "${songTitle}" in ${analysis.detectedKey} at ${analysis.bpm} BPM (${analysis.grooveFeel}).`,
+      `Chords: ${analysis.uniqueChords.slice(0, 8).join(', ')}.`,
+      analysis.modulationHint ? `Modulation: ${analysis.modulationHint}` : '',
+      solo ? `Solo (${solo.startSec}s–${solo.endSec}s): ${solo.detectedScale}, ${solo.chordToneHitPct}% chord tones, ${solo.bendsDetected} bends, climax ${solo.climaxNote}.` : '',
+      userNotes.trim() ? `Background notes: ${userNotes.trim()}` : '',
+      `Question: ${q}`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    try {
+      const telemetry = analyzeStudioTelemetry(analysis.bpm);
+      const reply = await askNeuralCoach(factPrompt, telemetry, analysis.uniqueChords);
+      setQaHistory(prev => [...prev, { q, a: reply }]);
+    } catch {
+      // Deterministic grounded fallback when local LLM isn't loaded
+      const lower = q.toLowerCase();
+      let fallback = `Based on the extracted audio math: "${songTitle}" is in ${analysis.detectedKey} at ${analysis.bpm} BPM using ${analysis.uniqueChords.slice(0, 6).join(', ')}.`;
+      if (lower.includes('solo') && solo) {
+        fallback = `The solo (${solo.startSec}s–${solo.endSec}s) centers on ${solo.detectedScale} (${solo.scaleConfidencePct}% fit), hitting chord tones ${solo.chordToneHitPct}% of the time with ${solo.bendsDetected} bends and peaking at ${solo.climaxNote}.`;
+      } else if (lower.includes('chorus') || lower.includes('modulat') || lower.includes('key')) {
+        fallback = analysis.modulationHint || `The harmony stays rooted in ${analysis.detectedKey}, relying on dynamic lift (${analysis.mixProfile.dynamicRangeDb} dB crest) to make the chorus hit hard.`;
+      }
+      setQaHistory(prev => [...prev, { q, a: `${fallback} (Tip: Enable Qwen 2.5 in AI Coach for deeper free-form Q&A.)` }]);
+    } finally {
+      setQaBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Upload Bar */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl md:text-2xl font-black text-white flex items-center gap-2">
+            <AudioWaveform className="w-6 h-6 sonic-accent" />
+            Song Deconstructor — &ldquo;What Makes This Song Great?&rdquo;
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Upload any MP3/WAV to dissect structure, chords &amp; Roman numerals, live stem isolation, guitar/vocal solos, and mix architecture offline.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="btn-neon px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            Upload MP3 / WAV
+            <input type="file" accept="audio/*" onChange={e => void handleFileUpload(e)} className="hidden" />
+          </label>
+          <Button onClick={handleLoadDemo} className="text-xs flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 sonic-accent" />
+            Load Demo Track
+          </Button>
+        </div>
+      </div>
+
+      {busyMsg && (
+        <Panel className="p-4 flex items-center gap-3 text-xs font-mono text-cyan-200">
+          <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping" />
+          {busyMsg}
+        </Panel>
+      )}
+
+      {!analysis ? (
+        <Panel className="p-8 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl mx-auto bg-black/50 border border-white/15 flex items-center justify-center sonic-accent">
+            <Music className="w-7 h-7" />
+          </div>
+          <div className="max-w-lg mx-auto space-y-1.5">
+            <h2 className="text-base font-bold text-white">Drop Any Song to Dissect How It Was Built</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              100% private on-device DSP analysis: auto-detects BPM, Key, Modulations, Sections (Intro/Verse/Chorus/Solo),
+              live Stem Soloing, playable Guitar &amp; Piano chord voicings, and Solo Scale + Bend DNA.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2.5 pt-2">
+            <label className="btn-neon px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              Choose Audio File (MP3 / WAV / M4A)
+              <input type="file" accept="audio/*" onChange={e => void handleFileUpload(e)} className="hidden" />
+            </label>
+            <Button onClick={handleLoadDemo} className="text-xs px-4 py-2.5 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 sonic-accent" />
+              Try Instant Demo (Bm → D + Solo)
+            </Button>
+          </div>
+        </Panel>
+      ) : (
+        <>
+          {/* TOP SUMMARY STRIP */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <Panel className="p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Detected Key</div>
+              <div className="text-lg font-black font-mono sonic-accent mt-0.5">{analysis.detectedKey}</div>
+            </Panel>
+            <button
+              type="button"
+              onClick={() => {
+                setBpm(analysis.bpm);
+                showToast(`Global studio BPM synced to ${analysis.bpm}`, 'success');
+              }}
+              className="glass p-3 text-left hover:border-cyan-400/60 transition cursor-pointer"
+              title="Click to sync global studio BPM"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Tempo (Click Sync)</div>
+              <div className="text-lg font-black font-mono text-white mt-0.5">{analysis.bpm} BPM</div>
+            </button>
+            <Panel className="p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Groove Feel</div>
+              <div className="text-sm font-bold text-white mt-1 truncate">{analysis.grooveFeel}</div>
+            </Panel>
+            <Panel className="p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Dynamic Crest</div>
+              <div className="text-lg font-black font-mono text-amber-300 mt-0.5">
+                {analysis.mixProfile.dynamicRangeDb} dB
+              </div>
+            </Panel>
+            <Panel className="p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Unique Chords</div>
+              <div className="text-lg font-black font-mono text-emerald-300 mt-0.5">
+                {analysis.uniqueChords.length}
+              </div>
+            </Panel>
+            <Panel className="p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Duration</div>
+              <div className="text-lg font-black font-mono text-white mt-0.5">
+                {formatTime(analysis.durationSec)}
+              </div>
+            </Panel>
+          </div>
+
+          {/* 1. INTERACTIVE SECTION-COLORED WAVEFORM + BEATO STEM SOLO CONSOLE */}
+          <Panel className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="neon"
+                  onClick={() => (playing ? stopPlayback() : startPlaybackAt(playheadSec))}
+                  className="flex items-center gap-1.5 text-xs font-bold"
+                >
+                  {playing ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  {playing ? 'Stop' : 'Play'}
+                </Button>
+                <span className="font-mono text-xs text-slate-200 px-2 py-1 rounded-lg bg-black/50 border border-white/10">
+                  {formatTime(playheadSec)} / {formatTime(analysis.durationSec)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLoopEnabled(l => !l)}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
+                    loopEnabled ? 'pill-active' : 'border-slate-700 bg-black/40 text-slate-300'
+                  }`}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  A–B Loop
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-1">Speed:</span>
+                {[0.5, 0.75, 0.9, 1].map(sp => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => setSpeed(sp)}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-mono cursor-pointer transition ${
+                      speed === sp ? 'pill-active' : 'border-slate-800 bg-black/40 text-slate-300'
+                    }`}
+                  >
+                    {Math.round(sp * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Beato-Style Multitrack Stem Solo Buttons */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1 mr-1">
+                <Layers className="w-3.5 h-3.5 sonic-accent" />
+                Solo Layer:
+              </span>
+              {STEM_MODES.map(m => (
+                <button
+                  key={m.id}
+                  type="button"
+                  title={m.desc}
+                  onClick={() => setStemMode(m.id)}
+                  className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer transition ${
+                    stemMode === m.id ? 'pill-active' : 'border-slate-800 bg-black/40 text-slate-300 hover:border-white/30'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Section Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {analysis.sections.map(sec => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => {
+                    setLoopA(sec.startSec);
+                    setLoopB(sec.endSec);
+                    setLoopEnabled(true);
+                    startPlaybackAt(sec.startSec);
+                  }}
+                  className="px-2.5 py-1 rounded-lg border bg-black/45 hover:bg-black/70 text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition"
+                  style={{ borderColor: sec.color }}
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sec.color }} />
+                  <span className="text-white font-bold">{sec.label}</span>
+                  <span className="text-slate-400">{formatTime(sec.startSec)}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Interactive 120-Bar Waveform Colored by Section */}
+            <div
+              className="relative h-28 rounded-xl bg-black/60 border border-white/10 px-2 py-2 flex items-center gap-[2px] cursor-pointer select-none overflow-hidden"
+              onClick={e => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const targetSec = frac * analysis.durationSec;
+                setPlayheadSec(targetSec);
+                if (playing) startPlaybackAt(targetSec);
+              }}
+            >
+              {/* A-B Loop Highlight Region */}
+              <div
+                className="absolute top-0 bottom-0 bg-cyan-400/12 border-x border-cyan-400/60 pointer-events-none"
+                style={{
+                  left: `${(loopA / Math.max(0.1, analysis.durationSec)) * 100}%`,
+                  width: `${Math.max(1, ((loopB - loopA) / Math.max(0.1, analysis.durationSec)) * 100)}%`,
+                }}
+              />
+              {/* Playhead Needle */}
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_#fff] pointer-events-none z-10"
+                style={{ left: `${(playheadSec / Math.max(0.1, analysis.durationSec)) * 100}%` }}
+              />
+              {analysis.waveformPeaks.map((pk, idx) => {
+                const barSec = (idx / analysis.waveformPeaks.length) * analysis.durationSec;
+                const sec =
+                  analysis.sections.find(s => barSec >= s.startSec && barSec <= s.endSec) ??
+                  analysis.sections[analysis.sections.length - 1];
+                return (
+                  <div
+                    key={idx}
+                    className="flex-1 rounded-full transition-all"
+                    style={{
+                      height: `${Math.max(10, pk * 92)}%`,
+                      backgroundColor: sec?.color ?? '#38bdf8',
+                      opacity: barSec <= playheadSec ? 1 : 0.52,
+                    }}
+                  />
+                );
+              })}
+            </div>
+
+            {/* 4-Band Arrangement X-Ray Bar */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+              {[
+                { label: 'Sub / Bass (<220Hz)', pct: analysis.mixProfile.subBassPct, color: '#38bdf8' },
+                { label: 'Chords / Mids', pct: analysis.mixProfile.chordsMidPct, color: '#a855f7' },
+                { label: 'Vocals / Lead', pct: analysis.mixProfile.leadVocalPct, color: '#f43f5e' },
+                { label: 'Air / Cymbals', pct: analysis.mixProfile.airCymbalPct, color: '#f59e0b' },
+              ].map(b => (
+                <div key={b.label} className="rounded-xl bg-black/40 border border-white/10 p-2 space-y-1">
+                  <div className="flex justify-between text-slate-300">
+                    <span className="truncate">{b.label}</span>
+                    <span className="text-white font-bold">{b.pct}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-full rounded-full" style={{ width: `${Math.max(5, b.pct)}%`, backgroundColor: b.color }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          {/* 2. INTERACTIVE HARMONIC TIMELINE + PLAYABLE GUITAR & PIANO VOICINGS */}
+          <Panel className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Music className="w-4 h-4 sonic-accent" />
+                  Interactive Harmonic Timeline &amp; Roman Numerals
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Click any chord to audition it aloud and inspect its Guitar &amp; Piano voicings.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button onClick={handleSendToSongbook} className="text-xs flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 sonic-accent" />
+                  Send to Songbook
+                </Button>
+                <Button onClick={() => setActiveTab('academy')} className="text-xs flex items-center gap-1.5">
+                  <Guitar className="w-3.5 h-3.5 sonic-accent" />
+                  Practice in Academy
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+              {analysis.chordTimeline.slice(0, 48).map((c, idx) => {
+                const isSelected = selectedChord?.startSec === c.startSec && selectedChord?.symbol === c.symbol;
+                return (
+                  <button
+                    key={`${c.startSec}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setSelectedChord(c);
+                      const data = getChordData(c.rootPc, c.qualityId, preferFlats);
+                      playChordAudio(data.midiNotes, instrument);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition cursor-pointer ${
+                      isSelected
+                        ? 'pill-active'
+                        : c.isBorrowed
+                          ? 'border-amber-400/45 bg-amber-500/10 hover:border-amber-300'
+                          : 'border-slate-800 bg-black/45 hover:border-cyan-400/50'
+                    }`}
+                  >
+                    <div className="text-xs font-black font-mono text-white">
+                      {c.symbol}{' '}
+                      <span className="text-[10px] font-semibold text-cyan-300">{c.roman}</span>
+                    </div>
+                    <div className="text-[9px] font-mono text-slate-400">
+                      {formatTime(c.startSec)}
+                      {c.isBorrowed ? ' • Color' : ''}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedChord && selectedChordData && (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-3 border-t border-white/10 items-center">
+                <div className="md:col-span-4 space-y-2">
+                  <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                    Selected Voicing ({formatTime(selectedChord.startSec)})
+                  </div>
+                  <div className="text-2xl font-black font-mono text-white">
+                    {selectedChord.symbol}{' '}
+                    <span className="text-base sonic-accent">({selectedChord.roman})</span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Notes: <span className="font-mono text-white">{selectedChordData.noteNames.join(' – ')}</span>
+                  </p>
+                  <Button
+                    variant="neon"
+                    onClick={() => playChordAudio(selectedChordData.midiNotes, instrument)}
+                    className="text-xs"
+                  >
+                    Audition Chord
+                  </Button>
+                </div>
+                <div className="md:col-span-3 flex justify-center">
+                  {selectedGuitarVoicing && (
+                    <GuitarChordSVG voicing={selectedGuitarVoicing} rootPc={selectedChord.rootPc} />
+                  )}
+                </div>
+                <div className="md:col-span-5">
+                  <PianoKeyboardSVG
+                    activeMidiNotes={selectedChordData.midiNotes}
+                    rootPc={selectedChord.rootPc}
+                    startMidi={48}
+                    endMidi={72}
+                  />
+                </div>
+              </div>
+            )}
+          </Panel>
+
+          {/* 3. SOLO DISSECTOR ("WHY THIS SOLO HITS SO HARD") */}
+          <Panel className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Wand2 className="w-4 h-4 sonic-accent" />
+                  Solo &amp; Lead Melody Dissector
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Set any A–B timestamp window (or click a section above) to extract scale, chord-tone hits, bends, phrasing space, and MIDI.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-mono text-slate-300 flex items-center gap-1">
+                  A:
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(0, Math.floor(analysis.durationSec))}
+                    step={0.5}
+                    value={loopA}
+                    onChange={e => setLoopA(Number(e.target.value))}
+                    className="w-16 rounded-lg bg-black/60 border border-slate-700 px-2 py-1 text-xs text-white"
+                  />
+                  s
+                </label>
+                <label className="text-[11px] font-mono text-slate-300 flex items-center gap-1">
+                  B:
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={Math.ceil(analysis.durationSec)}
+                    step={0.5}
+                    value={loopB}
+                    onChange={e => setLoopB(Number(e.target.value))}
+                    className="w-16 rounded-lg bg-black/60 border border-slate-700 px-2 py-1 text-xs text-white"
+                  />
+                  s
+                </label>
+                <Button variant="neon" onClick={handleDissectCustomSolo} className="text-xs">
+                  Dissect Solo
+                </Button>
+                {solo && solo.midiSteps.length > 0 && (
+                  <Button onClick={handleExportSoloMidi} className="text-xs flex items-center gap-1">
+                    <Download className="w-3.5 h-3.5" />
+                    Export MIDI
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {solo && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Detected Scale</div>
+                    <div className="text-xs font-bold sonic-accent mt-1">{solo.detectedScale}</div>
+                    <div className="text-[10px] font-mono text-slate-400">{solo.scaleConfidencePct}% fit</div>
+                  </div>
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Chord-Tone Hits</div>
+                    <div className="text-lg font-black font-mono text-emerald-300 mt-0.5">{solo.chordToneHitPct}%</div>
+                  </div>
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Bends / Glides</div>
+                    <div className="text-lg font-black font-mono text-amber-300 mt-0.5">{solo.bendsDetected}</div>
+                  </div>
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Speed / Density</div>
+                    <div className="text-lg font-black font-mono text-white mt-0.5">{solo.notesPerSec} n/s</div>
+                  </div>
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Breathing Space</div>
+                    <div className="text-lg font-black font-mono text-sky-300 mt-0.5">{solo.spacePct}%</div>
+                  </div>
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-3">
+                    <div className="text-[10px] uppercase text-slate-400">Climax Peak</div>
+                    <div className="text-lg font-black font-mono text-rose-300 mt-0.5">{solo.climaxNote}</div>
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {solo.lowestNote}–{solo.highestNote}
+                    </div>
+                  </div>
+                </div>
+
+                {solo.activePitchClasses.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-mono text-slate-400">
+                      Solo Fretboard Map (Highlighted notes used in {solo.startSec}s–{solo.endSec}s)
+                    </div>
+                    <GuitarFretboardSVG
+                      positions={soloFretPositions}
+                      preferFlats={preferFlats}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </Panel>
+
+          {/* 4. "WHAT MAKES THIS SONG GREAT?" MUSICOLOGY ESSAY + HISTORY NOTES + AI Q&A */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-7 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">
+                What Makes This Song Great? — Grounded Musicology Breakdown
+              </h2>
+              {musicologyCards.map(card => (
+                <Panel key={card.id} className="p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-white">{card.title}</h3>
+                    <span className="sonic-badge text-[10px] font-mono px-2.5 py-0.5 rounded-full">
+                      {card.badge}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">{card.body}</p>
+                  <ul className="space-y-1 text-[11px] text-slate-300 pl-2 border-l border-cyan-500/30">
+                    {card.bullets.map((b, i) => (
+                      <li key={i}>• {b}</li>
+                    ))}
+                  </ul>
+                </Panel>
+              ))}
+            </div>
+
+            <div className="lg:col-span-5 space-y-4">
+              {/* Song History & Context Notes */}
+              <Panel className="p-4 space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4 sonic-accent" />
+                  Song History &amp; Studio Notes
+                </div>
+                <textarea
+                  rows={3}
+                  value={userNotes}
+                  onChange={e => setUserNotes(e.target.value)}
+                  placeholder="Add song history, gear notes, album context, or production trivia (included in your report & AI Q&A)..."
+                  className="w-full rounded-xl bg-[#060a14] border border-slate-700 p-2.5 text-xs text-white outline-none focus:border-cyan-400"
+                />
+              </Panel>
+
+              {/* Grounded Offline AI Q&A */}
+              <Panel className="p-4 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
+                  <Mic className="w-4 h-4 sonic-accent" />
+                  Ask Offline AI About This Track
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Grounded in your extracted chords, BPM, sections, and solo math—works at 0 MB or with your local Qwen 2.5 / SmolLM2 pack.
+                </p>
+
+                {qaHistory.length > 0 && (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {qaHistory.map((item, idx) => (
+                      <div key={idx} className="space-y-1 text-xs">
+                        <div className="font-semibold text-cyan-300">You: {item.q}</div>
+                        <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 text-slate-200 leading-relaxed">
+                          {item.a}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form onSubmit={e => void handleAskTrackQa(e)} className="flex gap-2">
+                  <input
+                    value={qaInput}
+                    onChange={e => setQaInput(e.target.value)}
+                    placeholder="e.g., Why does the chorus hit so hard? How is the solo built?"
+                    className="flex-1 rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+                  />
+                  <Button type="submit" variant="neon" disabled={qaBusy || !qaInput.trim()} className="text-xs flex items-center gap-1">
+                    <Send className="w-3.5 h-3.5" />
+                    {qaBusy ? '...' : 'Ask'}
+                  </Button>
+                </form>
+              </Panel>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
