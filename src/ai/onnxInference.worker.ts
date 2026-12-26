@@ -116,42 +116,105 @@ async function runPolyphonicTranscribe(
     let session: OrtSessionLike | null = null;
     try {
       const ort = await import('onnxruntime-web');
-      session = (await ort.InferenceSession.create(modelBytes, {
-        executionProviders: ['webgpu', 'wasm'],
-      })) as unknown as OrtSessionLike;
+      if (ort.env?.wasm && !self.crossOriginIsolated) {
+        ort.env.wasm.numThreads = 1;
+      }
+      let hasWebGpu = false;
+      try {
+        const navGpu = (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
+        if (navGpu?.requestAdapter) {
+          hasWebGpu = Boolean(await navGpu.requestAdapter());
+        }
+      } catch {
+        hasWebGpu = false;
+      }
+
+      const providers = hasWebGpu ? (['webgpu', 'wasm'] as const) : (['wasm'] as const);
+      try {
+        session = (await ort.InferenceSession.create(modelBytes, {
+          executionProviders: [...providers],
+        })) as unknown as OrtSessionLike;
+      } catch {
+        session = (await ort.InferenceSession.create(modelBytes, {
+          executionProviders: ['wasm'],
+        })) as unknown as OrtSessionLike;
+      }
+
       if (session) {
-        // Basic Pitch expects 22,050 Hz mono audio in 43,844-sample (~2s) windows
+        // Basic Pitch expects 22,050 Hz mono audio in 43,844-sample (~1.988s) windows;
+        // run sliding windows across up to 24 seconds of audio so full solos transcribe cleanly.
+        const WIN = 43844;
+        const HOP = 43844;
         const resampled = resampleMono(pcm, sampleRate, 22050);
-        const targetLen = Math.min(resampled.length, 43844);
-        const sliced = resampled.subarray(0, targetLen);
+        const maxLen = Math.min(resampled.length, 22050 * 24);
         const inputName = session.inputNames[0];
         if (inputName) {
-          const tensor = new ort.Tensor('float32', sliced, [1, targetLen, 1]);
-          const outputs = await session.run({ [inputName]: tensor });
-          const noteOutName =
-            session.outputNames.find(n => n.toLowerCase().includes('note')) ?? session.outputNames[0];
-          const firstOut = outputs[noteOutName];
-          if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
-            const frames = firstOut.dims[1] ?? 0;
-            const bins = firstOut.dims[2] ?? 88;
-            const events: PolyphonicNoteEvent[] = [];
-            const frameSec = (targetLen / 22050) / Math.max(1, frames);
-            for (let f = 0; f < frames; f += 3) {
-              for (let b = 0; b < Math.min(88, bins); b++) {
-                const prob = firstOut.data[f * bins + b];
-                if (prob > 0.52) {
-                  events.push({
-                    midi: 21 + b,
-                    timeSec: Number((f * frameSec).toFixed(3)),
-                    durationSec: Number((frameSec * 3).toFixed(3)),
-                    confidence: Number(prob.toFixed(2)),
-                  });
+          const rawEvents: PolyphonicNoteEvent[] = [];
+          const padded = new Float32Array(WIN);
+
+          for (let offset = 0; offset < maxLen; offset += HOP) {
+            padded.fill(0);
+            const sliceLen = Math.min(WIN, maxLen - offset);
+            padded.set(resampled.subarray(offset, offset + sliceLen), 0);
+
+            const tensor = new ort.Tensor('float32', padded, [1, WIN, 1]);
+            const outputs = await session.run({ [inputName]: tensor });
+            const noteOutName =
+              session.outputNames.find(n => n.toLowerCase().includes('note')) ?? session.outputNames[0];
+            const firstOut = outputs[noteOutName];
+            if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
+              const frames = firstOut.dims[1] ?? 0;
+              const bins = firstOut.dims[2] ?? 88;
+              const winDurSec = WIN / 22050;
+              const frameSec = winDurSec / Math.max(1, frames);
+              const baseTimeSec = offset / 22050;
+
+              // Track active notes across frames in this window to merge contiguous detections
+              const activeStart = new Map<number, { start: number; maxProb: number }>();
+              for (let f = 0; f < frames; f++) {
+                const t = baseTimeSec + f * frameSec;
+                for (let b = 0; b < Math.min(88, bins); b++) {
+                  const midi = 21 + b;
+                  const prob = firstOut.data[f * bins + b];
+                  const cur = activeStart.get(midi);
+                  if (prob > 0.54) {
+                    if (!cur) {
+                      activeStart.set(midi, { start: t, maxProb: prob });
+                    } else if (prob > cur.maxProb) {
+                      cur.maxProb = prob;
+                    }
+                  } else if (cur) {
+                    const dur = t - cur.start;
+                    if (dur >= 0.06) {
+                      rawEvents.push({
+                        midi,
+                        timeSec: Number(cur.start.toFixed(3)),
+                        durationSec: Number(dur.toFixed(3)),
+                        confidence: Number(cur.maxProb.toFixed(2)),
+                      });
+                    }
+                    activeStart.delete(midi);
+                  }
                 }
               }
+              const winEndTime = baseTimeSec + winDurSec;
+              activeStart.forEach((val, midi) => {
+                const dur = winEndTime - val.start;
+                if (dur >= 0.06) {
+                  rawEvents.push({
+                    midi,
+                    timeSec: Number(val.start.toFixed(3)),
+                    durationSec: Number(dur.toFixed(3)),
+                    confidence: Number(val.maxProb.toFixed(2)),
+                  });
+                }
+              });
             }
-            if (events.length > 0) {
-              return { notes: events.slice(0, 128), engine: 'onnx-basic-pitch' };
-            }
+          }
+
+          if (rawEvents.length > 0) {
+            rawEvents.sort((a, b) => a.timeSec - b.timeSec || b.confidence - a.confidence);
+            return { notes: rawEvents.slice(0, 240), engine: 'onnx-basic-pitch' };
           }
         }
       }

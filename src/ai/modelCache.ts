@@ -1,6 +1,11 @@
 export const AI_PACK_CACHE_NAME = 'sonic-os-modular-ai-packs-v1';
 const PACK_META_KEY = 'sonic-os-ai-pack-meta-v1';
 
+export const BASIC_PITCH_ONNX_URLS = [
+  'https://cdn.jsdelivr.net/gh/spotify/basic-pitch@main/basic_pitch/saved_models/icassp_2022/nmp.onnx',
+  'https://huggingface.co/kjarni-ai/basic-pitch/resolve/main/nmp.onnx',
+];
+
 export type AiPackKind = 'basic-pitch' | 'stems-onnx' | 'nam-amp' | 'llm-coach' | 'custom';
 
 export interface CachedModelRecord {
@@ -97,6 +102,69 @@ export async function cacheLocalModelFile(
     cachedAt: Date.now(),
     cacheKey,
     meta: extraMeta,
+  };
+
+  const existing = readMeta().filter(r => r.cacheKey !== cacheKey);
+  writeMeta([record, ...existing]);
+  return record;
+}
+
+/**
+ * Downloads an opt-in ONNX model pack from verified CDN/HF mirrors and stores it in Cache Storage for offline reuse.
+ */
+export async function downloadAndCacheModelPack(
+  urls: string[],
+  fileName: string,
+  kind: AiPackKind
+): Promise<CachedModelRecord> {
+  let lastError: Error | null = null;
+  let bytes: ArrayBuffer | null = null;
+
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { mode: 'cors' });
+      if (!resp.ok) {
+        lastError = new Error(`HTTP ${resp.status} from ${url}`);
+        continue;
+      }
+      const buf = await resp.arrayBuffer();
+      if (buf.byteLength < 10_000) {
+        lastError = new Error('Downloaded model payload was unexpectedly small');
+        continue;
+      }
+      bytes = buf;
+      break;
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  if (!bytes) {
+    throw lastError ?? new Error('Unable to download neural audio pack');
+  }
+
+  const cacheKey = `/local-models/${encodeURIComponent(fileName)}`;
+  if (typeof caches !== 'undefined') {
+    const cache = await caches.open(AI_PACK_CACHE_NAME);
+    await cache.put(
+      cacheKey,
+      new Response(bytes, {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Sonic-Model-Kind': kind,
+        },
+      })
+    );
+  }
+
+  const record: CachedModelRecord = {
+    id: `${kind}:${fileName}`,
+    name: fileName,
+    kind,
+    sizeBytes: bytes.byteLength,
+    cachedAt: Date.now(),
+    cacheKey,
+    meta: { source: 'verified-cdn' },
   };
 
   const existing = readMeta().filter(r => r.cacheKey !== cacheKey);

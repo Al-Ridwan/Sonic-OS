@@ -991,6 +991,108 @@ export function dissectSoloPcm(
   };
 }
 
+/**
+ * Builds a SoloDissection from neural polyphonic Basic Pitch ONNX / Worker note events.
+ */
+export function dissectSoloFromPolyphonicNotes(
+  notes: Array<{ midi: number; timeSec: number; durationSec: number; confidence: number }>,
+  startSec: number,
+  endSec: number,
+  keyRootPc: number,
+  isMinorKey: boolean,
+  chords: Pick<AnalyzedChordSegment, 'startSec' | 'endSec' | 'rootPc' | 'qualityId'>[],
+  bpm = 100
+): SoloDissection {
+  const regionDur = Math.max(0.5, endSec - startSec);
+  // Focus on lead/melody register (MIDI 50..92) to avoid bass bleed
+  const leadNotes = notes.filter(n => n.midi >= 50 && n.midi <= 92);
+  const usedNotes = leadNotes.length >= 3 ? leadNotes : notes;
+
+  const events: SoloNoteEvent[] = usedNotes.map(n => {
+    const absTime = startSec + n.timeSec;
+    const activeChord = chords.find(c => absTime >= c.startSec && absTime <= c.endSec);
+    let isChordTone = false;
+    if (activeChord) {
+      const third = activeChord.qualityId.startsWith('m') || activeChord.qualityId === 'Minor' ? 3 : 4;
+      const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
+      isChordTone = chordPcs.includes(mod12(n.midi));
+    }
+    return {
+      timeSec: Number(absTime.toFixed(2)),
+      durationSec: Number(Math.max(0.06, n.durationSec).toFixed(2)),
+      midi: n.midi,
+      noteName: midiToLabel(n.midi),
+      isChordTone,
+      isBend: false,
+    };
+  });
+
+  const pcCounts = new Array<number>(12).fill(0);
+  for (const ev of events) pcCounts[mod12(ev.midi)]++;
+  const totalNotes = Math.max(1, events.length);
+
+  let bestScaleName = isMinorKey
+    ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic`
+    : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
+  let bestScalePct = 0;
+  for (const tpl of SCALE_TEMPLATES) {
+    const set = new Set(tpl.intervals.map(i => mod12(keyRootPc + i)));
+    let hits = 0;
+    for (let pc = 0; pc < 12; pc++) {
+      if (set.has(pc)) hits += pcCounts[pc];
+    }
+    const pct = Math.round((hits / totalNotes) * 100);
+    const score = pct + (tpl.intervals.length <= 6 ? 2 : 0);
+    if (score > bestScalePct) {
+      bestScalePct = pct;
+      bestScaleName = `${SHARP_NOTES[keyRootPc]} ${tpl.name}`;
+    }
+  }
+
+  const chordToneHits = events.filter(e => e.isChordTone).length;
+  const chordToneHitPct = events.length > 0 ? Math.round((chordToneHits / events.length) * 100) : 0;
+  const notesPerSec = Number((events.length / regionDur).toFixed(1));
+  const voicedSum = events.reduce((s, e) => s + e.durationSec, 0);
+  const spacePct = Math.max(0, Math.min(100, Math.round((1 - Math.min(1, voicedSum / regionDur)) * 100)));
+
+  let lowest = events[0]?.midi ?? 60;
+  let highest = events[0]?.midi ?? 60;
+  let climaxEv = events[0] ?? null;
+  for (const ev of events) {
+    if (ev.midi < lowest) lowest = ev.midi;
+    if (ev.midi > highest) {
+      highest = ev.midi;
+      climaxEv = ev;
+    }
+  }
+
+  const activePitchClasses = Array.from(new Set(events.map(e => mod12(e.midi))));
+  const beatsPerSec = bpm / 60;
+  const midiSteps: MidiChordEvent[] = events.slice(0, 128).map(ev => ({
+    midiNotes: [ev.midi],
+    beats: Math.max(0.25, Math.min(4, Number((ev.durationSec * beatsPerSec).toFixed(2)))),
+  }));
+
+  return {
+    startSec: Number(startSec.toFixed(1)),
+    endSec: Number(endSec.toFixed(1)),
+    detectedScale: bestScaleName,
+    scaleConfidencePct: Math.min(100, bestScalePct),
+    chordToneHitPct,
+    notesPerSec,
+    spacePct,
+    bendsDetected: 0,
+    lowestNote: events.length ? midiToLabel(lowest) : '—',
+    highestNote: events.length ? midiToLabel(highest) : '—',
+    climaxNote: climaxEv ? climaxEv.noteName : '—',
+    climaxTimeSec: climaxEv ? climaxEv.timeSec : startSec,
+    noteCount: events.length,
+    activePitchClasses,
+    events: events.slice(0, 100),
+    midiSteps,
+  };
+}
+
 export function buildMusicologyReport(
   analysis: SongDeconstruction,
   solo: SoloDissection | null,

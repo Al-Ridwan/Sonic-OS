@@ -16,11 +16,24 @@ import {
   Wand2,
 } from 'lucide-react';
 import { askNeuralCoach, analyzeStudioTelemetry } from '../../ai/coachEngine';
+import {
+  BASIC_PITCH_ONNX_URLS,
+  cacheLocalModelFile,
+  downloadAndCacheModelPack,
+  findCachedModelByKind,
+  formatBytes,
+} from '../../ai/modelCache';
+import {
+  separateAudioBufferStems,
+  transcribePolyphonicAudioBuffer,
+} from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import {
   buildMusicologyReport,
   buildSyntheticDemoBuffer,
   deconstructAudioBuffer,
+  deconstructPcm,
+  dissectSoloFromPolyphonicNotes,
   dissectSoloPcm,
   mixDownToMono,
   SECTION_COLORS,
@@ -76,6 +89,12 @@ export const SongDeconstructorView: React.FC = () => {
   const [analysis, setAnalysis] = useState<SongDeconstruction | null>(null);
   const [solo, setSolo] = useState<SoloDissection | null>(null);
   const [selectedChord, setSelectedChord] = useState<RomanChordItem | null>(null);
+  const [soloEngineLabel, setSoloEngineLabel] = useState<string>('Monophonic Pitch DSP');
+  const [basicPitchPack, setBasicPitchPack] = useState(() => findCachedModelByKind('basic-pitch') ?? null);
+  const [stemsPack, setStemsPack] = useState(() => findCachedModelByKind('stems-onnx') ?? null);
+  const [installingPack, setInstallingPack] = useState(false);
+  const [neuralBusy, setNeuralBusy] = useState<string | null>(null);
+  const [stemsSeparated, setStemsSeparated] = useState(false);
 
   // Playback + Beato Stem Soloing + A-B Loop state
   const [playing, setPlaying] = useState(false);
@@ -93,6 +112,7 @@ export const SongDeconstructorView: React.FC = () => {
   const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
 
   const bufferRef = useRef<AudioBuffer | null>(null);
+  const stemBuffersRef = useRef<Partial<Record<StemSoloMode, AudioBuffer>>>({});
   const monoRef = useRef<Float32Array | null>(null);
   const srcRef = useRef<AudioBufferSourceNode | null>(null);
   const filterRef = useRef<BiquadFilterNode | null>(null);
@@ -141,8 +161,10 @@ export const SongDeconstructorView: React.FC = () => {
   }, []);
 
   const startPlaybackAt = useCallback(
-    (offsetSec: number) => {
-      const buf = bufferRef.current;
+    (offsetSec: number, overrideMode?: StemSoloMode) => {
+      const activeMode = overrideMode ?? stemMode;
+      const separatedStemBuf = activeMode !== 'full' ? stemBuffersRef.current[activeMode] : undefined;
+      const buf = separatedStemBuf ?? bufferRef.current;
       if (!buf) return;
       stopPlayback();
       const ctx = getAudioContext();
@@ -158,7 +180,8 @@ export const SongDeconstructorView: React.FC = () => {
       }
 
       const filter = ctx.createBiquadFilter();
-      applyFilterMode(filter, stemMode);
+      // If playing a true worker-separated stem AudioBuffer, keep filter flat (allpass)
+      applyFilterMode(filter, separatedStemBuf ? 'full' : activeMode);
 
       src.connect(filter);
       filter.connect(ctx.destination);
@@ -196,12 +219,17 @@ export const SongDeconstructorView: React.FC = () => {
     [applyFilterMode, loopA, loopB, loopEnabled, speed, stemMode, stopPlayback]
   );
 
-  // Live-update stem filter or playback speed while playing
+  // Live-update stem filter or swap to separated stem buffer while playing
   useEffect(() => {
+    if (playing && stemsSeparated) {
+      startPlaybackAt(playheadSec, stemMode);
+      return;
+    }
     if (filterRef.current) {
       applyFilterMode(filterRef.current, stemMode);
     }
-  }, [stemMode, applyFilterMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stemMode]);
 
   useEffect(() => {
     if (srcRef.current) {
@@ -213,6 +241,9 @@ export const SongDeconstructorView: React.FC = () => {
     (buf: AudioBuffer, title: string) => {
       stopPlayback();
       bufferRef.current = buf;
+      stemBuffersRef.current = {};
+      setStemsSeparated(false);
+      setSoloEngineLabel('Monophonic Pitch DSP');
       const mono = mixDownToMono(buf);
       monoRef.current = mono;
 
@@ -291,7 +322,130 @@ export const SongDeconstructorView: React.FC = () => {
       analysis.bpm
     );
     setSolo(res);
+    setSoloEngineLabel('Monophonic Pitch DSP');
     showToast(`Solo dissected (${a.toFixed(1)}s–${b.toFixed(1)}s): ${res.detectedScale}`, 'success');
+  };
+
+  const handleInstallBasicPitch = async () => {
+    setInstallingPack(true);
+    try {
+      const rec = await downloadAndCacheModelPack(BASIC_PITCH_ONNX_URLS, 'basic-pitch-nmp.onnx', 'basic-pitch');
+      setBasicPitchPack(rec);
+      showToast(`Basic Pitch ONNX (${formatBytes(rec.sizeBytes)}) cached offline!`, 'success');
+    } catch {
+      showToast('Download blocked or offline. You can also drop any .onnx file manually.', 'danger');
+    } finally {
+      setInstallingPack(false);
+    }
+  };
+
+  const handleDropCustomOnnx = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const rec = await cacheLocalModelFile(file);
+      if (rec.kind === 'basic-pitch') setBasicPitchPack(rec);
+      if (rec.kind === 'stems-onnx') setStemsPack(rec);
+      showToast(`Cached ${file.name} (${formatBytes(rec.sizeBytes)}) for offline inference!`, 'success');
+    } catch {
+      showToast('Could not cache ONNX model file.', 'danger');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleNeuralSoloDissect = async () => {
+    if (!analysis || !bufferRef.current || neuralBusy) return;
+    const buf = bufferRef.current;
+    const a = Math.max(0, Math.min(analysis.durationSec - 0.5, loopA));
+    const b = Math.max(a + 0.5, Math.min(analysis.durationSec, Math.min(a + 24, loopB)));
+    setNeuralBusy('Running polyphonic neural transcription in Web Worker...');
+    try {
+      const ctx = getAudioContext();
+      const s0 = Math.floor(a * buf.sampleRate);
+      const s1 = Math.min(buf.length, Math.floor(b * buf.sampleRate));
+      const sliceLen = Math.max(1024, s1 - s0);
+      const sliceBuf = ctx.createBuffer(1, sliceLen, buf.sampleRate);
+      const dst = sliceBuf.getChannelData(0);
+      const ch0 = buf.getChannelData(0);
+      const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+      for (let i = 0; i < sliceLen; i++) {
+        dst[i] = ch1 ? 0.5 * (ch0[s0 + i] + ch1[s0 + i]) : ch0[s0 + i];
+      }
+
+      const result = await transcribePolyphonicAudioBuffer(sliceBuf);
+      const dissected = dissectSoloFromPolyphonicNotes(
+        result.notes,
+        a,
+        b,
+        analysis.keyRootPc,
+        analysis.isMinorKey,
+        analysis.chordTimeline,
+        analysis.bpm
+      );
+      setSolo(dissected);
+      const engLabel =
+        result.engine === 'onnx-basic-pitch' ? 'ONNX Basic Pitch (Neural)' : 'Polyphonic HPS Worker';
+      setSoloEngineLabel(engLabel);
+      showToast(`${engLabel}: ${dissected.noteCount} notes • ${dissected.detectedScale}`, 'success');
+    } catch {
+      showToast('Neural solo transcription fell back — try DSP Dissect Solo.', 'danger');
+    } finally {
+      setNeuralBusy(null);
+    }
+  };
+
+  const handleSeparateStemsAndReanalyze = async () => {
+    if (!analysis || !bufferRef.current || neuralBusy) return;
+    const buf = bufferRef.current;
+    setNeuralBusy('Separating Vocals, Guitar/Instruments, Bass & Drums in Web Worker...');
+    try {
+      const res = await separateAudioBufferStems(buf);
+      const ctx = getAudioContext();
+      const makeMonoBuf = (pcm: Float32Array) => {
+        const ab = ctx.createBuffer(1, pcm.length, res.sampleRate);
+        ab.getChannelData(0).set(pcm);
+        return ab;
+      };
+      stemBuffersRef.current = {
+        lead: makeMonoBuf(res.vocals),
+        guitar: makeMonoBuf(res.instruments),
+        bass: makeMonoBuf(res.bass),
+        air: makeMonoBuf(res.drums),
+      };
+      setStemsSeparated(true);
+
+      // Re-run chord & harmonic analysis on Instruments + Bass (drums & vocals stripped!)
+      const harmonicLen = Math.min(res.instruments.length, res.bass.length);
+      const cleanHarmonic = new Float32Array(harmonicLen);
+      for (let i = 0; i < harmonicLen; i++) {
+        cleanHarmonic[i] = 0.65 * res.instruments[i] + 0.35 * res.bass[i];
+      }
+      const cleaned = deconstructPcm(cleanHarmonic, res.sampleRate, preferFlats);
+      setAnalysis(prev =>
+        prev
+          ? {
+              ...prev,
+              detectedKey: cleaned.detectedKey,
+              keyRootPc: cleaned.keyRootPc,
+              isMinorKey: cleaned.isMinorKey,
+              modulationHint: cleaned.modulationHint,
+              chordTimeline: cleaned.chordTimeline,
+              uniqueChords: cleaned.uniqueChords,
+              progressionLine: cleaned.progressionLine,
+            }
+          : cleaned
+      );
+      setSelectedChord(cleaned.chordTimeline[0] ?? null);
+      showToast(
+        `4 Stems separated (${res.engine === 'onnx-stems' ? 'ONNX' : 'Spectral Mask'}) & chords re-analyzed without drums/vocals!`,
+        'success'
+      );
+    } catch {
+      showToast('Stem separation failed on this audio file.', 'danger');
+    } finally {
+      setNeuralBusy(null);
+    }
   };
 
   const handleExportSoloMidi = () => {
@@ -434,12 +588,62 @@ export const SongDeconstructorView: React.FC = () => {
         </div>
       </div>
 
-      {busyMsg && (
+      {(busyMsg || neuralBusy) && (
         <Panel className="p-4 flex items-center gap-3 text-xs font-mono text-cyan-200">
           <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping" />
-          {busyMsg}
+          {busyMsg || neuralBusy}
         </Panel>
       )}
+
+      {/* NEURAL AUDIO ENGINE PACK BAR (OPT-IN ONNX) */}
+      <Panel className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold text-white flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 sonic-accent" />
+            Neural Audio Packs (On-Device ONNX):
+          </span>
+          {basicPitchPack ? (
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
+              Basic Pitch ONNX Ready ({formatBytes(basicPitchPack.sizeBytes)})
+            </span>
+          ) : (
+            <Button
+              variant="neon"
+              onClick={() => void handleInstallBasicPitch()}
+              disabled={installingPack}
+              className="text-[11px] py-1 px-2.5"
+            >
+              {installingPack ? 'Downloading...' : 'Install Basic Pitch ONNX (~230 KB)'}
+            </Button>
+          )}
+          {stemsPack && (
+            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-mono text-[10px]">
+              Stems ONNX Ready ({formatBytes(stemsPack.sizeBytes)})
+            </span>
+          )}
+          {stemsSeparated && (
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 font-mono text-[10px]">
+              4-Stem Isolation Active
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {analysis && (
+            <Button
+              onClick={() => void handleSeparateStemsAndReanalyze()}
+              disabled={Boolean(neuralBusy)}
+              className="text-[11px] py-1 px-2.5 flex items-center gap-1"
+            >
+              <Layers className="w-3.5 h-3.5 sonic-accent" />
+              Separate 4 Stems &amp; Clean Chords
+            </Button>
+          )}
+          <label className="px-2.5 py-1 rounded-xl border border-slate-700 bg-black/40 hover:border-cyan-400/50 text-[11px] text-slate-300 cursor-pointer transition">
+            Load Custom .ONNX
+            <input type="file" accept=".onnx" onChange={e => void handleDropCustomOnnx(e)} className="hidden" />
+          </label>
+        </div>
+      </Panel>
 
       {!analysis ? (
         <Panel className="p-8 text-center space-y-4">
@@ -892,8 +1096,17 @@ export const SongDeconstructorView: React.FC = () => {
                   />
                   s
                 </label>
-                <Button variant="neon" onClick={handleDissectCustomSolo} className="text-xs">
-                  Dissect Solo
+                <Button onClick={handleDissectCustomSolo} className="text-xs">
+                  DSP Dissect
+                </Button>
+                <Button
+                  variant="neon"
+                  onClick={() => void handleNeuralSoloDissect()}
+                  disabled={Boolean(neuralBusy)}
+                  className="text-xs flex items-center gap-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Neural Solo (ONNX)
                 </Button>
                 {solo && solo.midiSteps.length > 0 && (
                   <Button onClick={handleExportSoloMidi} className="text-xs flex items-center gap-1">
@@ -910,7 +1123,9 @@ export const SongDeconstructorView: React.FC = () => {
                   <div className="rounded-xl bg-black/45 border border-white/10 p-3">
                     <div className="text-[10px] uppercase text-slate-400">Detected Scale</div>
                     <div className="text-xs font-bold sonic-accent mt-1">{solo.detectedScale}</div>
-                    <div className="text-[10px] font-mono text-slate-400">{solo.scaleConfidencePct}% fit</div>
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {solo.scaleConfidencePct}% fit • {soloEngineLabel}
+                    </div>
                   </div>
                   <div className="rounded-xl bg-black/45 border border-white/10 p-3">
                     <div className="text-[10px] uppercase text-slate-400">Chord-Tone Hits</div>
