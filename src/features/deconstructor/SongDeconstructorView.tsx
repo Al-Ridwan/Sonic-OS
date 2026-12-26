@@ -110,6 +110,7 @@ export const SongDeconstructorView: React.FC = () => {
   const startCtxTimeRef = useRef(0);
   const startOffsetRef = useRef(0);
   const speedRef = useRef(1);
+  const chordListRef = useRef<HTMLDivElement | null>(null);
   const activeChordBtnRef = useRef<HTMLButtonElement | null>(null);
   const rafRef = useRef(0);
 
@@ -253,6 +254,23 @@ export const SongDeconstructorView: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speed]);
+
+  // Live-update A-B loop state directly on the active AudioBufferSourceNode without hiccups
+  useEffect(() => {
+    const src = srcRef.current;
+    if (!playing || !src || !src.buffer) return;
+    if (loopEnabled && loopB > loopA + 0.5 && loopA < src.buffer.duration - 0.1) {
+      src.loop = true;
+      src.loopStart = Math.max(0, loopA);
+      src.loopEnd = Math.min(src.buffer.duration, loopB);
+      if (playheadSec < loopA || playheadSec >= loopB) {
+        void startPlaybackAt(loopA, { loop: true, a: loopA, b: loopB });
+      }
+    } else {
+      src.loop = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loopEnabled, loopA, loopB]);
 
   const runAnalysisOnBuffer = useCallback(
     (buf: AudioBuffer, title: string) => {
@@ -497,11 +515,14 @@ export const SongDeconstructorView: React.FC = () => {
 
   const displayedChord = followPlayhead && activePlayheadChord ? activePlayheadChord : selectedChord;
 
-  // Keep the active chord pill scrolled into view when Live Follow is active
+  // Scroll ONLY inside the chord pill container (never hijack window/page scroll!)
   useEffect(() => {
-    if (followPlayhead && playing && activeChordBtnRef.current) {
-      activeChordBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-    }
+    if (!followPlayhead || !playing) return;
+    const container = chordListRef.current;
+    const btn = activeChordBtnRef.current;
+    if (!container || !btn) return;
+    const targetTop = btn.offsetTop - container.offsetTop - container.clientHeight / 2 + btn.clientHeight / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, [activePlayheadChordIdx, followPlayhead, playing]);
 
   const selectedChordData = useMemo(() => {
@@ -730,7 +751,39 @@ export const SongDeconstructorView: React.FC = () => {
                   }`}
                 >
                   <Repeat className="w-3.5 h-3.5" />
-                  A–B Loop
+                  A–B Loop ({formatTime(loopA)}–{formatTime(loopB)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextA = Number(playheadSec.toFixed(1));
+                    const nextB =
+                      loopB > nextA + 0.5
+                        ? loopB
+                        : Number(Math.min(analysis.durationSec, nextA + 8).toFixed(1));
+                    setLoopA(nextA);
+                    setLoopB(nextB);
+                    showToast(`Loop Start A set to ${formatTime(nextA)}`, 'info');
+                  }}
+                  className="px-2 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 cursor-pointer transition"
+                  title="Set Loop Start (A) to current playhead position"
+                >
+                  Set A
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextB = Number(Math.max(0.5, playheadSec).toFixed(1));
+                    const nextA = loopA < nextB - 0.5 ? loopA : Number(Math.max(0, nextB - 8).toFixed(1));
+                    setLoopA(nextA);
+                    setLoopB(nextB);
+                    setLoopEnabled(true);
+                    showToast(`Looping ${formatTime(nextA)} → ${formatTime(nextB)}`, 'success');
+                  }}
+                  className="px-2 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-[11px] font-mono text-cyan-200 cursor-pointer transition"
+                  title="Set Loop End (B) to current playhead position and activate loop"
+                >
+                  Set B
                 </button>
               </div>
 
@@ -1005,7 +1058,7 @@ export const SongDeconstructorView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
+            <div ref={chordListRef} className="relative flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
               {analysis.chordTimeline.slice(0, 160).map((c, idx) => {
                 const isSelected = displayedChord?.startSec === c.startSec && displayedChord?.symbol === c.symbol;
                 return (

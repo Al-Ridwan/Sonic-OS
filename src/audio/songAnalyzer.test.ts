@@ -166,4 +166,41 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(res.uniqueChords).not.toContain('A#dim');
     expect(res.uniqueChords).not.toContain('Emaj7');
   });
+
+  it('prunes vocal/drum outlier chords on a long 4-chord pop song (Demons Eb-Bb-Cm-Ab) to <= 8 unique chords', () => {
+    const sr = 22050;
+    const makeBarWithVocalAndNoise = (chordMidis: number[], vocalMidi: number, dur: number) => {
+      const buf = synthesizeChordSection(chordMidis, sr, dur);
+      const vFreq = midiToFreq(vocalMidi);
+      let seed = chordMidis[0] * 1337 + vocalMidi;
+      for (let i = 0; i < buf.length; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const rnd = (seed / 0xffffffff) * 2 - 1;
+        // Loud passing vocal note + drum/reverb broadband noise
+        buf[i] += 0.22 * Math.sin((2 * Math.PI * vFreq * i) / sr) + rnd * 0.12;
+      }
+      return buf;
+    };
+
+    // 4 cycles of Eb -> Bb -> Cm -> Ab (32 seconds, 20+ windows — triggers Pass-2 Core Vocabulary Pruning!)
+    const parts: Float32Array[] = [];
+    for (let cycle = 0; cycle < 4; cycle++) {
+      parts.push(makeBarWithVocalAndNoise([39, 51, 55, 58], 65, 2.0)); // Eb + F vocal passing note
+      parts.push(makeBarWithVocalAndNoise([46, 53, 58, 62], 67, 2.0)); // Bb + G vocal passing note
+      parts.push(makeBarWithVocalAndNoise([48, 55, 60, 63], 62, 2.0)); // Cm + D vocal passing note
+      parts.push(makeBarWithVocalAndNoise([44, 51, 56, 60], 65, 2.0)); // Ab + F vocal passing note
+    }
+
+    const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      full.set(p, off);
+      off += p.length;
+    }
+
+    const res = deconstructPcm(full, sr, false);
+    expect(res.detectedKey).toBe('Eb Major');
+    expect(res.uniqueChords.length).toBeLessThanOrEqual(8);
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['Eb', 'Bb', 'Cm', 'Ab']));
+  });
 });
