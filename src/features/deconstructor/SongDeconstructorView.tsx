@@ -385,20 +385,24 @@ export const SongDeconstructorView: React.FC = () => {
         cleanHarmonic[i] = 0.65 * res.instruments[i] + 0.35 * res.bass[i];
       }
       const cleaned = deconstructPcm(cleanHarmonic, res.sampleRate, preferFlats);
-      setAnalysis(prev =>
-        prev
-          ? {
-              ...prev,
-              detectedKey: cleaned.detectedKey,
-              keyRootPc: cleaned.keyRootPc,
-              isMinorKey: cleaned.isMinorKey,
-              modulationHint: cleaned.modulationHint,
-              chordTimeline: cleaned.chordTimeline,
-              uniqueChords: cleaned.uniqueChords,
-              progressionLine: cleaned.progressionLine,
-            }
-          : cleaned
-      );
+      const stemDurSec = cleanHarmonic.length / res.sampleRate;
+      setAnalysis(prev => {
+        if (!prev) return cleaned;
+        // Preserve chords after stemDurSec (45s stem cap) so long songs never lose Live Follow past 0:45!
+        const tailChords = prev.chordTimeline.filter(c => c.startSec >= stemDurSec);
+        const mergedTimeline = [...cleaned.chordTimeline, ...tailChords];
+        const mergedUnique = Array.from(new Set(mergedTimeline.map(c => c.symbol)));
+        return {
+          ...prev,
+          detectedKey: cleaned.detectedKey,
+          keyRootPc: cleaned.keyRootPc,
+          isMinorKey: cleaned.isMinorKey,
+          modulationHint: cleaned.modulationHint,
+          chordTimeline: mergedTimeline,
+          uniqueChords: mergedUnique,
+          progressionLine: mergedTimeline.map(c => c.symbol).join(' '),
+        };
+      });
       setSelectedChord(cleaned.chordTimeline[0] ?? null);
       showToast(
         `4 Stems separated (${res.engine === 'onnx-stems' ? 'ONNX' : 'Spectral Mask'}) & chords re-analyzed without drums/vocals!`,
@@ -923,8 +927,8 @@ export const SongDeconstructorView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
-              {analysis.chordTimeline.slice(0, 48).map((c, idx) => {
+            <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
+              {analysis.chordTimeline.slice(0, 160).map((c, idx) => {
                 const isSelected = displayedChord?.startSec === c.startSec && displayedChord?.symbol === c.symbol;
                 return (
                   <button

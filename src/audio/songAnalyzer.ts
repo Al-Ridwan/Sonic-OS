@@ -322,7 +322,7 @@ export function analyzePcmChords(
 
     for (let i = 1; i < mags.length; i++) {
       const m = mags[i];
-      if (m < 0.06) continue;
+      if (m < 0.07) continue;
       const hz = i * binHz;
       if (hz < 45 || hz > 2200) continue;
 
@@ -330,20 +330,26 @@ export function analyzePcmChords(
       const nearestMidi = Math.round(exactMidi);
       const dist = Math.abs(exactMidi - nearestMidi);
       const pitchWeight = Math.max(0, Math.cos(dist * Math.PI));
-      const logMag = Math.log1p(12 * m) * pitchWeight;
+      // Power-weighted peak emphasis keeps real chord harmonics sharp over drums/reverb
+      const peakEnergy = Math.pow(m, 1.55) * pitchWeight;
       const pc = mod12(nearestMidi);
 
       if (hz <= 215) {
-        bass[pc] += logMag;
+        bass[pc] += peakEnergy;
       }
       if (hz >= 95 && hz <= 2000) {
-        chroma[pc] += logMag;
+        chroma[pc] += peakEnergy;
       }
     }
 
-    const maxC = Math.max(...chroma, 1e-6);
+    // Subtract per-frame noise floor (60% of median bin) so broadband drums/distortion don't flatten chroma
+    const sortedC = [...chroma].sort((a, b) => a - b);
+    const floorC = (sortedC[5] ?? 0) * 0.6;
+    const cleanedC = chroma.map(v => Math.max(0, v - floorC));
+
+    const maxC = Math.max(...cleanedC, 1e-6);
     const maxB = Math.max(...bass, 1e-6);
-    const normC = chroma.map(v => v / maxC);
+    const normC = cleanedC.map(v => v / maxC);
     const normB = bass.map(v => v / maxB);
 
     for (let p = 0; p < 12; p++) {
@@ -401,7 +407,8 @@ export function analyzePcmChords(
   const dp = new Float32Array(T * S);
   const back = new Int16Array(T * S);
   const emitScores = new Float32Array(T * S);
-  const switchPenalty = T >= 6 ? 0.075 : 0.02;
+  // Calibrated mild transition cost: suppresses 1-frame transient glitches without ever locking on a single chord
+  const switchPenalty = T >= 6 ? 0.024 : 0.01;
 
   for (let t = 0; t < T; t++) {
     const ch = frames[t].chroma;

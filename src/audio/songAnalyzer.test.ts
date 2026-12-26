@@ -114,4 +114,31 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     // All 4 chords (Am, F, C, G) should be accurately detected with bass weighting
     expect(res.uniqueChords).toEqual(expect.arrayContaining(['Am', 'F', 'C', 'G']));
   });
+
+  it('never collapses to a single chord on noisy, distorted real-world mixes', () => {
+    const sr = 22050;
+    const addNoise = (buf: Float32Array, amount: number) => {
+      let seed = 42;
+      for (let i = 0; i < buf.length; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const rnd = (seed / 0xffffffff) * 2 - 1;
+        buf[i] = Math.tanh((buf[i] + rnd * amount) * 1.6);
+      }
+      return buf;
+    };
+    const em = addNoise(synthesizeChordSection([40, 47, 52, 55, 59], sr, 2.0), 0.14);
+    const c = addNoise(synthesizeChordSection([48, 52, 55, 60], sr, 2.0), 0.14);
+    const g = addNoise(synthesizeChordSection([43, 47, 50, 55], sr, 2.0), 0.14);
+    const d = addNoise(synthesizeChordSection([50, 54, 57, 62], sr, 2.0), 0.14);
+
+    const full = new Float32Array(em.length + c.length + g.length + d.length);
+    full.set(em, 0);
+    full.set(c, em.length);
+    full.set(g, em.length + c.length);
+    full.set(d, em.length + c.length + g.length);
+
+    const res = analyzePcmChords(full, sr, 1.5, false);
+    expect(res.segments.length).toBeGreaterThanOrEqual(4);
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['Em', 'C', 'G', 'D']));
+  });
 });
