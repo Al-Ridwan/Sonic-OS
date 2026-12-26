@@ -297,25 +297,25 @@ export const StudioDashboardView: React.FC = () => {
         <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-400/40 bg-cyan-500/10 text-[11px] font-mono text-cyan-200">
+              <div className="sonic-badge inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono">
                 <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '0ms' }} />
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '180ms' }} />
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '360ms' }} />
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '520ms' }} />
                 </span>
-                SONIC.OS PRO &bull; 34 MODULES &bull; OFFLINE AI &amp; CLOUD SYNC
+                SONIC.OS PRO &bull; 34 MODULES &bull; {STUDIO_THEMES.find(t => t.id === activeTheme)?.name.toUpperCase()}
               </div>
               <button
                 onClick={() => setActiveTab('academy')}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-400/40 bg-amber-500/10 hover:bg-amber-500/20 text-[11px] font-mono text-amber-200 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/15 bg-black/40 hover:border-white/40 text-[11px] font-mono text-white transition cursor-pointer"
               >
-                <Trophy className="w-3 h-3 text-amber-300" />
+                <Trophy className="w-3 h-3 sonic-accent" />
                 Lv.{rank.level} {rank.title} &bull; {academy.xp.toLocaleString()} XP
               </button>
             </div>
 
-            <h1 className="text-3xl md:text-5xl font-black tracking-tight text-white">
+            <h1 className="sonic-display text-3xl md:text-5xl font-black text-white">
               Your Musical{' '}
               <span className="neon-cyan">Command</span>{' '}
               <span className="neon-violet">Cockpit</span>
@@ -325,22 +325,48 @@ export const StudioDashboardView: React.FC = () => {
               everything runs natively in your browser and syncs seamlessly across your devices.
             </p>
 
-            {/* Daily XP Goal Bar */}
-            <div className="pt-1 max-w-md space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="text-slate-300 flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5 text-amber-400" />
-                  Daily XP Goal
-                </span>
-                <span className="text-amber-300">
-                  {academy.dailyXp} / {academy.dailyGoalXp} XP ({dailyGoalPct}%)
-                </span>
+            {/* Daily XP Goal Bar + Live Console VU Spectrum Strip */}
+            <div className="pt-1 flex flex-col sm:flex-row sm:items-end gap-4 max-w-xl">
+              <div className="flex-1 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-300 flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 sonic-accent" />
+                    Daily XP Goal
+                  </span>
+                  <span className="sonic-accent font-bold">
+                    {academy.dailyXp} / {academy.dailyGoalXp} XP ({dailyGoalPct}%)
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-black/60 border border-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full sonic-progress-fill transition-all duration-500"
+                    style={{ width: `${dailyGoalPct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-2 rounded-full bg-black/60 border border-white/10 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-400 via-fuchsia-400 to-cyan-400 transition-all duration-500"
-                  style={{ width: `${dailyGoalPct}%` }}
-                />
+
+              {/* 16-Band Theme-Aware Console VU Meter */}
+              <div
+                className="flex items-end gap-[3px] h-8 px-2.5 py-1.5 rounded-xl bg-black/55 border border-white/10 shrink-0"
+                title="Studio Console Output Meter"
+                aria-hidden="true"
+              >
+                {[38, 62, 84, 52, 92, 74, 46, 88, 96, 68, 54, 78, 90, 60, 44, 70].map((h, i) => (
+                  <span
+                    key={i}
+                    className="eq-bar w-1 rounded-xs"
+                    style={{
+                      height: `${h}%`,
+                      animationDelay: `${i * 75}ms`,
+                      background:
+                        i > 12
+                          ? 'var(--sonic-meter-hi)'
+                          : i > 7
+                            ? 'var(--sonic-meter-mid)'
+                            : 'var(--sonic-meter-low)',
+                    }}
+                  />
+                ))}
               </div>
             </div>
           </div>
@@ -700,13 +726,13 @@ export const StudioDashboardView: React.FC = () => {
               <button
                 key={tool.tab}
                 onClick={() => setActiveTab(tool.tab)}
-                className={`studio-card group text-left rounded-2xl p-4 bg-gradient-to-br ${tool.accent} border backdrop-blur-md transition-all cursor-pointer flex flex-col justify-between gap-4`}
+                className="sonic-module-card group text-left p-4 backdrop-blur-md cursor-pointer flex flex-col justify-between gap-4"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-black/50 border border-white/15 flex items-center justify-center text-white group-hover:scale-110 transition-transform">
+                  <div className="w-10 h-10 rounded-xl bg-black/50 border border-white/15 flex items-center justify-center sonic-accent group-hover:scale-110 transition-transform">
                     <Icon className="w-5 h-5" />
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-black/50 border border-white/15 text-slate-200">
+                  <span className="sonic-badge text-[10px] font-mono px-2 py-0.5 rounded-full">
                     {tool.badge}
                   </span>
                 </div>
@@ -714,7 +740,7 @@ export const StudioDashboardView: React.FC = () => {
                 <div>
                   <div className="text-sm font-bold text-white flex items-center justify-between">
                     <span>{tool.title}</span>
-                    <ArrowUpRight className="w-4 h-4 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition" />
+                    <ArrowUpRight className="w-4 h-4 sonic-accent opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition" />
                   </div>
                   <p className="text-[11px] text-slate-300/90 mt-1 leading-snug">
                     {tool.subtitle}
@@ -739,10 +765,10 @@ export const StudioDashboardView: React.FC = () => {
               <button
                 key={lab.tab}
                 onClick={() => setActiveTab(lab.tab)}
-                className="studio-card text-left rounded-2xl p-4 border border-cyan-500/25 bg-black/35 hover:border-cyan-400/50 transition cursor-pointer"
+                className="sonic-module-card text-left p-4 cursor-pointer"
               >
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Icon className="w-4 h-4 text-cyan-300" />
+                  <Icon className="w-4 h-4 sonic-accent" />
                   {lab.label}
                 </div>
                 <p className="text-xs text-slate-300 mt-1">Open this studio tool</p>

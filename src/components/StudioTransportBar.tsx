@@ -100,20 +100,28 @@ export const StudioTransportBar: React.FC = () => {
           <span>Click</span>
         </button>
 
-        {/* 4-Beat Hardware Sequencer LEDs */}
-        <div className="hidden sm:flex items-center gap-1 px-1.5 py-1 rounded-lg bg-black/50 border border-slate-800" title="Live Beat Sequencer">
-          {[0, 1, 2, 3].map(idx => {
-            const lit = metroRunning && metroBeat % 4 === idx;
+        {/* 8-Segment Theme-Aware Hardware VU / Beat Meter */}
+        <div
+          className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-lg bg-black/60 border border-white/10"
+          title="Live Beat & Hardware Level Meter"
+        >
+          {[0, 1, 2, 3, 4, 5, 6, 7].map(idx => {
+            const beatSlot = metroBeat % 4;
+            const lit = metroRunning && idx <= beatSlot * 2 + 1;
+            const segColor =
+              idx >= 6
+                ? 'var(--sonic-meter-hi)'
+                : idx >= 3
+                  ? 'var(--sonic-meter-mid)'
+                  : 'var(--sonic-meter-low)';
             return (
               <span
                 key={`${idx}-${lit ? beatPulseKey : 'off'}`}
-                className={`w-2.5 h-3.5 rounded-sm transition-all ${
-                  lit
-                    ? idx === 0
-                      ? 'bg-fuchsia-400 shadow-[0_0_10px_#d078ff]'
-                      : 'bg-emerald-400 shadow-[0_0_10px_#00ff9d]'
-                    : 'bg-slate-800'
-                }`}
+                className="w-1.5 h-3.5 rounded-xs transition-all"
+                style={{
+                  backgroundColor: lit ? segColor : 'rgba(148, 163, 184, 0.16)',
+                  boxShadow: lit ? `0 0 var(--sonic-glow) ${segColor}` : 'none',
+                }}
               />
             );
           })}
