@@ -79,4 +79,39 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(report.length).toBeGreaterThanOrEqual(4);
     expect(report.some(r => r.id === 'song-history')).toBe(true);
   });
+
+  it('distinguishes compressed verses from louder choruses using relative energy & MIR novelty', () => {
+    const sr = 22050;
+    const makeBlock = (midis: number[], dur: number, gain: number) => {
+      const buf = synthesizeChordSection(midis, sr, dur);
+      for (let i = 0; i < buf.length; i++) buf[i] *= gain;
+      return buf;
+    };
+    // Verse 1 (quiet-moderate, Am -> F) -> Chorus 1 (loud, C -> G) -> Verse 2 -> Chorus 2
+    const v1a = makeBlock([45, 52, 57, 60], 3.0, 0.78); // Am at 78% (would have tripped old 0.72 Chorus bug!)
+    const v1b = makeBlock([41, 48, 53, 57], 3.0, 0.78); // F
+    const c1a = makeBlock([48, 55, 60, 64], 3.0, 1.0); // C loud
+    const c1b = makeBlock([43, 50, 55, 59], 3.0, 1.0); // G loud
+    const v2a = makeBlock([45, 52, 57, 60], 3.0, 0.78); // Am
+    const v2b = makeBlock([41, 48, 53, 57], 3.0, 0.78); // F
+    const c2a = makeBlock([48, 55, 60, 64], 3.0, 1.0); // C loud
+    const c2b = makeBlock([43, 50, 55, 59], 3.0, 1.0); // G loud
+
+    const parts = [v1a, v1b, c1a, c1b, v2a, v2b, c2a, c2b];
+    const totalLen = parts.reduce((s, p) => s + p.length, 0);
+    const full = new Float32Array(totalLen);
+    let offset = 0;
+    for (const p of parts) {
+      full.set(p, offset);
+      offset += p.length;
+    }
+
+    const res = deconstructPcm(full, sr, false);
+    // Opening compressed verse must NOT be labeled Chorus!
+    expect(res.sections[0]?.label).not.toBe('Chorus');
+    // At least one section must be labeled Chorus
+    expect(res.sections.some(s => s.label === 'Chorus')).toBe(true);
+    // All 4 chords (Am, F, C, G) should be accurately detected with bass weighting
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['Am', 'F', 'C', 'G']));
+  });
 });

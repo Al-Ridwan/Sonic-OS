@@ -23,9 +23,11 @@ import {
   deconstructAudioBuffer,
   dissectSoloPcm,
   mixDownToMono,
+  SECTION_COLORS,
   type RomanChordItem,
   type SoloDissection,
   type SongDeconstruction,
+  type SongSection,
 } from '../../audio/songDeconstructor';
 import { playChordAudio } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
@@ -47,6 +49,16 @@ const STEM_MODES: { id: StemSoloMode; label: string; desc: string }[] = [
   { id: 'guitar', label: 'Guitar / Chords', desc: '250 Hz – 2.8 kHz harmonic mids' },
   { id: 'bass', label: 'Bass Solo', desc: 'Sub & bass below 240 Hz' },
   { id: 'air', label: 'Drums / Air', desc: 'Cymbals, transients & air > 3 kHz' },
+];
+
+const SECTION_LABEL_ORDER: SongSection['label'][] = [
+  'Intro',
+  'Verse',
+  'Pre-Chorus',
+  'Chorus',
+  'Bridge',
+  'Solo',
+  'Outro',
 ];
 
 function formatTime(sec: number): string {
@@ -565,26 +577,59 @@ export const SongDeconstructorView: React.FC = () => {
               ))}
             </div>
 
-            {/* Section Pills */}
-            <div className="flex flex-wrap gap-1.5">
-              {analysis.sections.map(sec => (
-                <button
-                  key={sec.id}
-                  type="button"
-                  onClick={() => {
-                    setLoopA(sec.startSec);
-                    setLoopB(sec.endSec);
-                    setLoopEnabled(true);
-                    startPlaybackAt(sec.startSec);
-                  }}
-                  className="px-2.5 py-1 rounded-lg border bg-black/45 hover:bg-black/70 text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition"
-                  style={{ borderColor: sec.color }}
-                >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sec.color }} />
-                  <span className="text-white font-bold">{sec.label}</span>
-                  <span className="text-slate-400">{formatTime(sec.startSec)}</span>
-                </button>
-              ))}
+            {/* Section Pills (Click to Loop Section, Click Tag Icon to Relabel) */}
+            <div className="space-y-1">
+              <div className="text-[10px] font-mono text-slate-400">
+                Detected Sections (MIR Novelty + Self-Similarity) — click section to loop, or click ↻ to refine any label
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {analysis.sections.map(sec => (
+                  <div
+                    key={sec.id}
+                    title={sec.reason ?? `${sec.label} (${formatTime(sec.startSec)}–${formatTime(sec.endSec)})`}
+                    className="rounded-lg border bg-black/45 hover:bg-black/70 text-[11px] font-mono flex items-center overflow-hidden transition"
+                    style={{ borderColor: sec.color }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoopA(sec.startSec);
+                        setLoopB(sec.endSec);
+                        setLoopEnabled(true);
+                        startPlaybackAt(sec.startSec);
+                      }}
+                      className="px-2.5 py-1 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sec.color }} />
+                      <span className="text-white font-bold">{sec.label}</span>
+                      <span className="text-slate-400">{formatTime(sec.startSec)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Cycle section label (Intro / Verse / Pre-Chorus / Chorus / Bridge / Solo / Outro)"
+                      onClick={() => {
+                        setAnalysis(prev => {
+                          if (!prev) return prev;
+                          const nextIdx =
+                            (SECTION_LABEL_ORDER.indexOf(sec.label) + 1) % SECTION_LABEL_ORDER.length;
+                          const nextLabel = SECTION_LABEL_ORDER[nextIdx];
+                          return {
+                            ...prev,
+                            sections: prev.sections.map(s =>
+                              s.id === sec.id
+                                ? { ...s, label: nextLabel, color: SECTION_COLORS[nextLabel], reason: 'Manually refined' }
+                                : s
+                            ),
+                          };
+                        });
+                      }}
+                      className="px-1.5 py-1 border-l border-white/10 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                    >
+                      ↻
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
 
             {/* Interactive 120-Bar Waveform Colored by Section */}

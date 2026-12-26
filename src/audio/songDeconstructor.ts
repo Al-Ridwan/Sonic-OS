@@ -1,5 +1,9 @@
 import { detectPitchFromBuffer } from './pitch';
-import { analyzePcmChords, type AnalyzedChordSegment } from './songAnalyzer';
+import {
+  analyzePcmChords,
+  type AnalyzedChordSegment,
+  type AnalyzedFrameFeature,
+} from './songAnalyzer';
 import { mod12, pitchClassToName, SHARP_NOTES } from '../theory/notes';
 import type { MidiChordEvent } from '../theory/midiExport';
 
@@ -12,7 +16,18 @@ export interface SongSection {
   avgBrightness: number; // 0..1
   dominantChords: string[];
   color: string;
+  reason?: string;
 }
+
+export const SECTION_COLORS: Record<SongSection['label'], string> = {
+  Intro: '#38bdf8',
+  Verse: '#818cf8',
+  'Pre-Chorus': '#a855f7',
+  Chorus: '#f59e0b',
+  Bridge: '#10b981',
+  Solo: '#f43f5e',
+  Outro: '#64748b',
+};
 
 export interface MixBandProfile {
   subBassPct: number; // < 220 Hz
@@ -201,21 +216,327 @@ function estimateBpm(samples: Float32Array, sampleRate: number): number {
   const minLag = Math.max(4, Math.floor((60 / 175) * fps));
   const maxLag = Math.min(numFrames - 2, Math.ceil((60 / 65) * fps));
 
-  let bestLag = Math.round((60 / 100) * fps);
+  let bestLag = Math.round((60 / 108) * fps);
   let bestScore = -1;
   for (let lag = minLag; lag <= maxLag; lag++) {
-    let score = 0;
+    let rawScore = 0;
     for (let i = 0; i < numFrames - lag; i++) {
-      score += flux[i] * flux[i + lag];
+      rawScore += flux[i] * flux[i + lag];
     }
-    if (score > bestScore) {
-      bestScore = score;
+    // Ellis (2007) log-Gaussian tempo prior centered around 112 BPM to avoid octave (half/double-time) errors
+    const candidateBpm = (60 * fps) / lag;
+    const octDist = Math.log2(candidateBpm / 112);
+    const prior = Math.exp(-0.5 * (octDist / 0.55) * (octDist / 0.55));
+    const weightedScore = rawScore * (0.4 + 0.6 * prior);
+    if (weightedScore > bestScore) {
+      bestScore = weightedScore;
       bestLag = lag;
     }
   }
 
   const rawBpm = Math.round((60 * fps) / Math.max(1, bestLag));
   return Math.max(65, Math.min(175, rawBpm));
+}
+
+function meanChroma(frames: AnalyzedFrameFeature[], from: number, to: number): number[] {
+  const out = new Array<number>(12).fill(0);
+  const count = Math.max(1, to - from);
+  for (let i = from; i < to; i++) {
+    const ch = frames[i]?.chroma;
+    if (!ch) continue;
+    for (let p = 0; p < 12; p++) out[p] += ch[p] / count;
+  }
+  return out;
+}
+
+function cosineSim12(a: number[], b: number[]): number {
+  let dot = 0;
+  let ma = 0;
+  let mb = 0;
+  for (let i = 0; i < 12; i++) {
+    dot += a[i] * b[i];
+    ma += a[i] * a[i];
+    mb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(ma * mb);
+  return denom > 1e-6 ? dot / denom : 0;
+}
+
+/**
+ * MIR Section Segmenter: uses Foote-style harmonic + dynamic + timbral novelty peaks
+ * to detect real musical boundaries, then clusters segments by self-similarity and
+ * song-relative energy (eliminating false Chorus labels on compressed verses).
+ */
+function segmentSongMir(
+  frames: AnalyzedFrameFeature[],
+  durationSec: number,
+  chordTimeline: RomanChordItem[]
+): SongSection[] {
+  const n = frames.length;
+  if (n < 4) {
+    return [
+      {
+        id: 'sec-0',
+        label: 'Verse',
+        startSec: 0,
+        endSec: Number(durationSec.toFixed(1)),
+        avgEnergy: 0.6,
+        avgBrightness: 0.5,
+        dominantChords: Array.from(new Set(chordTimeline.map(c => c.symbol))).slice(0, 4),
+        color: SECTION_COLORS.Verse,
+        reason: 'Short clip — single continuous section',
+      },
+    ];
+  }
+
+  const maxRms = Math.max(...frames.map(f => f.rms), 1e-6);
+  const maxLead = Math.max(...frames.map(f => f.leadRatio), 1e-6);
+
+  // Adaptive kernel radius (~6s for full songs, ~3s for short clips)
+  const frameDur = Math.max(0.5, durationSec / n);
+  const kernel = Math.max(2, Math.min(5, Math.round((durationSec < 40 ? 3 : 6) / frameDur)));
+  const minSectionFrames = Math.max(
+    2,
+    Math.round((durationSec < 32 ? 5 : durationSec < 85 ? 10 : 15) / frameDur)
+  );
+  const maxSections = durationSec < 32 ? 4 : durationSec < 95 ? 7 : 10;
+
+  // 1. Compute Foote-style local novelty curve across harmonic chroma + RMS + lead presence
+  const novelty = new Float32Array(n);
+  for (let t = kernel; t < n - kernel; t++) {
+    const leftC = meanChroma(frames, t - kernel, t);
+    const rightC = meanChroma(frames, t, t + kernel);
+    const harmNov = 1 - cosineSim12(leftC, rightC);
+
+    let leftE = 0;
+    let rightE = 0;
+    let leftL = 0;
+    let rightL = 0;
+    for (let k = 0; k < kernel; k++) {
+      leftE += frames[t - kernel + k].rms;
+      rightE += frames[t + k].rms;
+      leftL += frames[t - kernel + k].leadRatio;
+      rightL += frames[t + k].leadRatio;
+    }
+    const dynNov = Math.abs(rightE - leftE) / (kernel * maxRms);
+    const leadNov = Math.abs(rightL - leftL) / (kernel * maxLead);
+
+    novelty[t] = 0.5 * harmNov + 0.35 * dynNov + 0.15 * leadNov;
+  }
+
+  // 2. Pick strongest local novelty peaks respecting minimum section spacing
+  const candidates: Array<{ idx: number; score: number }> = [];
+  let sumNov = 0;
+  let countNov = 0;
+  for (let t = kernel; t < n - kernel; t++) {
+    sumNov += novelty[t];
+    countNov++;
+    if (novelty[t] >= novelty[t - 1] && novelty[t] >= novelty[t + 1] && novelty[t] > 0.08) {
+      candidates.push({ idx: t, score: novelty[t] });
+    }
+  }
+  const meanNov = sumNov / Math.max(1, countNov);
+  const strongThreshold = Math.max(0.12, meanNov * 1.15);
+
+  candidates.sort((a, b) => b.score - a.score);
+  const boundaries: number[] = [0, n];
+  for (const c of candidates) {
+    if (boundaries.length - 1 >= maxSections) break;
+    if (c.score < strongThreshold && boundaries.length >= 4) break;
+    const tooClose = boundaries.some(b => Math.abs(b - c.idx) < minSectionFrames);
+    if (!tooClose) boundaries.push(c.idx);
+  }
+  boundaries.sort((a, b) => a - b);
+
+  // Fallback if a very uniform track had < 3 sections
+  if (boundaries.length < 4 && n >= 6) {
+    const fallbackCount = durationSec < 35 ? 3 : 4;
+    boundaries.length = 0;
+    for (let i = 0; i <= fallbackCount; i++) {
+      boundaries.push(Math.round((i / fallbackCount) * n));
+    }
+  }
+
+  // 3. Build raw segments with harmonic chroma, relative energy, and lead presence
+  interface RawSeg {
+    startSec: number;
+    endSec: number;
+    avgEnergy: number;
+    avgBrightness: number;
+    chroma: number[];
+    clusterId: number;
+  }
+
+  const rawSegs: RawSeg[] = [];
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const f0 = boundaries[i];
+    const f1 = boundaries[i + 1];
+    if (f1 <= f0) continue;
+    let eSum = 0;
+    let lSum = 0;
+    for (let f = f0; f < f1; f++) {
+      eSum += frames[f].rms / maxRms;
+      lSum += frames[f].leadRatio / maxLead;
+    }
+    const cnt = f1 - f0;
+    rawSegs.push({
+      startSec: Number((frames[f0]?.startSec ?? 0).toFixed(1)),
+      endSec: Number((frames[f1 - 1]?.endSec ?? durationSec).toFixed(1)),
+      avgEnergy: Number((eSum / cnt).toFixed(2)),
+      avgBrightness: Number((lSum / cnt).toFixed(2)),
+      chroma: meanChroma(frames, f0, f1),
+      clusterId: -1,
+    });
+  }
+
+  // 4. Self-Similarity Clustering (group repeated Verse / Chorus progressions)
+  const clusterCentroids: Array<{ chroma: number[]; avgEnergy: number; indices: number[] }> = [];
+  rawSegs.forEach((seg, idx) => {
+    let bestCluster = -1;
+    let bestSim = 0.84;
+    for (let c = 0; c < clusterCentroids.length; c++) {
+      const sim = cosineSim12(seg.chroma, clusterCentroids[c].chroma);
+      const eDiff = Math.abs(seg.avgEnergy - clusterCentroids[c].avgEnergy);
+      if (sim >= bestSim && eDiff <= 0.22) {
+        bestSim = sim;
+        bestCluster = c;
+      }
+    }
+    if (bestCluster >= 0) {
+      seg.clusterId = bestCluster;
+      clusterCentroids[bestCluster].indices.push(idx);
+      const len = clusterCentroids[bestCluster].indices.length;
+      clusterCentroids[bestCluster].avgEnergy =
+        (clusterCentroids[bestCluster].avgEnergy * (len - 1) + seg.avgEnergy) / len;
+    } else {
+      seg.clusterId = clusterCentroids.length;
+      clusterCentroids.push({
+        chroma: seg.chroma,
+        avgEnergy: seg.avgEnergy,
+        indices: [idx],
+      });
+    }
+  });
+
+  // 5. Song-relative energy stats (median & range) — fixes compressed-verse mislabeling!
+  const sortedE = rawSegs.map(s => s.avgEnergy).sort((a, b) => a - b);
+  const medianE = sortedE[Math.floor(sortedE.length / 2)] ?? 0.5;
+  const maxSegE = sortedE[sortedE.length - 1] ?? 1;
+  const minSegE = sortedE[0] ?? 0;
+  const energySpread = Math.max(0.05, maxSegE - minSegE);
+
+  // Identify Chorus cluster: highest-energy repeating cluster (or highest-energy non-intro/outro cluster)
+  const repeatingClusters = clusterCentroids
+    .map((cl, id) => ({ id, ...cl }))
+    .filter(cl => cl.indices.length >= 2);
+  let chorusClusterId = -1;
+  if (repeatingClusters.length > 0) {
+    repeatingClusters.sort((a, b) => b.avgEnergy - a.avgEnergy);
+    // Only call it Chorus if it's genuinely louder than or equal to the song's median
+    if (repeatingClusters[0].avgEnergy >= medianE - 0.02) {
+      chorusClusterId = repeatingClusters[0].id;
+    }
+  } else {
+    // No repeating cluster detected (e.g., short demo): pick highest-energy middle section as Chorus
+    let bestE = -1;
+    for (let i = 1; i < rawSegs.length; i++) {
+      if (rawSegs[i].avgEnergy > bestE) {
+        bestE = rawSegs[i].avgEnergy;
+        chorusClusterId = rawSegs[i].clusterId;
+      }
+    }
+  }
+
+  // Identify Solo candidate: second-half non-chorus (or highest lead-brightness) section
+  let soloIdx = -1;
+  let bestSoloScore = -1;
+  const halfIdx = Math.max(1, Math.floor(rawSegs.length / 2));
+  for (let i = halfIdx; i < rawSegs.length; i++) {
+    const isNonRepeating = clusterCentroids[rawSegs[i].clusterId].indices.length === 1;
+    const score =
+      rawSegs[i].avgBrightness * 0.65 +
+      rawSegs[i].avgEnergy * 0.25 +
+      (isNonRepeating ? 0.15 : 0);
+    if (score > bestSoloScore) {
+      bestSoloScore = score;
+      soloIdx = i;
+    }
+  }
+
+  // Assign musical labels using relative energy + repetition + song position
+  const labels: Array<{ label: SongSection['label']; reason: string }> = rawSegs.map((seg, idx) => {
+    const relPct = Math.round(((seg.avgEnergy - medianE) / Math.max(0.08, medianE)) * 100);
+    const relSign = relPct >= 0 ? `+${relPct}%` : `${relPct}%`;
+    const isRepeating = clusterCentroids[seg.clusterId].indices.length >= 2;
+    const isFirst = idx === 0;
+    const isLast = idx === rawSegs.length - 1;
+    const durRatio = (seg.endSec - seg.startSec) / Math.max(1, durationSec);
+
+    if (isFirst && (seg.avgEnergy < medianE - 0.06 || (!isRepeating && durRatio < 0.2))) {
+      return { label: 'Intro', reason: `Opening section (${relSign} vs song median energy)` };
+    }
+    if (isLast && idx !== soloIdx && seg.avgEnergy < (rawSegs[idx - 1]?.avgEnergy ?? medianE) - 0.05) {
+      return { label: 'Outro', reason: `Closing energy release (${relSign} vs song median)` };
+    }
+    if (idx === soloIdx && (seg.avgBrightness >= 0.72 || !isRepeating)) {
+      return {
+        label: 'Solo',
+        reason: `Peak upper-mid lead presence (${Math.round(seg.avgBrightness * 100)}% lead brightness)`,
+      };
+    }
+    if (seg.clusterId === chorusClusterId && (seg.avgEnergy >= medianE || energySpread < 0.12)) {
+      return {
+        label: 'Chorus',
+        reason: isRepeating
+          ? `Repeating high-energy hook (${relSign} vs median)`
+          : `Peak energy chorus lift (${relSign} vs median)`,
+      };
+    }
+    // Pre-Chorus check: ramps energy upward right before a Chorus
+    const nextSeg = rawSegs[idx + 1];
+    const prevSeg = rawSegs[idx - 1];
+    if (
+      nextSeg &&
+      prevSeg &&
+      nextSeg.clusterId === chorusClusterId &&
+      seg.avgEnergy > prevSeg.avgEnergy + 0.03 &&
+      seg.avgEnergy < nextSeg.avgEnergy - 0.03
+    ) {
+      return { label: 'Pre-Chorus', reason: `Energy ramp leading into Chorus (${relSign} vs median)` };
+    }
+    // Bridge check: unique contrasting harmony in second half
+    if (!isRepeating && idx >= 2 && idx < rawSegs.length - 1) {
+      return { label: 'Bridge', reason: `Unique harmonic contrast section (${relSign} vs median)` };
+    }
+    return {
+      label: 'Verse',
+      reason: isRepeating
+        ? `Repeating verse pocket (${relSign} vs median)`
+        : `Lower/moderate energy narrative section (${relSign} vs median)`,
+    };
+  });
+
+  return rawSegs.map((rs, idx) => {
+    const domChords = Array.from(
+      new Set(
+        chordTimeline
+          .filter(c => c.startSec < rs.endSec && c.endSec > rs.startSec)
+          .map(c => c.symbol)
+      )
+    ).slice(0, 4);
+
+    return {
+      id: `sec-${idx}`,
+      label: labels[idx].label,
+      startSec: rs.startSec,
+      endSec: rs.endSec,
+      avgEnergy: rs.avgEnergy,
+      avgBrightness: rs.avgBrightness,
+      dominantChords: domChords,
+      color: SECTION_COLORS[labels[idx].label],
+      reason: labels[idx].reason,
+    };
+  });
 }
 
 function estimateMixBands(samples: Float32Array, sampleRate: number): MixBandProfile {
@@ -355,78 +676,12 @@ export function deconstructPcm(
     brightnessCurve[b] = Number((brightnessCurve[b] / maxZcr).toFixed(3));
   }
 
-  // Segment song into 4..7 structural sections based on duration, energy, and brightness
-  const targetSections = durationSec < 25 ? 3 : durationSec < 70 ? 4 : durationSec < 140 ? 5 : 6;
-  const secDur = durationSec / targetSections;
-  const rawSections: Array<{ startSec: number; endSec: number; avgEnergy: number; avgBrightness: number }> = [];
-  for (let i = 0; i < targetSections; i++) {
-    const startSec = i * secDur;
-    const endSec = Math.min(durationSec, (i + 1) * secDur);
-    const b0 = Math.floor((startSec / durationSec) * bins);
-    const b1 = Math.max(b0 + 1, Math.floor((endSec / durationSec) * bins));
-    let eSum = 0;
-    let brSum = 0;
-    for (let b = b0; b < b1 && b < bins; b++) {
-      eSum += energyCurve[b];
-      brSum += brightnessCurve[b];
-    }
-    rawSections.push({
-      startSec: Number(startSec.toFixed(1)),
-      endSec: Number(endSec.toFixed(1)),
-      avgEnergy: Number((eSum / Math.max(1, b1 - b0)).toFixed(2)),
-      avgBrightness: Number((brSum / Math.max(1, b1 - b0)).toFixed(2)),
-    });
-  }
-
-  // Identify brightest high-energy section in the second half as Solo candidate
-  let soloIdx = Math.max(1, targetSections - 2);
-  let bestSoloScore = -1;
-  for (let i = Math.floor(targetSections / 2); i < targetSections; i++) {
-    const score = rawSections[i].avgEnergy * 0.55 + rawSections[i].avgBrightness * 0.45;
-    if (score > bestSoloScore) {
-      bestSoloScore = score;
-      soloIdx = i;
-    }
-  }
-
-  const sectionColors: Record<SongSection['label'], string> = {
-    Intro: '#38bdf8',
-    Verse: '#818cf8',
-    'Pre-Chorus': '#a855f7',
-    Chorus: '#f59e0b',
-    Bridge: '#10b981',
-    Solo: '#f43f5e',
-    Outro: '#64748b',
-  };
-
-  const sections: SongSection[] = rawSections.map((rs, idx) => {
-    let label: SongSection['label'];
-    if (idx === 0 && rs.avgEnergy < 0.65) label = 'Intro';
-    else if (idx === targetSections - 1 && idx !== soloIdx && rs.avgEnergy < 0.6) label = 'Outro';
-    else if (idx === soloIdx) label = 'Solo';
-    else if (rs.avgEnergy >= 0.72) label = 'Chorus';
-    else if (idx === Math.floor(targetSections / 2)) label = 'Bridge';
-    else label = 'Verse';
-
-    const domChords = Array.from(
-      new Set(
-        chordTimeline
-          .filter(c => c.startSec < rs.endSec && c.endSec > rs.startSec)
-          .map(c => c.symbol)
-      )
-    ).slice(0, 4);
-
-    return {
-      id: `sec-${idx}`,
-      label,
-      startSec: rs.startSec,
-      endSec: rs.endSec,
-      avgEnergy: rs.avgEnergy,
-      avgBrightness: rs.avgBrightness,
-      dominantChords: domChords,
-      color: sectionColors[label],
-    };
-  });
+  // MIR Novelty + Self-Similarity Section Segmentation (replaces naive equal slicing)
+  const sections = segmentSongMir(chordRes.frames, durationSec, chordTimeline);
+  const soloSec =
+    sections.find(s => s.label === 'Solo') ??
+    sections[Math.max(0, sections.length - 2)] ??
+    sections[sections.length - 1];
 
   // Detect potential relative major/minor or key lift between calm verses and high-energy choruses
   let modulationHint: string | null = null;
@@ -446,7 +701,6 @@ export function deconstructPcm(
   }
 
   const mixProfile = estimateMixBands(mono, sampleRate);
-  const soloSec = sections[soloIdx] ?? sections[sections.length - 1];
 
   // Barracuda / Beato-style structural pattern & signature moment detection
   const energies = sections.map(s => s.avgEnergy);
