@@ -109,6 +109,8 @@ export const SongDeconstructorView: React.FC = () => {
   const filterRef = useRef<BiquadFilterNode | null>(null);
   const startCtxTimeRef = useRef(0);
   const startOffsetRef = useRef(0);
+  const speedRef = useRef(1);
+  const activeChordBtnRef = useRef<HTMLButtonElement | null>(null);
   const rafRef = useRef(0);
 
   const stopPlayback = useCallback(() => {
@@ -152,22 +154,34 @@ export const SongDeconstructorView: React.FC = () => {
   }, []);
 
   const startPlaybackAt = useCallback(
-    (offsetSec: number, overrideMode?: StemSoloMode) => {
-      const activeMode = overrideMode ?? stemMode;
+    async (
+      offsetSec: number,
+      opts?: { mode?: StemSoloMode; loop?: boolean; a?: number; b?: number }
+    ) => {
+      const activeMode = opts?.mode ?? stemMode;
+      const useLoop = opts?.loop ?? loopEnabled;
+      const effA = opts?.a ?? loopA;
+      const effB = opts?.b ?? loopB;
       const separatedStemBuf = activeMode !== 'full' ? stemBuffersRef.current[activeMode] : undefined;
       const buf = separatedStemBuf ?? bufferRef.current;
       if (!buf) return;
       stopPlayback();
       const ctx = getAudioContext();
-      if (ctx.state === 'suspended') void ctx.resume();
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          // ignore resume error
+        }
+      }
 
       const src = ctx.createBufferSource();
       src.buffer = buf;
-      src.playbackRate.value = speed;
-      if (loopEnabled && loopB > loopA + 0.5) {
+      src.playbackRate.value = speedRef.current;
+      if (useLoop && effB > effA + 0.5 && effA < buf.duration - 0.1) {
         src.loop = true;
-        src.loopStart = Math.max(0, loopA);
-        src.loopEnd = Math.min(buf.duration, loopB);
+        src.loopStart = Math.max(0, effA);
+        src.loopEnd = Math.min(buf.duration, effB);
       }
 
       const filter = ctx.createBiquadFilter();
@@ -183,6 +197,7 @@ export const SongDeconstructorView: React.FC = () => {
       filterRef.current = filter;
       startCtxTimeRef.current = ctx.currentTime;
       startOffsetRef.current = safeOffset;
+      setPlayheadSec(safeOffset);
       setPlaying(true);
 
       src.onended = () => {
@@ -194,11 +209,13 @@ export const SongDeconstructorView: React.FC = () => {
 
       const tick = () => {
         if (!srcRef.current) return;
-        const elapsed = (ctx.currentTime - startCtxTimeRef.current) * speed;
+        const elapsed = (ctx.currentTime - startCtxTimeRef.current) * speedRef.current;
         let cur = startOffsetRef.current + elapsed;
-        if (loopEnabled && loopB > loopA + 0.5) {
-          const span = loopB - loopA;
-          cur = loopA + (((cur - loopA) % span) + span) % span;
+        if (useLoop && effB > effA + 0.5 && effA < buf.duration - 0.1) {
+          const span = Math.min(buf.duration, effB) - Math.max(0, effA);
+          if (span > 0.1) {
+            cur = Math.max(0, effA) + (((cur - Math.max(0, effA)) % span) + span) % span;
+          }
         } else if (cur >= buf.duration) {
           cur = buf.duration;
         }
@@ -207,13 +224,13 @@ export const SongDeconstructorView: React.FC = () => {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [applyFilterMode, loopA, loopB, loopEnabled, speed, stemMode, stopPlayback]
+    [applyFilterMode, loopA, loopB, loopEnabled, stemMode, stopPlayback]
   );
 
   // Live-update stem filter or swap to separated stem buffer while playing
   useEffect(() => {
     if (playing && stemsSeparated) {
-      startPlaybackAt(playheadSec, stemMode);
+      void startPlaybackAt(playheadSec, { mode: stemMode });
       return;
     }
     if (filterRef.current) {
@@ -223,9 +240,15 @@ export const SongDeconstructorView: React.FC = () => {
   }, [stemMode]);
 
   useEffect(() => {
+    speedRef.current = speed;
     if (srcRef.current) {
+      const ctx = getAudioContext();
+      // Re-anchor playhead clock so changing speed never causes a playhead jump
+      startOffsetRef.current = playheadSec;
+      startCtxTimeRef.current = ctx.currentTime;
       srcRef.current.playbackRate.value = speed;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speed]);
 
   const runAnalysisOnBuffer = useCallback(
@@ -363,7 +386,7 @@ export const SongDeconstructorView: React.FC = () => {
     const buf = bufferRef.current;
     setNeuralBusy('Separating Vocals, Guitar/Instruments, Bass & Drums in Web Worker...');
     try {
-      const res = await separateAudioBufferStems(buf);
+      const res = await separateAudioBufferStems(buf, msg => setNeuralBusy(msg));
       const ctx = getAudioContext();
       const makeMonoBuf = (pcm: Float32Array) => {
         const ab = ctx.createBuffer(1, pcm.length, res.sampleRate);
@@ -443,16 +466,35 @@ export const SongDeconstructorView: React.FC = () => {
     showToast(`Saved "${songTitle}" chord map to Songbook & Stage!`, 'success');
   };
 
-  const activePlayheadChord = useMemo(() => {
-    if (!analysis) return null;
+  const activePlayheadChordIdx = useMemo(() => {
+    if (!analysis || analysis.chordTimeline.length === 0) return -1;
+    const idx = analysis.chordTimeline.findIndex(c => playheadSec >= c.startSec && playheadSec < c.endSec);
+    return idx >= 0 ? idx : analysis.chordTimeline.length - 1;
+  }, [analysis, playheadSec]);
+
+  const activePlayheadChord =
+    analysis && activePlayheadChordIdx >= 0 ? analysis.chordTimeline[activePlayheadChordIdx] : null;
+  const nextPlayheadChord =
+    analysis && activePlayheadChordIdx >= 0 && activePlayheadChordIdx + 1 < analysis.chordTimeline.length
+      ? analysis.chordTimeline[activePlayheadChordIdx + 1]
+      : null;
+
+  const activeSection = useMemo(() => {
+    if (!analysis || analysis.sections.length === 0) return null;
     return (
-      analysis.chordTimeline.find(c => playheadSec >= c.startSec && playheadSec < c.endSec) ??
-      analysis.chordTimeline[analysis.chordTimeline.length - 1] ??
-      null
+      analysis.sections.find(s => playheadSec >= s.startSec && playheadSec <= s.endSec) ??
+      analysis.sections[analysis.sections.length - 1]
     );
   }, [analysis, playheadSec]);
 
-  const displayedChord = followPlayhead && playing && activePlayheadChord ? activePlayheadChord : selectedChord;
+  const displayedChord = followPlayhead && activePlayheadChord ? activePlayheadChord : selectedChord;
+
+  // Keep the active chord pill scrolled into view when Live Follow is active
+  useEffect(() => {
+    if (followPlayhead && playing && activeChordBtnRef.current) {
+      activeChordBtnRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }, [activePlayheadChordIdx, followPlayhead, playing]);
 
   const selectedChordData = useMemo(() => {
     if (!displayedChord) return null;
@@ -741,7 +783,7 @@ export const SongDeconstructorView: React.FC = () => {
                         setLoopA(sec.startSec);
                         setLoopB(sec.endSec);
                         setLoopEnabled(true);
-                        startPlaybackAt(sec.startSec);
+                        void startPlaybackAt(sec.startSec, { loop: true, a: sec.startSec, b: sec.endSec });
                       }}
                       className="px-2.5 py-1 flex items-center gap-1.5 cursor-pointer"
                     >
@@ -775,6 +817,34 @@ export const SongDeconstructorView: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+
+            {/* Live Playhead Section + Current/Next Chord HUD */}
+            <div className="rounded-xl bg-black/55 border border-cyan-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                {activeSection && (
+                  <span
+                    className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold text-black uppercase"
+                    style={{ backgroundColor: activeSection.color }}
+                  >
+                    {activeSection.label}
+                  </span>
+                )}
+                <span className="text-[11px] font-mono text-slate-400">NOW PLAYING:</span>
+                <span className="text-lg font-black font-mono text-white">
+                  {activePlayheadChord ? activePlayheadChord.symbol : '—'}
+                </span>
+                {activePlayheadChord && (
+                  <span className="text-xs font-mono sonic-accent">({activePlayheadChord.roman})</span>
+                )}
+              </div>
+              {nextPlayheadChord && (
+                <div className="text-xs font-mono text-slate-400">
+                  Next at {formatTime(nextPlayheadChord.startSec)}:{' '}
+                  <span className="text-cyan-200 font-bold">{nextPlayheadChord.symbol}</span>{' '}
+                  <span>({nextPlayheadChord.roman})</span>
+                </div>
+              )}
             </div>
 
             {/* Interactive 120-Bar Waveform Colored by Section */}
@@ -852,7 +922,7 @@ export const SongDeconstructorView: React.FC = () => {
                       onClick={() => {
                         setLoopEnabled(false);
                         setPlayheadSec(m.timeSec);
-                        startPlaybackAt(m.timeSec);
+                        void startPlaybackAt(m.timeSec, { loop: false });
                       }}
                       className="rounded-xl bg-black/45 border border-white/10 hover:border-cyan-400/60 p-2.5 text-left transition cursor-pointer"
                     >
@@ -933,9 +1003,12 @@ export const SongDeconstructorView: React.FC = () => {
                 return (
                   <button
                     key={`${c.startSec}-${idx}`}
+                    ref={isSelected ? activeChordBtnRef : null}
                     type="button"
                     onClick={() => {
+                      setFollowPlayhead(false);
                       setSelectedChord(c);
+                      setPlayheadSec(c.startSec);
                       const data = getChordData(c.rootPc, c.qualityId, preferFlats);
                       playChordAudio(data.midiNotes, instrument);
                     }}

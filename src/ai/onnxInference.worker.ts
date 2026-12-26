@@ -315,7 +315,8 @@ async function runSpectralStemSeparation(
   left: Float32Array,
   right: Float32Array,
   sampleRate: number,
-  modelBytes?: ArrayBuffer | null
+  modelBytes?: ArrayBuffer | null,
+  reqId?: string
 ): Promise<{
   vocals: Float32Array;
   bass: Float32Array;
@@ -368,8 +369,16 @@ async function runSpectralStemSeparation(
 
         const inputName = session.inputNames[0];
         const planar = new Float32Array(2 * SEG);
+        const totalChunks = Math.max(1, Math.ceil(total44 / SEG));
 
-        for (let offset = 0; offset < total44; offset += SEG) {
+        for (let offset = 0, chunkIdx = 0; offset < total44; offset += SEG, chunkIdx++) {
+          if (reqId) {
+            self.postMessage({
+              type: 'progress',
+              id: reqId,
+              message: `HTDemucs neural separation: chunk ${chunkIdx + 1}/${totalChunks} (${Math.round(((chunkIdx + 1) / totalChunks) * 100)}%)...`,
+            });
+          }
           planar.fill(0);
           const chunkLen = Math.min(SEG, total44 - offset);
           planar.set(left44.subarray(offset, offset + chunkLen), 0);
@@ -536,7 +545,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const result = await runPolyphonicTranscribe(msg.pcm, msg.sampleRate, msg.modelBytes);
       self.postMessage({ id: msg.id, ok: true, result });
     } else if (msg.type === 'separate-stems') {
-      const result = await runSpectralStemSeparation(msg.left, msg.right, msg.sampleRate, msg.modelBytes);
+      const result = await runSpectralStemSeparation(
+        msg.left,
+        msg.right,
+        msg.sampleRate,
+        msg.modelBytes,
+        msg.id
+      );
       self.postMessage(
         { id: msg.id, ok: true, result },
         [result.vocals.buffer, result.bass.buffer, result.drums.buffer, result.instruments.buffer]

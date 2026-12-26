@@ -18,7 +18,14 @@ export interface SeparatedStemsResult {
 }
 
 let sharedWorker: Worker | null = null;
-const pending = new Map<string, { resolve: (val: unknown) => void; reject: (err: Error) => void }>();
+const pending = new Map<
+  string,
+  {
+    resolve: (val: unknown) => void;
+    reject: (err: Error) => void;
+    onProgress?: (msg: string) => void;
+  }
+>();
 
 function getWorker(): Worker {
   if (!sharedWorker) {
@@ -35,9 +42,15 @@ function getWorker(): Worker {
       pending.forEach(item => item.reject(new Error('AI audio worker message error')));
       pending.clear();
     };
-    sharedWorker.onmessage = (e: MessageEvent<{ id: string; ok: boolean; result?: unknown; error?: string }>) => {
+    sharedWorker.onmessage = (
+      e: MessageEvent<{ id: string; type?: string; message?: string; ok?: boolean; result?: unknown; error?: string }>
+    ) => {
       const item = pending.get(e.data.id);
       if (!item) return;
+      if (e.data.type === 'progress' && e.data.message) {
+        item.onProgress?.(e.data.message);
+        return;
+      }
       pending.delete(e.data.id);
       if (e.data.ok) {
         item.resolve(e.data.result);
@@ -79,9 +92,12 @@ export async function transcribePolyphonicAudioBuffer(buffer: AudioBuffer): Prom
   });
 }
 
-export async function separateAudioBufferStems(buffer: AudioBuffer): Promise<SeparatedStemsResult> {
-  // Cap to first 45 seconds for snappy browser offline processing
-  const maxSamples = Math.min(buffer.length, Math.floor(buffer.sampleRate * 45));
+export async function separateAudioBufferStems(
+  buffer: AudioBuffer,
+  onProgress?: (msg: string) => void
+): Promise<SeparatedStemsResult> {
+  // Cap to first 32 seconds (~4 Demucs 7.8s chunks) so browser RAM stays safe even on mobile
+  const maxSamples = Math.min(buffer.length, Math.floor(buffer.sampleRate * 32));
   const left = new Float32Array(maxSamples);
   const right = new Float32Array(maxSamples);
   left.set(buffer.getChannelData(0).subarray(0, maxSamples));
@@ -116,6 +132,7 @@ export async function separateAudioBufferStems(buffer: AudioBuffer): Promise<Sep
           }
         ),
       reject,
+      onProgress,
     });
     const transfers: Transferable[] = [left.buffer, right.buffer];
     if (modelBytes) transfers.push(modelBytes);
