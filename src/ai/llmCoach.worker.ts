@@ -88,20 +88,56 @@ self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
       transformers.env.allowLocalModels = false;
       transformers.env.useBrowserCache = true;
 
-      const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-      const pipe = await transformers.pipeline('text-generation', msg.modelId, {
-        dtype: 'q4',
-        device: hasWebGpu ? 'webgpu' : 'wasm',
-        progress_callback: (info: { status?: string; progress?: number; file?: string }) => {
-          self.postMessage({
-            id: msg.id,
-            type: 'progress',
-            status: info.status || 'loading',
-            progress: typeof info.progress === 'number' ? Math.round(info.progress) : undefined,
-            file: info.file,
+      // On iOS Safari where crossOriginIsolated is false, force single-threaded WASM to prevent SharedArrayBuffer hangs
+      const onnxWasm = (
+        transformers.env as unknown as {
+          backends?: { onnx?: { wasm?: { numThreads?: number } } };
+        }
+      ).backends?.onnx?.wasm;
+      if (onnxWasm && !self.crossOriginIsolated) {
+        onnxWasm.numThreads = 1;
+      }
+
+      const progressCallback = (info: { status?: string; progress?: number; file?: string }) => {
+        self.postMessage({
+          id: msg.id,
+          type: 'progress',
+          status: info.status || 'loading',
+          progress: typeof info.progress === 'number' ? Math.round(info.progress) : undefined,
+          file: info.file,
+        });
+      };
+
+      let useWebGpu = false;
+      try {
+        const navGpu = (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu;
+        if (navGpu && (await navGpu.requestAdapter())) {
+          useWebGpu = true;
+        }
+      } catch {
+        useWebGpu = false;
+      }
+
+      let pipe: unknown;
+      let activeDevice: 'webgpu' | 'wasm' = useWebGpu ? 'webgpu' : 'wasm';
+      try {
+        pipe = await transformers.pipeline('text-generation', msg.modelId, {
+          dtype: 'q4',
+          device: activeDevice,
+          progress_callback: progressCallback,
+        });
+      } catch (firstErr) {
+        if (activeDevice === 'webgpu') {
+          activeDevice = 'wasm';
+          pipe = await transformers.pipeline('text-generation', msg.modelId, {
+            dtype: 'q4',
+            device: 'wasm',
+            progress_callback: progressCallback,
           });
-        },
-      });
+        } else {
+          throw firstErr;
+        }
+      }
 
       generator = pipe as unknown as GeneratorFn;
       loadedModelId = msg.modelId;
@@ -110,7 +146,7 @@ self.onmessage = async (event: MessageEvent<CoachWorkerMsg>) => {
         ok: true,
         ready: true,
         modelId: loadedModelId,
-        device: hasWebGpu ? 'webgpu' : 'wasm',
+        device: activeDevice,
       });
       return;
     }
