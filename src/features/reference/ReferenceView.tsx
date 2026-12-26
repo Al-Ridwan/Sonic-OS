@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Volume2, ArrowRight, Play } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Volume2, ArrowRight, Play, BookOpen, Search, GraduationCap } from 'lucide-react';
+import { KNOWLEDGE_BASE_CHAPTERS } from '../../academy/knowledgeBase';
 import { playChordAudio, playIntervalAudio } from '../../audio/synth';
 import { useStudio } from '../../context/AppContext';
 import { getChordData, parseChordSymbol } from '../../theory/chords';
@@ -12,8 +13,34 @@ import {
 } from '../../theory/reference';
 
 export const ReferenceView: React.FC = () => {
-  const { instrument, openScale, sendToTransposer } = useStudio();
+  const { instrument, openScale, sendToTransposer, setActiveTab } = useStudio();
   const [progRoot, setProgRoot] = useState(0);
+  const [kbQuery, setKbQuery] = useState('');
+  const [kbCategory, setKbCategory] = useState<string>('All');
+  const [openChapterId, setOpenChapterId] = useState<string>(KNOWLEDGE_BASE_CHAPTERS[0].id);
+
+  const kbCategories = useMemo(
+    () => ['All', ...Array.from(new Set(KNOWLEDGE_BASE_CHAPTERS.map(c => c.category)))],
+    []
+  );
+
+  const filteredChapters = useMemo(() => {
+    const q = kbQuery.trim().toLowerCase();
+    return KNOWLEDGE_BASE_CHAPTERS.filter(ch => {
+      if (kbCategory !== 'All' && ch.category !== kbCategory) return false;
+      if (!q) return true;
+      return (
+        ch.title.toLowerCase().includes(q) ||
+        ch.summary.toLowerCase().includes(q) ||
+        ch.sections.some(
+          s =>
+            s.heading.toLowerCase().includes(q) ||
+            s.body.toLowerCase().includes(q) ||
+            (s.keyFormula?.toLowerCase().includes(q) ?? false)
+        )
+      );
+    });
+  }, [kbCategory, kbQuery]);
 
   const auditionProgression = (chords: string[]) => {
     chords.forEach((sym, i) => {
@@ -28,11 +55,96 @@ export const ReferenceView: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold tracking-wide text-white">Music Theory Quick Reference</h1>
-        <p className="text-xs text-slate-400">
-          Offline cheat sheets for intervals, classic chord progressions, and the 7 musical modes
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-wide text-white">
+            SONIC.OS Comprehensive Music Guide &amp; Theory Reference
+          </h1>
+          <p className="text-xs text-slate-400">
+            Complete offline encyclopedia (Guitar, Vocals, Piano, Theory, Rhythm, Ear, Sight-Reading &amp; Songwriting) + interactive progressions, intervals &amp; modes
+          </p>
+        </div>
+        <button
+          onClick={() => setActiveTab('academy')}
+          className="btn-neon px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+        >
+          <GraduationCap className="w-4 h-4" /> Open Music Academy →
+        </button>
+      </div>
+
+      {/* Comprehensive Searchable Musician's Encyclopedia */}
+      <div className="glass rounded-2xl p-5 space-y-4 border border-cyan-500/25">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+            <BookOpen className="w-4 h-4" />
+            Comprehensive Musician&apos;s Handbook ({KNOWLEDGE_BASE_CHAPTERS.length} Chapters)
+          </h2>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={kbQuery}
+              onChange={e => setKbQuery(e.target.value)}
+              placeholder="Search CAGED, vocals, modes, bends…"
+              className="w-full rounded-xl bg-[#060a14] border border-slate-700 pl-8 pr-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {kbCategories.map(cat => (
+            <button
+              key={cat}
+              onClick={() => setKbCategory(cat)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                kbCategory === cat ? 'nav-active' : 'border-slate-800 bg-[#070c18] text-slate-300 hover:text-white'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          {filteredChapters.map(ch => {
+            const isOpen = openChapterId === ch.id || kbQuery.trim().length > 0;
+            return (
+              <div key={ch.id} className={`rounded-xl bg-[#070c18] border ${ch.accent} overflow-hidden`}>
+                <button
+                  onClick={() => setOpenChapterId(prev => (prev === ch.id ? '' : ch.id))}
+                  className="w-full p-3.5 text-left flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:bg-slate-900/40"
+                >
+                  <div>
+                    <div className="text-[10px] font-mono uppercase tracking-widest opacity-80">
+                      {ch.category} • {ch.readTimeMin} min read • {ch.sections.length} lessons
+                    </div>
+                    <div className="text-sm font-bold text-white mt-0.5">{ch.title}</div>
+                    <div className="text-xs text-slate-400">{ch.summary}</div>
+                  </div>
+                  <span className="text-xs font-mono text-cyan-300">{isOpen ? 'Hide ▲' : 'Read ▼'}</span>
+                </button>
+
+                {isOpen && (
+                  <div className="px-4 pb-4 pt-1 space-y-3 border-t border-slate-800/80">
+                    {ch.sections.map((sec, idx) => (
+                      <div key={idx} className="rounded-xl bg-[#050812] border border-slate-800/90 p-3.5 space-y-2">
+                        <div className="text-xs font-bold text-cyan-200">{sec.heading}</div>
+                        <p className="text-xs text-slate-300 leading-relaxed">{sec.body}</p>
+                        {sec.keyFormula && (
+                          <div className="rounded-lg bg-cyan-500/10 border border-cyan-500/25 px-3 py-1.5 font-mono text-[11px] text-cyan-200">
+                            Formula: {sec.keyFormula}
+                          </div>
+                        )}
+                        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 text-[11px] text-emerald-200">
+                          <strong>Practice Drill:</strong> {sec.drill}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Common Progressions */}

@@ -3,13 +3,17 @@ import {
   classifyVocalRange,
   completeCurriculumLesson,
   createDefaultAcademyProfile,
+  CURRICULUM_LESSONS,
   getPillarMastery,
   getRankInfo,
   pickAdaptiveItem,
   recordSkillAttempt,
   recordSprintScore,
+  RHYTHM_PATTERNS,
   scoreRhythmHits,
+  THEORY_QUIZ_BANK,
 } from './masteryEngine';
+import { KNOWLEDGE_BASE_CHAPTERS } from './knowledgeBase';
 
 describe('SONIC.OS Music Academy Engine', () => {
   it('computes ranks and XP progress accurately', () => {
@@ -63,5 +67,31 @@ describe('SONIC.OS Music Academy Engine', () => {
     profile = recordSprintScore(profile, 22);
     expect(profile.sprintBestScore).toBe(22);
     expect(profile.xp).toBe(66);
+  });
+
+  it('ships comprehensive knowledge base chapters, 26 study-backed lessons, 6 rhythm patterns, and 16 theory quizzes', () => {
+    expect(KNOWLEDGE_BASE_CHAPTERS.length).toBe(8);
+    for (const ch of KNOWLEDGE_BASE_CHAPTERS) {
+      expect(ch.sections.length).toBeGreaterThanOrEqual(2);
+      for (const sec of ch.sections) {
+        expect(sec.heading.length).toBeGreaterThan(2);
+        expect(sec.body.length).toBeGreaterThan(10);
+        expect(sec.drill.length).toBeGreaterThan(10);
+      }
+    }
+
+    expect(CURRICULUM_LESSONS.length).toBe(26);
+    for (const lesson of CURRICULUM_LESSONS) {
+      expect(lesson.keyPoints && lesson.keyPoints.length).toBeGreaterThanOrEqual(2);
+      expect(lesson.practiceSteps && lesson.practiceSteps.length).toBeGreaterThanOrEqual(1);
+    }
+
+    expect(RHYTHM_PATTERNS.length).toBe(6);
+    expect(THEORY_QUIZ_BANK.length).toBe(16);
+    for (const q of THEORY_QUIZ_BANK) {
+      expect(q.options.length).toBeGreaterThanOrEqual(3);
+      expect(q.answerIndex).toBeGreaterThanOrEqual(0);
+      expect(q.answerIndex).toBeLessThan(q.options.length);
+    }
   });
 });

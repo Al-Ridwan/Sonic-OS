@@ -767,6 +767,23 @@ export const AcademyView: React.FC = () => {
                             <div className="text-[10px] font-mono text-cyan-300">
                               {lesson.level} • {lesson.durationMin}m • +{lesson.xpReward} XP
                             </div>
+                            {lesson.keyPoints && lesson.keyPoints.length > 0 && (
+                              <details className="pt-1 text-[11px] text-slate-300">
+                                <summary className="cursor-pointer text-cyan-300 hover:text-cyan-200 font-semibold">
+                                  Lesson Plan &amp; Practice Steps
+                                </summary>
+                                <div className="mt-1.5 space-y-1 pl-2 border-l border-cyan-500/30">
+                                  {lesson.keyPoints.map((kp, i) => (
+                                    <div key={i}>• {kp}</div>
+                                  ))}
+                                  {lesson.practiceSteps?.map((st, i) => (
+                                    <div key={i} className="text-emerald-300">
+                                      → {st}
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
                           </div>
                           <div className="flex flex-col gap-1 shrink-0">
                             <button
