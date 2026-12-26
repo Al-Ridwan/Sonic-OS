@@ -37,10 +37,10 @@ html[data-theme="logic"] {
   --sonic-chrome: #181b22;
   --sonic-text: #f3f4f6;
   --sonic-muted: #9ca3af;
-  --sonic-accent: #4aa8ff;
-  --sonic-accent-rgb: 74, 168, 255;
-  --sonic-accent2: #34d399;
-  --sonic-accent2-rgb: 52, 211, 153;
+  --sonic-accent: #38bdf8;
+  --sonic-accent-rgb: 56, 189, 248;
+  --sonic-accent2: #f59e0b;
+  --sonic-accent2-rgb: 245, 158, 11;
   --sonic-card-top: #1d212b;
   --sonic-card-bot: #171a22;
   --sonic-card-top-desk: rgba(31, 35, 45, 0.94);
@@ -353,7 +353,7 @@ html[data-theme="abbey"] .glass-hero {
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(240, 185, 75, 0.3);
 }
 
-/* Teenage Engineering sharp mechanical geometry across all UI containers */
+/* Teenage Engineering sharp mechanical geometry + sculpted physical keycap depth */
 html[data-theme="te"] .studio-card,
 html[data-theme="te"] .rounded-2xl,
 html[data-theme="te"] .rounded-3xl {
@@ -362,6 +362,28 @@ html[data-theme="te"] .rounded-3xl {
 
 html[data-theme="te"] .rounded-xl {
   border-radius: 4px !important;
+}
+
+html[data-theme="te"] main button:not(:disabled) {
+  box-shadow: 0 2px 0 #09090b, inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="te"] main button:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 #09090b, inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Abbey Road analog VU needle subtle sway */
+@keyframes vuNeedle {
+  0%, 100% { transform: rotate(-28deg); }
+  35% { transform: rotate(12deg); }
+  65% { transform: rotate(-6deg); }
+  82% { transform: rotate(22deg); }
+}
+
+.vu-needle {
+  transform-origin: 50% 92%;
+  animation: vuNeedle 2.4s ease-in-out infinite;
 }
 
 .studio-card {

@@ -345,29 +345,57 @@ export const StudioDashboardView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 16-Band Theme-Aware Console VU Meter */}
-              <div
-                className="flex items-end gap-[3px] h-8 px-2.5 py-1.5 rounded-xl bg-black/55 border border-white/10 shrink-0"
-                title="Studio Console Output Meter"
-                aria-hidden="true"
-              >
-                {[38, 62, 84, 52, 92, 74, 46, 88, 96, 68, 54, 78, 90, 60, 44, 70].map((h, i) => (
-                  <span
-                    key={i}
-                    className="eq-bar w-1 rounded-xs"
-                    style={{
-                      height: `${h}%`,
-                      animationDelay: `${i * 75}ms`,
-                      background:
-                        i > 12
-                          ? 'var(--sonic-meter-hi)'
-                          : i > 7
-                            ? 'var(--sonic-meter-mid)'
-                            : 'var(--sonic-meter-low)',
-                    }}
-                  />
-                ))}
-              </div>
+              {/* Skin-Specific Studio Meter: Analog Needle VU (Abbey), Digital Block LEDs (TE), or 16-Band Console Meter */}
+              {activeTheme === 'abbey' ? (
+                <div
+                  className="w-32 h-14 rounded-xl bg-gradient-to-b from-[#2b1d0f] to-[#160e07] border border-amber-400/45 px-2 pt-1 pb-0.5 flex flex-col items-center justify-between shrink-0 shadow-inner"
+                  title="Abbey Road Analog VU Meter"
+                  aria-hidden="true"
+                >
+                  <svg viewBox="0 0 100 44" className="w-full h-10 overflow-visible">
+                    <path d="M 10 38 A 40 40 0 0 1 70 10" fill="none" stroke="#f0b94b" strokeWidth="2.5" strokeLinecap="round" />
+                    <path d="M 70 10 A 40 40 0 0 1 90 38" fill="none" stroke="#e05a2b" strokeWidth="3" strokeLinecap="round" />
+                    <text x="12" y="25" fill="#d4a03a" fontSize="7" fontFamily="monospace">-20</text>
+                    <text x="45" y="13" fill="#f0b94b" fontSize="7" fontFamily="monospace">0</text>
+                    <text x="78" y="24" fill="#e05a2b" fontSize="7" fontFamily="monospace">+3</text>
+                    <line
+                      x1="50"
+                      y1="40"
+                      x2="50"
+                      y2="10"
+                      stroke="#fef3c7"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      className="vu-needle"
+                    />
+                    <circle cx="50" cy="40" r="3.5" fill="#f0b94b" />
+                  </svg>
+                  <span className="text-[8px] font-mono tracking-widest text-amber-300/80 -mt-1">VU • ANALOG</span>
+                </div>
+              ) : (
+                <div
+                  className="flex items-end gap-[3px] h-8 px-2.5 py-1.5 rounded-xl bg-black/55 border border-white/10 shrink-0"
+                  title="Studio Console Output Meter"
+                  aria-hidden="true"
+                >
+                  {[38, 62, 84, 52, 92, 74, 46, 88, 96, 68, 54, 78, 90, 60, 44, 70].map((h, i) => (
+                    <span
+                      key={i}
+                      className="eq-bar w-1 rounded-xs"
+                      style={{
+                        height: `${h}%`,
+                        animationDelay: `${i * 75}ms`,
+                        background:
+                          i > 12
+                            ? 'var(--sonic-meter-hi)'
+                            : i > 7
+                              ? 'var(--sonic-meter-mid)'
+                              : 'var(--sonic-meter-low)',
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
