@@ -18,6 +18,7 @@ import {
   Zap,
   Guitar,
 } from 'lucide-react';
+import { TIER_LABELS } from '../../academy/conservatoryCurriculum';
 import {
   completeCurriculumLesson,
   CURRICULUM_LESSONS,
@@ -106,6 +107,8 @@ export const AcademyView: React.FC = () => {
   const { lastMidiEvent } = useMidi();
 
   const [subTab, setSubTab] = useState<AcademySubTab>('curriculum');
+  const [selectedPathId, setSelectedPathId] = useState<CurriculumLesson['pathId']>('guitar');
+  const [selectedTier, setSelectedTier] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6>(0);
   const [profile, setProfile] = useState<AcademyProfile>(() => loadAcademyProfile());
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -745,82 +748,155 @@ export const AcademyView: React.FC = () => {
             })}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {CURRICULUM_PATHS.map(path => {
-              const levelOrder: Record<CurriculumLesson['level'], number> = {
-                Beginner: 0,
-                Intermediate: 1,
-                Pro: 2,
-              };
-              const lessons = CURRICULUM_LESSONS.filter(l => l.pathId === path.id).sort(
-                (a, b) => levelOrder[a.level] - levelOrder[b.level]
+          {/* Berklee-Style 6-Path × 6-Tier Conservatory Selector (144 Total Lessons) */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              {CURRICULUM_PATHS.map(path => {
+                const pathLessons = CURRICULUM_LESSONS.filter(l => l.pathId === path.id);
+                const doneCount = pathLessons.filter(l => profile.completedLessonIds.includes(l.id)).length;
+                const active = selectedPathId === path.id;
+                return (
+                  <button
+                    key={path.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPathId(path.id);
+                      setSelectedTier(0);
+                    }}
+                    className={`rounded-xl p-3 text-left border transition cursor-pointer ${
+                      active
+                        ? 'pill-active'
+                        : 'glass border-slate-800 hover:border-cyan-400/40'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-white truncate">
+                      {path.title.replace(' Path', '').replace(' Mastery', '')}
+                    </div>
+                    <div className="text-[10px] font-mono text-cyan-300 mt-0.5">
+                      {doneCount}/{pathLessons.length} Lessons
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([0, 1, 2, 3, 4, 5, 6] as const).map(tier => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => setSelectedTier(tier)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition cursor-pointer ${
+                    selectedTier === tier
+                      ? 'pill-active'
+                      : 'border-slate-800 bg-black/40 text-slate-300 hover:border-cyan-400/40'
+                  }`}
+                >
+                  {tier === 0 ? 'All 6 Tiers (24)' : TIER_LABELS[tier]}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              const activePath =
+                CURRICULUM_PATHS.find(p => p.id === selectedPathId) ?? CURRICULUM_PATHS[0];
+              const pathLessons = CURRICULUM_LESSONS.filter(
+                l => l.pathId === activePath.id && (selectedTier === 0 || l.tier === selectedTier)
               );
+              const tiersToShow = (selectedTier === 0 ? [1, 2, 3, 4, 5, 6] : [selectedTier]) as Array<
+                1 | 2 | 3 | 4 | 5 | 6
+              >;
+
               return (
-                <div key={path.id} className={`glass rounded-2xl p-4 space-y-3 border ${path.accent}`}>
-                  <div>
-                    <h2 className="text-sm font-bold text-white">{path.title}</h2>
-                    <p className="text-xs text-slate-400">{path.subtitle}</p>
+                <div className={`glass rounded-2xl p-4 sm:p-5 space-y-5 border ${activePath.accent}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                    <div>
+                      <h2 className="text-base font-bold text-white">{activePath.title}</h2>
+                      <p className="text-xs text-slate-400">{activePath.subtitle}</p>
+                    </div>
+                    <span className="text-xs font-mono px-3 py-1 rounded-full bg-black/50 border border-white/15 text-cyan-300">
+                      {CURRICULUM_LESSONS.filter(
+                        l => l.pathId === activePath.id && profile.completedLessonIds.includes(l.id)
+                      ).length}
+                      /24 Completed • Zero to Virtuoso
+                    </span>
                   </div>
-                  <div className="space-y-2">
-                    {lessons.map(lesson => {
-                      const done = profile.completedLessonIds.includes(lesson.id);
-                      return (
-                        <div
-                          key={lesson.id}
-                          className="rounded-xl bg-[#070c18] border border-slate-800 p-3 flex items-start justify-between gap-2"
-                        >
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                              <span className="text-xs font-bold text-white">{lesson.title}</span>
-                            </div>
-                            <p className="text-[11px] text-slate-400">{lesson.description}</p>
-                            <div className="text-[10px] font-mono text-cyan-300">
-                              {lesson.level} • {lesson.durationMin}m • +{lesson.xpReward} XP
-                            </div>
-                            {lesson.keyPoints && lesson.keyPoints.length > 0 && (
-                              <details className="pt-1 text-[11px] text-slate-300">
-                                <summary className="cursor-pointer text-cyan-300 hover:text-cyan-200 font-semibold">
-                                  Lesson Plan &amp; Practice Steps
-                                </summary>
-                                <div className="mt-1.5 space-y-1 pl-2 border-l border-cyan-500/30">
-                                  {lesson.keyPoints.map((kp, i) => (
-                                    <div key={i}>• {kp}</div>
-                                  ))}
-                                  {lesson.practiceSteps?.map((st, i) => (
-                                    <div key={i} className="text-emerald-300">
-                                      → {st}
-                                    </div>
-                                  ))}
-                                </div>
-                              </details>
-                            )}
-                          </div>
-                          <div className="flex flex-col gap-1 shrink-0">
-                            <button
-                              onClick={() => handleLaunchLesson(lesson)}
-                              className="btn-neon px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
-                            >
-                              Start
-                            </button>
-                            {!done && (
-                              <button
-                                onClick={() =>
-                                  setProfile(prev => completeCurriculumLesson(prev, lesson.id, lesson.xpReward))
-                                }
-                                className="px-2 py-0.5 rounded-lg border border-slate-700 text-[10px] text-slate-300 hover:text-emerald-300 cursor-pointer"
-                              >
-                                Mark Done
-                              </button>
-                            )}
-                          </div>
+
+                  {tiersToShow.map(tierNum => {
+                    const tierLessons = pathLessons.filter(l => (l.tier ?? 1) === tierNum);
+                    if (tierLessons.length === 0) return null;
+                    return (
+                      <div key={tierNum} className="space-y-2.5">
+                        <div className="text-[11px] font-mono font-bold uppercase tracking-widest text-cyan-300">
+                          {TIER_LABELS[tierNum]}
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {tierLessons.map((lesson, idx) => {
+                            const done = profile.completedLessonIds.includes(lesson.id);
+                            const moduleNum = String((tierNum - 1) * 4 + idx + 1).padStart(2, '0');
+                            return (
+                              <div
+                                key={lesson.id}
+                                className="rounded-xl bg-[#070c18] border border-slate-800 p-3.5 flex items-start justify-between gap-3"
+                              >
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">
+                                      M{moduleNum}
+                                    </span>
+                                    {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                    <span className="text-xs font-bold text-white leading-snug">{lesson.title}</span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-400 leading-snug">{lesson.description}</p>
+                                  <div className="text-[10px] font-mono text-cyan-300">
+                                    {lesson.level} • {lesson.durationMin}m • +{lesson.xpReward} XP
+                                  </div>
+                                  {lesson.keyPoints && lesson.keyPoints.length > 0 && (
+                                    <details className="pt-1 text-[11px] text-slate-300">
+                                      <summary className="cursor-pointer text-cyan-300 hover:text-cyan-200 font-semibold">
+                                        Syllabus, Drills &amp; Benchmark
+                                      </summary>
+                                      <div className="mt-1.5 space-y-1 pl-2 border-l border-cyan-500/30">
+                                        {lesson.keyPoints.map((kp, i) => (
+                                          <div key={i}>• {kp}</div>
+                                        ))}
+                                        {lesson.practiceSteps?.map((st, i) => (
+                                          <div key={i} className="text-emerald-300">
+                                            → {st}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </details>
+                                  )}
+                                </div>
+                                <div className="flex flex-col gap-1.5 shrink-0">
+                                  <button
+                                    onClick={() => handleLaunchLesson(lesson)}
+                                    className="btn-neon px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Start
+                                  </button>
+                                  {!done && (
+                                    <button
+                                      onClick={() =>
+                                        setProfile(prev => completeCurriculumLesson(prev, lesson.id, lesson.xpReward))
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-slate-700 text-[10px] text-slate-300 hover:text-emerald-300 cursor-pointer"
+                                    >
+                                      Done
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               );
-            })}
+            })()}
           </div>
         </div>
       )}

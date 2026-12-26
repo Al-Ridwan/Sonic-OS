@@ -80,7 +80,10 @@ describe('SONIC.OS Music Academy Engine', () => {
       }
     }
 
-    expect(CURRICULUM_LESSONS.length).toBe(62);
+    expect(CURRICULUM_LESSONS.length).toBe(144);
+    for (const pid of ['guitar', 'vocal', 'piano', 'kalimba', 'ear', 'theory'] as const) {
+      expect(CURRICULUM_LESSONS.filter(l => l.pathId === pid).length).toBe(24);
+    }
     for (const lesson of CURRICULUM_LESSONS) {
       expect(lesson.keyPoints && lesson.keyPoints.length).toBeGreaterThanOrEqual(1);
       expect(lesson.practiceSteps && lesson.practiceSteps.length).toBeGreaterThanOrEqual(1);
