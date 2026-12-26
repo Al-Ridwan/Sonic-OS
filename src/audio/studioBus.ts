@@ -190,6 +190,20 @@ function buildGraph(ctx: AudioContext): BusGraph {
     channels[id] = { input, panner, gain };
   });
 
+  // Initialize gains & delay time synchronously BEFORE connecting to ctx.destination
+  // (prevents first-note 100% FX blast, muted channel bleed, and 0->0.28s delay pitch warble!)
+  const now = ctx.currentTime;
+  MIXER_CHANNELS.forEach(({ id }) => {
+    const mix = mixerState.channels[id] ?? DEFAULT_CHANNEL;
+    channels[id].gain.gain.setValueAtTime(mix.mute ? 0 : mix.volume, now);
+    channels[id].panner.pan.setValueAtTime(clamp(mix.pan, -1, 1), now);
+  });
+  master.gain.setValueAtTime(mixerState.master, now);
+  reverbSend.gain.setValueAtTime(mixerState.fx.reverb, now);
+  delaySend.gain.setValueAtTime(mixerState.fx.delay, now);
+  chorusSend.gain.setValueAtTime(mixerState.fx.chorus, now);
+  delay.delayTime.setValueAtTime(clamp(mixerState.fx.delayTime, 0.05, 0.9), now);
+
   delaySend.connect(delay);
   delay.connect(delayFb).connect(delay);
   delay.connect(master);
@@ -217,7 +231,6 @@ function buildGraph(ctx: AudioContext): BusGraph {
     limiter,
     recordDest,
   };
-  applyGraphState(built);
   return built;
 }
 

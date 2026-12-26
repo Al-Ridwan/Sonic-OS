@@ -59,6 +59,7 @@ export const FxRackView: React.FC = () => {
     src: MediaStreamAudioSourceNode;
     comp: DynamicsCompressorNode;
     shaper: WaveShaperNode;
+    chorusDelay: DelayNode;
     chorusLfo: OscillatorNode;
     chorusDepth: GainNode;
     delayNode: DelayNode;
@@ -77,6 +78,7 @@ export const FxRackView: React.FC = () => {
     const n = nodesRef.current;
     if (n) {
       try { n.chorusLfo.stop(); } catch { /* ignore */ }
+      try { n.chorusDelay.disconnect(); } catch { /* ignore */ }
       try { n.src.disconnect(); } catch { /* ignore */ }
       try { n.comp.disconnect(); } catch { /* ignore */ }
       try { n.shaper.disconnect(); } catch { /* ignore */ }
@@ -162,6 +164,7 @@ export const FxRackView: React.FC = () => {
         src,
         comp,
         shaper,
+        chorusDelay,
         chorusLfo,
         chorusDepth,
         delayNode,

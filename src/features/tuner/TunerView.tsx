@@ -253,11 +253,18 @@ export const TunerView: React.FC = () => {
   flatsRef.current = preferFlats;
 
   const streamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const rafRef = useRef<number>(0);
   const smoothBufferRef = useRef<number[]>([]);
 
   const stopMic = () => {
     cancelAnimationFrame(rafRef.current);
+    try {
+      micSourceRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    micSourceRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     setAnalyserNode(null);
@@ -278,16 +285,24 @@ export const TunerView: React.FC = () => {
       return;
     }
     try {
+      // Create & resume AudioContext inside synchronous user gesture BEFORE awaiting getUserMedia (fixes iOS Safari silence)
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
-      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 4096;
       analyser.smoothingTimeConstant = 0.72;
       source.connect(analyser);
 
+      micSourceRef.current = source;
       streamRef.current = stream;
       setAnalyserNode(analyser);
       setSampleRate(ctx.sampleRate);
@@ -332,13 +347,15 @@ export const TunerView: React.FC = () => {
   const inTune = detected !== null && Math.abs(cents) <= 5;
   const needleAngle = (cents / 50) * 68;
 
-  // Target-string auto-lock
+  // Target-string auto-lock using logarithmic cents distance (not linear Hz)
   const closestString =
     detected && preset.id !== 'chromatic'
       ? preset.strings.reduce((best, s) => {
           const scaled = (s.freq * a4Hz) / 440;
           const bestScaled = (best.freq * a4Hz) / 440;
-          return Math.abs(detected.freq - scaled) < Math.abs(detected.freq - bestScaled) ? s : best;
+          return Math.abs(Math.log2(detected.freq / scaled)) < Math.abs(Math.log2(detected.freq / bestScaled))
+            ? s
+            : best;
         }, preset.strings[0])
       : null;
 

@@ -121,7 +121,7 @@ export const COMMON_PROGRESSIONS: ProgressionTemplate[] = [
 ];
 
 export function realizeProgression(template: ProgressionTemplate, rootPc: number): string[] {
-  const isMinor = template.roman.startsWith('i');
+  const isMinor = /^i(?![iv])/.test(template.roman);
   const flats = shouldUseFlatsForKey(rootPc, isMinor);
   return template.degrees.map(d => pitchClassToName(mod12(rootPc + d.semi), flats) + d.suffix);
 }

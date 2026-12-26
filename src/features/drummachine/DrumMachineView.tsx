@@ -105,49 +105,73 @@ export const DrumMachineView: React.FC = () => {
     flashPad(pad);
   }, [flashPad]);
 
+  const nextStepTimeRef = useRef<number>(0);
+  const uiTimersRef = useRef<Set<number>>(new Set());
+
   const stopSequencer = () => {
     if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
+      window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    uiTimersRef.current.forEach(id => window.clearTimeout(id));
+    uiTimersRef.current.clear();
     setPlaying(false);
     setCurrentStep(-1);
   };
 
-  const scheduleNextStep = () => {
-    const { grid: g, kit: k, bpm: curBpm, swing: curSwing, mutedPads: muted, padVols: vols } =
-      stateRef.current;
-    const step = stepRef.current;
-    setCurrentStep(step);
-
+  // Drift-free 25ms lookahead Web Audio clock (matches MetronomeEngine precision)
+  const runLookaheadScheduler = () => {
     const ctx = getAudioContext();
-    const now = ctx.currentTime + 0.01;
-    DRUM_PADS.forEach(p => {
-      if (muted.has(p.id)) return;
-      const val = g[p.id][step];
-      if (val > 0) {
-        triggerDrumPad(p.id, k, vols[p.id], val === 2, now);
-        flashPad(p.id);
-      }
-    });
+    const lookaheadSec = 0.1;
+    if (nextStepTimeRef.current < ctx.currentTime - 0.15) {
+      nextStepTimeRef.current = ctx.currentTime + 0.03;
+    }
+    while (nextStepTimeRef.current < ctx.currentTime + lookaheadSec) {
+      const { grid: g, kit: k, bpm: curBpm, swing: curSwing, mutedPads: muted, padVols: vols } =
+        stateRef.current;
+      const step = stepRef.current;
+      const hitTime = nextStepTimeRef.current;
+      const triggeredPads: DrumPadId[] = [];
 
-    const base16Ms = (60 / Math.max(40, curBpm)) * 250;
-    const swingFactor = (curSwing / 100) * 0.45;
-    const delayMs = step % 2 === 0 ? base16Ms * (1 + swingFactor) : base16Ms * (1 - swingFactor);
+      DRUM_PADS.forEach(p => {
+        if (muted.has(p.id)) return;
+        const val = g[p.id][step];
+        if (val > 0) {
+          triggerDrumPad(p.id, k, vols[p.id], val === 2, hitTime);
+          triggeredPads.push(p.id);
+        }
+      });
 
-    stepRef.current = (step + 1) % 16;
-    timerRef.current = window.setTimeout(scheduleNextStep, Math.max(45, Math.round(delayMs)));
+      const uiDelayMs = Math.max(0, (hitTime - ctx.currentTime) * 1000);
+      const id = window.setTimeout(() => {
+        uiTimersRef.current.delete(id);
+        setCurrentStep(step);
+        triggeredPads.forEach(flashPad);
+      }, uiDelayMs);
+      uiTimersRef.current.add(id);
+
+      const base16Sec = (60 / Math.max(40, curBpm)) * 0.25;
+      const swingFactor = (curSwing / 100) * 0.45;
+      const stepDurSec = step % 2 === 0 ? base16Sec * (1 + swingFactor) : base16Sec * (1 - swingFactor);
+      nextStepTimeRef.current += Math.max(0.03, stepDurSec);
+      stepRef.current = (step + 1) % 16;
+    }
   };
 
-  const togglePlay = () => {
+  const togglePlay = async () => {
     if (playing) {
       stopSequencer();
       return;
     }
-    getAudioContext().resume().catch(() => {});
+    const ctx = getAudioContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
     stepRef.current = 0;
+    nextStepTimeRef.current = ctx.currentTime + 0.04;
     setPlaying(true);
-    scheduleNextStep();
+    runLookaheadScheduler();
+    timerRef.current = window.setInterval(runLookaheadScheduler, 25);
   };
 
   useEffect(() => () => stopSequencer(), []);

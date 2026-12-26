@@ -209,36 +209,56 @@ function estimateBpm(samples: Float32Array, sampleRate: number): number {
     energies[f] = Math.sqrt(sum / frameSize);
   }
 
-  // Half-wave rectified onset flux
+  // Half-wave rectified onset flux (mean-centered for compressed tracks)
   const flux = new Float32Array(windowFrames);
+  let fluxSum = 0;
   for (let f = 1; f < windowFrames; f++) {
     const diff = energies[f] - energies[f - 1];
     flux[f] = diff > 0 ? diff : 0;
+    fluxSum += flux[f];
   }
+  const fluxMean = fluxSum / Math.max(1, windowFrames);
+  for (let f = 0; f < windowFrames; f++) flux[f] = Math.max(0, flux[f] - fluxMean * 0.5);
 
   const fps = sampleRate / hop;
   const minLag = Math.max(4, Math.floor((60 / 175) * fps));
   const maxLag = Math.min(windowFrames - 2, Math.ceil((60 / 65) * fps));
 
+  const lagScores = new Float32Array(maxLag + 2);
   let bestLag = Math.round((60 / 108) * fps);
   let bestScore = -1;
   for (let lag = minLag; lag <= maxLag; lag++) {
     let rawScore = 0;
-    for (let i = 0; i < windowFrames - lag; i++) {
+    const pairs = Math.max(1, windowFrames - lag);
+    for (let i = 0; i < pairs; i++) {
       rawScore += flux[i] * flux[i + lag];
     }
+    const normScore = rawScore / pairs;
     // Ellis (2007) log-Gaussian tempo prior centered around 112 BPM to avoid octave (half/double-time) errors
     const candidateBpm = (60 * fps) / lag;
     const octDist = Math.log2(candidateBpm / 112);
     const prior = Math.exp(-0.5 * (octDist / 0.55) * (octDist / 0.55));
-    const weightedScore = rawScore * (0.4 + 0.6 * prior);
+    const weightedScore = normScore * (0.4 + 0.6 * prior);
+    lagScores[lag] = weightedScore;
     if (weightedScore > bestScore) {
       bestScore = weightedScore;
       bestLag = lag;
     }
   }
 
-  const rawBpm = Math.round((60 * fps) / Math.max(1, bestLag));
+  // Parabolic interpolation around bestLag for sub-frame BPM accuracy
+  let refinedLag = bestLag;
+  if (bestLag > minLag && bestLag < maxLag) {
+    const a = lagScores[bestLag - 1];
+    const b = lagScores[bestLag];
+    const c = lagScores[bestLag + 1];
+    const denom = 2 * b - a - c;
+    if (denom > 1e-9) {
+      refinedLag = bestLag + Math.max(-0.5, Math.min(0.5, (0.5 * (c - a)) / denom));
+    }
+  }
+
+  const rawBpm = Math.round((60 * fps) / Math.max(1, refinedLag));
   return Math.max(65, Math.min(175, rawBpm));
 }
 
@@ -917,7 +937,9 @@ export function dissectSoloPcm(
       const activeChord = chords.find(c => cur.t >= c.startSec && cur.t <= c.endSec);
       let isChordTone = false;
       if (activeChord) {
-        const third = activeChord.qualityId.startsWith('m') || activeChord.qualityId === 'Minor' ? 3 : 4;
+        const q = activeChord.qualityId;
+        const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
+        const third = isMin ? 3 : 4;
         const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
         isChordTone = chordPcs.includes(mod12(cur.midi));
       }
@@ -940,6 +962,7 @@ export function dissectSoloPcm(
 
   let bestScaleName = isMinorKey ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic` : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
   let bestScalePct = 0;
+  let bestScaleScore = -1;
   for (const tpl of SCALE_TEMPLATES) {
     const set = new Set(tpl.intervals.map(i => mod12(keyRootPc + i)));
     let hits = 0;
@@ -947,9 +970,11 @@ export function dissectSoloPcm(
       if (set.has(pc)) hits += pcCounts[pc];
     }
     const pct = Math.round((hits / totalNotes) * 100);
-    // Prefer tighter scales (pentatonic/blues) slightly on ties for musical clarity
-    const score = pct + (tpl.intervals.length <= 6 ? 2 : 0);
-    if (score > bestScalePct) {
+    // Prefer tighter scales (5-note pentatonic > 6-note blues > 7-note diatonic) on equal fit
+    const tightnessBonus = tpl.intervals.length <= 5 ? 3 : tpl.intervals.length === 6 ? 1.5 : 0;
+    const score = pct + tightnessBonus;
+    if (score > bestScaleScore) {
+      bestScaleScore = score;
       bestScalePct = pct;
       bestScaleName = `${SHARP_NOTES[keyRootPc]} ${tpl.name}`;
     }
@@ -1020,7 +1045,9 @@ export function dissectSoloFromPolyphonicNotes(
     const activeChord = chords.find(c => absTime >= c.startSec && absTime <= c.endSec);
     let isChordTone = false;
     if (activeChord) {
-      const third = activeChord.qualityId.startsWith('m') || activeChord.qualityId === 'Minor' ? 3 : 4;
+      const q = activeChord.qualityId;
+      const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
+      const third = isMin ? 3 : 4;
       const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
       isChordTone = chordPcs.includes(mod12(n.midi));
     }
@@ -1042,6 +1069,7 @@ export function dissectSoloFromPolyphonicNotes(
     ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic`
     : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
   let bestScalePct = 0;
+  let bestScaleScore = -1;
   for (const tpl of SCALE_TEMPLATES) {
     const set = new Set(tpl.intervals.map(i => mod12(keyRootPc + i)));
     let hits = 0;
@@ -1049,8 +1077,10 @@ export function dissectSoloFromPolyphonicNotes(
       if (set.has(pc)) hits += pcCounts[pc];
     }
     const pct = Math.round((hits / totalNotes) * 100);
-    const score = pct + (tpl.intervals.length <= 6 ? 2 : 0);
-    if (score > bestScalePct) {
+    const tightnessBonus = tpl.intervals.length <= 5 ? 3 : tpl.intervals.length === 6 ? 1.5 : 0;
+    const score = pct + tightnessBonus;
+    if (score > bestScaleScore) {
+      bestScaleScore = score;
       bestScalePct = pct;
       bestScaleName = `${SHARP_NOTES[keyRootPc]} ${tpl.name}`;
     }
@@ -1230,6 +1260,10 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
 
   const bpm = 120;
   const beatDur = 60 / bpm;
+  let kickPhase = 0;
+  let leadPhase = 0;
+  let lastBeatIdx = -1;
+  let lastSoloRef: object | null = null;
 
   for (let i = 0; i < length; i++) {
     const t = i / sampleRate;
@@ -1246,23 +1280,35 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
       }
     }
 
-    // Kick pulse on beats 1 & 3 + snare hiss on 2 & 4
+    // Kick pulse on beats 1 & 3 using proper phase accumulation (no chirp distortion!)
+    const beatIdx = Math.floor(t / beatDur);
+    if (beatIdx !== lastBeatIdx) {
+      lastBeatIdx = beatIdx;
+      kickPhase = 0;
+    }
     const beatPos = (t % beatDur) / beatDur;
-    const beatNum = Math.floor(t / beatDur) % 4;
+    const beatNum = beatIdx % 4;
     if ((beatNum === 0 || beatNum === 2) && beatPos < 0.16) {
-      const kf = 120 * Math.exp(-beatPos * 22) + 48;
-      sig += Math.sin(2 * Math.PI * kf * t) * Math.exp(-beatPos * 18) * 0.25;
+      const kf = 115 * Math.exp(-beatPos * 22) + 48;
+      kickPhase += (2 * Math.PI * kf) / sampleRate;
+      sig += Math.sin(kickPhase) * Math.exp(-beatPos * 18) * 0.24;
     }
 
-    // Lead guitar solo in 16..24s
-    const sn = soloNotes.find(n => t >= n.start && t < n.end);
+    // Lead guitar solo in 16..24s using proper phase accumulation for clean expressive bends
+    const sn = soloNotes.find(n => t >= n.start && t < n.end) ?? null;
+    if (sn !== lastSoloRef) {
+      lastSoloRef = sn;
+      leadPhase = 0;
+    }
     if (sn) {
       const frac = (t - sn.start) / Math.max(0.01, sn.end - sn.start);
       const curMidi = sn.fromMidi + (sn.toMidi - sn.fromMidi) * Math.min(1, frac * 1.4);
       const vib = 0.12 * Math.sin(2 * Math.PI * 5.8 * t);
       const f = 440 * Math.pow(2, (curMidi + vib - 69) / 12);
-      const rawLead = Math.sin(2 * Math.PI * f * t) + 0.45 * Math.sin(4 * Math.PI * f * t) + 0.2 * Math.sin(6 * Math.PI * f * t);
-      sig += Math.tanh(rawLead * 1.8) * 0.34;
+      leadPhase += (2 * Math.PI * f) / sampleRate;
+      const env = Math.min(1, (t - sn.start) * 40) * Math.min(1, (sn.end - t) * 25);
+      const rawLead = Math.sin(leadPhase) + 0.45 * Math.sin(2 * leadPhase) + 0.2 * Math.sin(3 * leadPhase);
+      sig += Math.tanh(rawLead * 1.8) * 0.34 * env;
     }
 
     left[i] = Math.max(-0.95, Math.min(0.95, sig));

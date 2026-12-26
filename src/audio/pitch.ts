@@ -9,9 +9,15 @@ export interface PitchDetectionResult {
  */
 export function detectPitchFromBuffer(buffer: Float32Array, sampleRate: number): PitchDetectionResult {
   const size = buffer.length;
+  // Remove DC bias before computing RMS so USB mic/interface DC offset doesn't defeat noise gate
+  let mean = 0;
+  for (let i = 0; i < size; i++) mean += buffer[i];
+  mean /= Math.max(1, size);
+
   let sumSq = 0;
   for (let i = 0; i < size; i++) {
-    sumSq += buffer[i] * buffer[i];
+    const v = buffer[i] - mean;
+    sumSq += v * v;
   }
   const rms = Math.sqrt(sumSq / size);
   if (rms < 0.015) {
@@ -55,13 +61,12 @@ export function detectPitchFromBuffer(buffer: Float32Array, sampleRate: number):
     }
   }
 
-  // Fallback to global minimum if slightly noisier signal
+  // Fallback: pick the FIRST local minimum below 0.36 (prevents global-min 1-2 octave-down drops!)
   if (bestTau === -1) {
-    let minVal = 0.45;
-    for (let tau = minLag; tau <= maxLag; tau++) {
-      if (cmnd[tau] < minVal) {
-        minVal = cmnd[tau];
+    for (let tau = minLag + 1; tau < maxLag; tau++) {
+      if (cmnd[tau] < 0.36 && cmnd[tau] <= cmnd[tau - 1] && cmnd[tau] <= cmnd[tau + 1]) {
         bestTau = tau;
+        break;
       }
     }
   }
@@ -70,15 +75,16 @@ export function detectPitchFromBuffer(buffer: Float32Array, sampleRate: number):
     return { freq: null, rms };
   }
 
-  // Parabolic interpolation for sub-sample precision
+  // Parabolic interpolation with strict concavity guard and [-0.5, 0.5] clamp
   let refinedTau = bestTau;
   if (bestTau > minLag && bestTau < maxLag) {
     const s0 = cmnd[bestTau - 1];
     const s1 = cmnd[bestTau];
     const s2 = cmnd[bestTau + 1];
     const denom = 2 * (2 * s1 - s2 - s0);
-    if (Math.abs(denom) > 1e-9) {
-      refinedTau = bestTau + (s2 - s0) / denom;
+    if (denom < -1e-9) {
+      const shift = Math.max(-0.5, Math.min(0.5, (s2 - s0) / denom));
+      refinedTau = bestTau + shift;
     }
   }
 

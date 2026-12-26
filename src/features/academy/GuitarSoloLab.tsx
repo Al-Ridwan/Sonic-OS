@@ -27,7 +27,7 @@ const BACKING_TRACKS: BackingTrackDef[] = [
     id: 'blues-a',
     title: 'Slow Blues in A (Minor Pentatonic)',
     keyRoot: 9,
-    scaleId: 'minor-pentatonic',
+    scaleId: 'Minor Pentatonic',
     groove: 'blues',
     bpm: 84,
     chords: [
@@ -42,7 +42,7 @@ const BACKING_TRACKS: BackingTrackDef[] = [
     id: 'neosoul-d',
     title: 'Neo-Soul Pocket in D Major',
     keyRoot: 2,
-    scaleId: 'major-pentatonic',
+    scaleId: 'Major Pentatonic',
     groove: 'pop',
     bpm: 90,
     chords: [
@@ -57,7 +57,7 @@ const BACKING_TRACKS: BackingTrackDef[] = [
     id: 'rock-em',
     title: 'Rock Ballad in E Minor',
     keyRoot: 4,
-    scaleId: 'natural-minor',
+    scaleId: 'Natural Minor',
     groove: 'rock',
     bpm: 94,
     chords: [
@@ -72,7 +72,7 @@ const BACKING_TRACKS: BackingTrackDef[] = [
     id: 'dorian-dm',
     title: 'Dorian Funk Jam in D Minor',
     keyRoot: 2,
-    scaleId: 'dorian',
+    scaleId: 'Dorian',
     groove: 'funk',
     bpm: 100,
     chords: [
@@ -144,7 +144,7 @@ export const GuitarSoloLab: React.FC<{
   );
 
   const scalePcs = useMemo(() => {
-    const def = SCALE_DEFINITIONS[track.scaleId] ?? SCALE_DEFINITIONS['minor-pentatonic'];
+    const def = SCALE_DEFINITIONS[track.scaleId] ?? SCALE_DEFINITIONS['Minor Pentatonic'];
     return new Set(def.intervals.map(iv => mod12(track.keyRoot + iv)));
   }, [track.keyRoot, track.scaleId]);
 

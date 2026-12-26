@@ -947,7 +947,7 @@ const AppShell: React.FC = () => {
       <BeatGridOverlay open={beatGridOpen} onClose={() => setBeatGridOpen(false)} />
       <button
         onClick={() => setBeatGridOpen(o => !o)}
-        className="fixed bottom-[5.75rem] md:bottom-5 left-[6.75rem] md:left-[23.75rem] z-50 glass rounded-full px-3 py-2 text-[11px] text-cyan-200 border border-cyan-500/35 cursor-pointer"
+        className="fixed bottom-[5.75rem] md:bottom-4 right-[5.75rem] z-40 glass rounded-full px-3 py-2 text-[11px] text-cyan-200 border border-cyan-500/35 cursor-pointer"
       >
         Beat Grid
       </button>

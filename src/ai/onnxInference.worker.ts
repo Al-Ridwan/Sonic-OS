@@ -82,15 +82,30 @@ function freqToMidi(freq: number): number {
 
 function resampleMono(pcm: Float32Array, fromRate: number, toRate: number): Float32Array {
   if (fromRate === toRate || fromRate <= 0) return pcm;
+  // Anti-aliasing 2-pole lowpass pre-filter when downsampling (prevents >11kHz foldback aliasing in Basic Pitch!)
+  let src = pcm;
+  if (toRate < fromRate) {
+    const filtered = new Float32Array(pcm.length);
+    const cutoff = toRate * 0.44;
+    const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / fromRate);
+    let y1 = 0;
+    let y2 = 0;
+    for (let i = 0; i < pcm.length; i++) {
+      y1 += alpha * (pcm[i] - y1);
+      y2 += alpha * (y1 - y2);
+      filtered[i] = y2;
+    }
+    src = filtered;
+  }
   const ratio = fromRate / toRate;
-  const outLen = Math.max(1, Math.floor(pcm.length / ratio));
+  const outLen = Math.max(1, Math.floor(src.length / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const pos = i * ratio;
     const idx = Math.floor(pos);
     const frac = pos - idx;
-    const a = pcm[idx] ?? 0;
-    const b = pcm[Math.min(pcm.length - 1, idx + 1)] ?? a;
+    const a = src[idx] ?? 0;
+    const b = src[Math.min(src.length - 1, idx + 1)] ?? a;
     out[i] = a + (b - a) * frac;
   }
   return out;
@@ -339,9 +354,12 @@ async function runSpectralStemSeparation(
 
         const inputName = session.inputNames[0];
         const planar = new Float32Array(2 * SEG);
-        const totalChunks = Math.max(1, Math.ceil(total44 / SEG));
+        // 10% overlap-add linear crossfade between 7.8s Demucs chunks eliminates seam clicks!
+        const OVERLAP = Math.floor(SEG * 0.1);
+        const STEP = SEG - OVERLAP;
+        const totalChunks = Math.max(1, Math.ceil(Math.max(1, total44 - OVERLAP) / STEP));
 
-        for (let offset = 0, chunkIdx = 0; offset < total44; offset += SEG, chunkIdx++) {
+        for (let offset = 0, chunkIdx = 0; offset < total44; offset += STEP, chunkIdx++) {
           if (reqId) {
             self.postMessage({
               type: 'progress',
@@ -365,13 +383,18 @@ async function runSpectralStemSeparation(
             const stemStride = outCh * outSeg;
             const copyLen = Math.min(chunkLen, outSeg);
             const data = outTensor.data;
+            const hasPrev = chunkIdx > 0;
+            const hasNext = offset + SEG < total44;
 
             const readStemMono = (stemIdx: number, dest: Float32Array) => {
               if (stemIdx >= numStems) return;
               const baseL = stemIdx * stemStride;
               const baseR = baseL + (outCh > 1 ? outSeg : 0);
               for (let i = 0; i < copyLen; i++) {
-                dest[offset + i] += 0.5 * (data[baseL + i] + data[baseR + i]);
+                let w = 1;
+                if (hasPrev && i < OVERLAP) w = i / OVERLAP;
+                else if (hasNext && i >= copyLen - OVERLAP) w = (copyLen - i) / OVERLAP;
+                dest[offset + i] += 0.5 * (data[baseL + i] + data[baseR + i]) * w;
               }
             };
 
@@ -385,6 +408,7 @@ async function runSpectralStemSeparation(
               readStemMono(5, outInst44);
             }
           }
+          if (offset + SEG >= total44) break;
         }
 
         return {

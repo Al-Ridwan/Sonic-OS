@@ -74,11 +74,14 @@ export const LooperView: React.FC = () => {
   };
 
   const stopPlayback = () => {
+    const ctx = getAudioContext();
+    const now = ctx.currentTime;
     trackNodesRef.current.forEach(node => {
       try {
-        node.source.stop();
-        node.source.disconnect();
-        node.gain.disconnect();
+        node.gain.gain.cancelScheduledValues(now);
+        node.gain.gain.setValueAtTime(node.gain.gain.value, now);
+        node.gain.gain.linearRampToValueAtTime(0, now + 0.012);
+        node.source.stop(now + 0.015);
       } catch {
         // ignore
       }
@@ -97,14 +100,16 @@ export const LooperView: React.FC = () => {
     };
   }, []);
 
-  const startPlayback = (overrideTracks?: LoopTrack[]) => {
+  const startPlayback = async (overrideTracks?: LoopTrack[]) => {
     const list = overrideTracks ?? tracks;
     const playable = list.filter(t => t.buffer);
     if (playable.length === 0) return;
 
     stopPlayback();
     const ctx = getAudioContext();
-    ctx.resume().catch(() => {});
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
     const t0 = ctx.currentTime + 0.03;
 
     playable.forEach(t => {
@@ -113,7 +118,7 @@ export const LooperView: React.FC = () => {
       const gain = ctx.createGain();
       src.buffer = t.buffer;
       src.loop = true;
-      gain.gain.value = t.muted ? 0 : t.volume;
+      gain.gain.setValueAtTime(t.muted ? 0 : t.volume, t0);
       src.connect(gain).connect(getChannelInput('looper', ctx));
       src.start(t0);
       trackNodesRef.current.set(t.id, { source: src, gain });
@@ -121,11 +126,11 @@ export const LooperView: React.FC = () => {
 
     setIsPlaying(true);
 
-    const startWall = performance.now();
-    const loopMs = loopDurationSec * 1000;
+    const masterDurSec = Math.max(0.5, playable[0]?.buffer?.duration ?? loopDurationSec);
+    const startCtx = t0;
     const tick = () => {
-      const elapsed = (performance.now() - startWall) % loopMs;
-      setProgress(elapsed / loopMs);
+      const elapsed = Math.max(0, ctx.currentTime - startCtx) % masterDurSec;
+      setProgress(elapsed / masterDurSec);
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -157,10 +162,26 @@ export const LooperView: React.FC = () => {
           const arr = await blob.arrayBuffer();
           const ctx = getAudioContext();
           const decoded = await ctx.decodeAudioData(arr);
-          const peaks = computePeaks(decoded);
+          // Quantize recorded loop to exact loopDurationSec samples with 8ms edge fades (zero drift & zero seam clicks!)
+          const targetSamples = Math.max(1024, Math.round(loopDurationSec * decoded.sampleRate));
+          const quantized = ctx.createBuffer(1, targetSamples, decoded.sampleRate);
+          const dst = quantized.getChannelData(0);
+          const src0 = decoded.getChannelData(0);
+          const src1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : null;
+          const copyLen = Math.min(targetSamples, decoded.length);
+          for (let i = 0; i < copyLen; i++) {
+            dst[i] = src1 ? 0.5 * (src0[i] + src1[i]) : src0[i];
+          }
+          const fadeSamples = Math.min(Math.floor(decoded.sampleRate * 0.008), Math.floor(targetSamples / 4));
+          for (let i = 0; i < fadeSamples; i++) {
+            const g = i / fadeSamples;
+            dst[i] *= g;
+            dst[targetSamples - 1 - i] *= g;
+          }
+          const peaks = computePeaks(quantized);
           setTracks(prev => {
             const next = prev.map(t =>
-              t.id === trackId ? { ...t, buffer: decoded, peaks, muted: false } : t
+              t.id === trackId ? { ...t, buffer: quantized, peaks, muted: false } : t
             );
             return next;
           });

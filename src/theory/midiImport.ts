@@ -61,7 +61,7 @@ export function parseMidiFileBytes(bytes: Uint8Array): ImportedMidiResult | null
     const pos = { i: offset + 8 };
     let tick = 0;
     let runningStatus = 0;
-    const active = new Map<number, { startTick: number; velocity: number }>();
+    const active = new Map<string, { startTick: number; velocity: number }>();
 
     while (pos.i < trackEnd) {
       const delta = readVarLen(bytes, pos);
@@ -91,15 +91,20 @@ export function parseMidiFileBytes(bytes: Uint8Array): ImportedMidiResult | null
         pos.i += len;
       } else {
         const type = status & 0xf0;
+        const channel = status & 0x0f;
         const dataLen = type === 0xc0 || type === 0xd0 ? 1 : 2;
         if (pos.i + dataLen > trackEnd) break;
         const d1 = bytes[pos.i++];
         const d2 = dataLen === 2 ? bytes[pos.i++] : 0;
 
+        // Skip GM percussion channel 10 (0-indexed channel 9) so drums never corrupt chord extraction
+        if (channel === 9) continue;
+
+        const key = `${channel}:${d1}`;
         if (type === 0x90 && d2 > 0) {
-          active.set(d1, { startTick: tick, velocity: d2 });
+          active.set(key, { startTick: tick, velocity: d2 });
         } else if (type === 0x80 || (type === 0x90 && d2 === 0)) {
-          const start = active.get(d1);
+          const start = active.get(key);
           if (start) {
             notes.push({
               midi: d1,
@@ -107,7 +112,7 @@ export function parseMidiFileBytes(bytes: Uint8Array): ImportedMidiResult | null
               durationBeats: Math.max(0.25, (tick - start.startTick) / ticksPerQuarter),
               velocity: start.velocity,
             });
-            active.delete(d1);
+            active.delete(key);
           }
         }
       }

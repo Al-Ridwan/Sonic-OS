@@ -198,7 +198,11 @@ export function chordToNumberSymbol(
   style: 'nashville' | 'roman'
 ): string {
   const rel = mod12(chord.rootPc - keyRootPc);
-  const isMin = chord.qualityId === 'Minor' || chord.qualityId.startsWith('m') && !chord.qualityId.startsWith('maj');
+  const isMin =
+    chord.qualityId === 'Minor' ||
+    chord.qualityId === 'dim' ||
+    chord.qualityId === 'dim7' ||
+    (chord.qualityId.startsWith('m') && !chord.qualityId.startsWith('maj'));
   if (style === 'nashville') {
     const base = NASHVILLE_DEGREE[rel] ?? '1';
     const def = getQualityDef(chord.qualityId);

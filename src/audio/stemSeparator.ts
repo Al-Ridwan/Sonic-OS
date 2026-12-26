@@ -74,83 +74,89 @@ export function attachStemMixerToAudioElement(
 
   source.connect(splitter);
 
-  // 1. BASS STEM (< 220 Hz)
-  const bassLpL = ctx.createBiquadFilter();
-  const bassLpR = ctx.createBiquadFilter();
-  bassLpL.type = 'lowpass';
-  bassLpR.type = 'lowpass';
-  bassLpL.frequency.value = 220;
-  bassLpR.frequency.value = 220;
-  const bassGainL = ctx.createGain();
-  const bassGainR = ctx.createGain();
-  splitter.connect(bassLpL, 0);
-  splitter.connect(bassLpR, 1);
-  bassLpL.connect(bassGainL).connect(merger, 0, 0);
-  bassLpR.connect(bassGainR).connect(merger, 0, 1);
+  const createdNodes: AudioNode[] = [splitter, merger, limiter];
+  const makeBiquad = (type: BiquadFilterType, freq: number): BiquadFilterNode => {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = Math.SQRT1_2; // Butterworth Q = 0.7071 -> cascaded pair forms true LR4 (0 dB flat sum!)
+    createdNodes.push(f);
+    return f;
+  };
+  const makeGain = (val = 1): GainNode => {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(val, ctx.currentTime);
+    createdNodes.push(g);
+    return g;
+  };
 
-  // Mid-band (220 Hz – 4.2 kHz) split into Mid (Vocals/Center) & Side (Guitars/Keys)
-  const midHpL = ctx.createBiquadFilter();
-  const midHpR = ctx.createBiquadFilter();
-  midHpL.type = 'highpass';
-  midHpR.type = 'highpass';
-  midHpL.frequency.value = 220;
-  midHpR.frequency.value = 220;
+  // True 4th-order Linkwitz-Riley (LR4) 3-band crossover eliminates -inf dB phase cancellation notches!
+  // 1. BASS STEM (< 220 Hz): 2x LP@220Hz + Allpass@4200Hz for exact phase alignment with Mid/High
+  const bassLp1L = makeBiquad('lowpass', 220);
+  const bassLp2L = makeBiquad('lowpass', 220);
+  const bassApL = makeBiquad('allpass', 4200);
+  const bassLp1R = makeBiquad('lowpass', 220);
+  const bassLp2R = makeBiquad('lowpass', 220);
+  const bassApR = makeBiquad('allpass', 4200);
+  const bassGainL = makeGain(initial.bass);
+  const bassGainR = makeGain(initial.bass);
+  splitter.connect(bassLp1L, 0);
+  bassLp1L.connect(bassLp2L).connect(bassApL).connect(bassGainL).connect(merger, 0, 0);
+  splitter.connect(bassLp1R, 1);
+  bassLp1R.connect(bassLp2R).connect(bassApR).connect(bassGainR).connect(merger, 0, 1);
 
-  const midLpL = ctx.createBiquadFilter();
-  const midLpR = ctx.createBiquadFilter();
-  midLpL.type = 'lowpass';
-  midLpR.type = 'lowpass';
-  midLpL.frequency.value = 4200;
-  midLpR.frequency.value = 4200;
+  // Mid-High split (>= 220 Hz): 2x HP@220Hz
+  const mhHp1L = makeBiquad('highpass', 220);
+  const mhHp2L = makeBiquad('highpass', 220);
+  const mhHp1R = makeBiquad('highpass', 220);
+  const mhHp2R = makeBiquad('highpass', 220);
+  splitter.connect(mhHp1L, 0);
+  mhHp1L.connect(mhHp2L);
+  splitter.connect(mhHp1R, 1);
+  mhHp1R.connect(mhHp2R);
 
-  splitter.connect(midHpL, 0);
-  splitter.connect(midHpR, 1);
-  midHpL.connect(midLpL);
-  midHpR.connect(midLpR);
+  // Mid-band (220 Hz – 4.2 kHz): 2x LP@4200Hz from Mid-High
+  const midLp1L = makeBiquad('lowpass', 4200);
+  const midLp2L = makeBiquad('lowpass', 4200);
+  const midLp1R = makeBiquad('lowpass', 4200);
+  const midLp2R = makeBiquad('lowpass', 4200);
+  mhHp2L.connect(midLp1L).connect(midLp2L);
+  mhHp2R.connect(midLp1R).connect(midLp2R);
 
   // 2. VOCALS / CENTER STEM (M = 0.5*L + 0.5*R)
-  const midSum = ctx.createGain();
-  const halfL = ctx.createGain();
-  const halfR = ctx.createGain();
-  halfL.gain.value = 0.5;
-  halfR.gain.value = 0.5;
-  midLpL.connect(halfL).connect(midSum);
-  midLpR.connect(halfR).connect(midSum);
+  const midSum = makeGain(1);
+  const halfL = makeGain(0.5);
+  const halfR = makeGain(0.5);
+  midLp2L.connect(halfL).connect(midSum);
+  midLp2R.connect(halfR).connect(midSum);
 
-  const vocalsGain = ctx.createGain();
+  const vocalsGain = makeGain(initial.vocals);
   midSum.connect(vocalsGain);
   vocalsGain.connect(merger, 0, 0);
   vocalsGain.connect(merger, 0, 1);
 
   // 3. INSTRUMENTS / STEREO SIDES STEM (S = 0.5*L - 0.5*R -> +S to L, -S to R)
-  const sideSum = ctx.createGain();
-  const sidePosL = ctx.createGain();
-  const sideNegR = ctx.createGain();
-  sidePosL.gain.value = 0.5;
-  sideNegR.gain.value = -0.5;
-  midLpL.connect(sidePosL).connect(sideSum);
-  midLpR.connect(sideNegR).connect(sideSum);
+  const sideSum = makeGain(1);
+  const sidePosL = makeGain(0.5);
+  const sideNegR = makeGain(-0.5);
+  midLp2L.connect(sidePosL).connect(sideSum);
+  midLp2R.connect(sideNegR).connect(sideSum);
 
-  const instGainL = ctx.createGain();
-  const instGainR = ctx.createGain();
-  const invertSideR = ctx.createGain();
-  invertSideR.gain.value = -1;
+  const instGainL = makeGain(initial.instruments);
+  const instGainR = makeGain(initial.instruments);
+  const invertSideR = makeGain(-1);
   sideSum.connect(instGainL).connect(merger, 0, 0);
   sideSum.connect(invertSideR).connect(instGainR).connect(merger, 0, 1);
 
-  // 4. DRUMS / TRANSIENT AIR STEM (> 4.2 kHz)
-  const highHpL = ctx.createBiquadFilter();
-  const highHpR = ctx.createBiquadFilter();
-  highHpL.type = 'highpass';
-  highHpR.type = 'highpass';
-  highHpL.frequency.value = 4200;
-  highHpR.frequency.value = 4200;
-  const drumsGainL = ctx.createGain();
-  const drumsGainR = ctx.createGain();
-  splitter.connect(highHpL, 0);
-  splitter.connect(highHpR, 1);
-  highHpL.connect(drumsGainL).connect(merger, 0, 0);
-  highHpR.connect(drumsGainR).connect(merger, 0, 1);
+  // 4. DRUMS / TRANSIENT AIR STEM (> 4.2 kHz): 2x HP@4200Hz from Mid-High
+  const highHp1L = makeBiquad('highpass', 4200);
+  const highHp2L = makeBiquad('highpass', 4200);
+  const highHp1R = makeBiquad('highpass', 4200);
+  const highHp2R = makeBiquad('highpass', 4200);
+  const drumsGainL = makeGain(initial.drums);
+  const drumsGainR = makeGain(initial.drums);
+  mhHp2L.connect(highHp1L).connect(highHp2L).connect(drumsGainL).connect(merger, 0, 0);
+  mhHp2R.connect(highHp1R).connect(highHp2R).connect(drumsGainR).connect(merger, 0, 1);
 
   merger.connect(limiter).connect(getChannelInput('other', ctx));
 
@@ -162,25 +168,29 @@ export function attachStemMixerToAudioElement(
     const i = clamp(levels.instruments);
     const d = clamp(levels.drums);
 
-    vocalsGain.gain.setTargetAtTime(v, t, 0.03);
-    bassGainL.gain.setTargetAtTime(b, t, 0.03);
-    bassGainR.gain.setTargetAtTime(b, t, 0.03);
-    instGainL.gain.setTargetAtTime(i, t, 0.03);
-    instGainR.gain.setTargetAtTime(i, t, 0.03);
-    drumsGainL.gain.setTargetAtTime(d, t, 0.03);
-    drumsGainR.gain.setTargetAtTime(d, t, 0.03);
+    vocalsGain.gain.setTargetAtTime(v, t, 0.025);
+    bassGainL.gain.setTargetAtTime(b, t, 0.025);
+    bassGainR.gain.setTargetAtTime(b, t, 0.025);
+    instGainL.gain.setTargetAtTime(i, t, 0.025);
+    instGainR.gain.setTargetAtTime(i, t, 0.025);
+    drumsGainL.gain.setTargetAtTime(d, t, 0.025);
+    drumsGainR.gain.setTargetAtTime(d, t, 0.025);
   };
-
-  setLevels(initial);
 
   return {
     setLevels,
     destroy: () => {
       try {
         source.disconnect();
-        limiter.disconnect();
       } catch {
-        // ignore disconnect errors
+        // ignore
+      }
+      for (const n of createdNodes) {
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
       }
     },
   };

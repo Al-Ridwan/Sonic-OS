@@ -165,12 +165,21 @@ export class DroneEngine {
     if (!this.running) return;
     const ctx = getAudioContext();
     const t = ctx.currentTime;
+    const gainNode = this.masterGain;
     try {
-      if (this.masterGain) {
-        this.masterGain.gain.cancelScheduledValues(t);
-        this.masterGain.gain.setTargetAtTime(0.0001, t, 0.08);
+      if (gainNode) {
+        gainNode.gain.cancelScheduledValues(t);
+        gainNode.gain.setValueAtTime(Math.max(0.0001, gainNode.gain.value), t);
+        gainNode.gain.linearRampToValueAtTime(0.0001, t + 0.14);
+        window.setTimeout(() => {
+          try {
+            gainNode.disconnect();
+          } catch {
+            // ignore
+          }
+        }, 220);
       }
-      const stopAt = t + 0.32;
+      const stopAt = t + 0.18;
       this.oscs.forEach(o => o.stop(stopAt));
       this.lfo?.stop(stopAt);
     } catch {

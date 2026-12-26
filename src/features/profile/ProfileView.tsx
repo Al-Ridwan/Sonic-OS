@@ -231,6 +231,7 @@ export const ProfileView: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {STUDIO_THEMES.map(t => {
             const selected = theme === t.id;
+            const isLightCard = t.id === 'te';
             return (
               <button
                 key={t.id}
@@ -241,7 +242,13 @@ export const ProfileView: React.FC = () => {
                   showToast(`Switched studio look to ${t.name}`, 'success');
                 }}
                 className={`rounded-2xl p-3 border text-left transition cursor-pointer ${
-                  selected ? 'border-white/80 ring-2 ring-white/25' : 'border-white/10 hover:border-white/35'
+                  selected
+                    ? isLightCard
+                      ? 'border-slate-900 ring-2 ring-orange-500/40'
+                      : 'border-white/80 ring-2 ring-white/25'
+                    : isLightCard
+                      ? 'border-slate-400/70 hover:border-slate-700'
+                      : 'border-white/10 hover:border-white/35'
                 }`}
                 style={{ background: t.previewBg }}
               >
@@ -250,10 +257,14 @@ export const ProfileView: React.FC = () => {
                     <span className="w-3 h-3 rounded-full" style={{ backgroundColor: t.dot }} />
                     <span className="w-2 h-2 rounded-full opacity-80" style={{ backgroundColor: t.dot2 }} />
                   </div>
-                  {selected && <Check className="w-4 h-4 text-white" />}
+                  {selected && <Check className={`w-4 h-4 ${isLightCard ? 'text-slate-900' : 'text-white'}`} />}
                 </div>
-                <div className="text-xs font-bold text-white mt-2">{t.name}</div>
-                <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">{t.tagline}</div>
+                <div className={`text-xs font-bold mt-2 ${isLightCard ? 'text-slate-900' : 'text-white'}`}>
+                  {t.name}
+                </div>
+                <div className={`text-[11px] mt-0.5 leading-snug ${isLightCard ? 'text-slate-700' : 'text-slate-300'}`}>
+                  {t.tagline}
+                </div>
               </button>
             );
           })}

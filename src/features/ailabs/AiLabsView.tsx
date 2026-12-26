@@ -119,6 +119,7 @@ export const AiLabsView: React.FC = () => {
   const [namLive, setNamLive] = useState(false);
   const [namMode, setNamMode] = useState<string | null>(null);
   const namStreamRef = useRef<MediaStream | null>(null);
+  const namSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const namHandleRef = useRef<NamAmpNodeHandle | null>(null);
   const [packMsg, setPackMsg] = useState<string | null>(null);
   const modelFileRef = useRef<HTMLInputElement | null>(null);
@@ -308,6 +309,12 @@ export const AiLabsView: React.FC = () => {
   };
 
   const stopNamAmp = () => {
+    try {
+      namSrcRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    namSrcRef.current = null;
     namStreamRef.current?.getTracks().forEach(t => t.stop());
     namStreamRef.current = null;
     namHandleRef.current?.destroy();
@@ -332,6 +339,7 @@ export const AiLabsView: React.FC = () => {
       const ctx = getAudioContext();
       await ctx.resume();
       const src = ctx.createMediaStreamSource(stream);
+      namSrcRef.current = src;
       const handle = await createNamAmpNode(ctx, namProfile);
       namHandleRef.current = handle;
       src.connect(handle.input);

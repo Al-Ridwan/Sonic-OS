@@ -38,17 +38,20 @@ export function detectChordFromSpectrum(
 
   for (let i = 1; i < binCount; i++) {
     const mag = freqData[i];
-    if (mag < 26) continue;
+    if (mag < 32) continue;
     const hz = (i / binCount) * nyquist;
     if (hz < 65 || hz > 1600) continue;
     const midi = Math.round(69 + 12 * Math.log2(hz / a4Hz));
     const pc = mod12(midi);
-    const weight = (mag / 255) * (mag / 255);
+    // Convert byte dB back to linear amplitude & normalize by bin density (1/hz) to remove 16x upper-octave bias
+    const linearAmp = Math.pow(10, ((mag / 255) * 70 - 70) / 20);
+    const octaveNorm = 220 / Math.max(110, hz);
+    const weight = linearAmp * linearAmp * octaveNorm;
     chroma[pc] += weight;
     totalEnergy += weight;
   }
 
-  if (totalEnergy < 0.25) return null;
+  if (totalEnergy < 0.002) return null;
 
   const maxBin = Math.max(...chroma, 1e-6);
   const norm = chroma.map(v => v / maxBin);

@@ -23,9 +23,14 @@ class SonicNamProcessor extends AudioWorkletProcessor {
     this.bias = 0.08;
     this.z1 = [0, 0];
     this.z2 = [0, 0];
+    this.stopped = false;
     this.weights = [0.6, -0.25, 0.12, 0.05];
     this.port.onmessage = (e) => {
       const msg = e.data || {};
+      if (msg.stop) {
+        this.stopped = true;
+        return;
+      }
       if (Array.isArray(msg.weights) && msg.weights.length > 0) {
         this.weights = msg.weights.slice(0, 16);
       }
@@ -53,10 +58,12 @@ class SonicNamProcessor extends AudioWorkletProcessor {
       let z2 = this.z2[ch] ?? 0;
       for (let i = 0; i < outCh.length; i++) {
         const x = inCh[i] * preGain;
-        // Asymmetric WaveNet/tube activation + 2-tap tone feedback (per-channel state)
+        // Asymmetric WaveNet/tube activation + sample-rate-independent 1-pole tone filter
+        const cutoffHz = 1200 + bright * 5800;
+        const alpha = 1 - Math.exp((-2 * Math.PI * cutoffHz) / sampleRate);
         const stage1 = Math.tanh(x + this.bias) - Math.tanh(this.bias);
         const stage2 = Math.tanh(stage1 * (1.2 + Math.abs(w0)) + z1 * (w1 * 0.15));
-        const lp = z2 + (0.18 + bright * 0.62) * (stage2 - z2);
+        const lp = z2 + alpha * (stage2 - z2);
         z1 = stage1;
         z2 = lp;
         outCh[i] = lp * outGain;
@@ -64,7 +71,7 @@ class SonicNamProcessor extends AudioWorkletProcessor {
       this.z1[ch] = z1;
       this.z2[ch] = z2;
     }
-    return true;
+    return !this.stopped;
   }
 }
 registerProcessor('sonic-nam-processor', SonicNamProcessor);
@@ -119,10 +126,10 @@ export async function createNamAmpNode(
       const pDrive = worklet.parameters.get('drive');
       const pBright = worklet.parameters.get('bright');
       const pOut = worklet.parameters.get('outGain');
-      pDrive?.setValueAtTime(next.driveHint, ctx.currentTime);
-      pBright?.setValueAtTime(next.brightHint, ctx.currentTime);
+      pDrive?.setTargetAtTime(next.driveHint, ctx.currentTime, 0.015);
+      pBright?.setTargetAtTime(next.brightHint, ctx.currentTime, 0.015);
       const gainLinear = Math.max(0.35, Math.min(1.4, Math.pow(10, next.gainDb / 40)));
-      pOut?.setValueAtTime(gainLinear, ctx.currentTime);
+      pOut?.setTargetAtTime(gainLinear, ctx.currentTime, 0.015);
       cabFilter.frequency.setTargetAtTime(4200 + next.brightHint * 3200, ctx.currentTime, 0.03);
       worklet.port.postMessage({
         weights: next.rawWeightsSample,
@@ -143,7 +150,10 @@ export async function createNamAmpNode(
       },
       destroy: () => {
         try {
+          worklet.port.postMessage({ stop: true });
           input.disconnect();
+          dryGain.disconnect();
+          wetGain.disconnect();
           worklet.disconnect();
           cabFilter.disconnect();
           output.disconnect();
@@ -186,6 +196,8 @@ export async function createNamAmpNode(
     destroy: () => {
       try {
         input.disconnect();
+        dryGain.disconnect();
+        wetGain.disconnect();
         shaper.disconnect();
         output.disconnect();
       } catch {

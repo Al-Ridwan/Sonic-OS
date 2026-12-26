@@ -8,13 +8,28 @@ export function encodeAudioBuffersToWav(
   if (active.length === 0) return null;
 
   const sampleRate = active[0].buffer.sampleRate;
-  const maxLength = Math.max(...active.map(t => t.buffer.length));
+  const maxDurationSec = Math.max(...active.map(t => t.buffer.length / t.buffer.sampleRate));
+  const maxLength = Math.max(1, Math.round(maxDurationSec * sampleRate));
   const mixed = new Float32Array(maxLength);
 
   for (const t of active) {
-    const ch = t.buffer.getChannelData(0);
-    for (let i = 0; i < ch.length; i++) {
-      mixed[i] += ch[i] * t.volume;
+    const chCount = t.buffer.numberOfChannels;
+    const ch0 = t.buffer.getChannelData(0);
+    const ch1 = chCount > 1 ? t.buffer.getChannelData(1) : null;
+    const srcLen = t.buffer.length;
+    const ratio = t.buffer.sampleRate / sampleRate;
+    const resampledLen = Math.max(1, Math.round(srcLen / ratio));
+
+    for (let i = 0; i < maxLength; i++) {
+      // Tile shorter loop tracks seamlessly to full mix duration + resample mismatched sample rates
+      const wrapped = i % resampledLen;
+      const srcPos = wrapped * ratio;
+      const idx = Math.floor(srcPos);
+      const frac = srcPos - idx;
+      const idx2 = Math.min(srcLen - 1, idx + 1);
+      const s0 = ch1 ? 0.5 * (ch0[idx] + ch1[idx]) : ch0[idx];
+      const s1 = ch1 ? 0.5 * (ch0[idx2] + ch1[idx2]) : ch0[idx2];
+      mixed[i] += (s0 + (s1 - s0) * frac) * t.volume;
     }
   }
 

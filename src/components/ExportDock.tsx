@@ -31,7 +31,7 @@ export const ExportDock: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-[5.75rem] md:bottom-5 left-4 md:left-[17.5rem] z-50 flex flex-col items-start gap-2">
+    <div className="fixed bottom-[5.75rem] md:bottom-4 right-4 z-40 flex flex-col items-end gap-2">
       {open && (
         <Panel className="p-3 w-60 space-y-2">
           <div className="text-[11px] font-bold uppercase tracking-widest text-cyan-300">One-tap Export</div>

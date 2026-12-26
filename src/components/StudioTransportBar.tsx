@@ -237,15 +237,15 @@ export const StudioTransportBar: React.FC = () => {
           <span>{STUDIO_THEMES.find(t => t.id === theme)?.shortName ?? 'Theme'}</span>
         </button>
 
-        <div className="hidden md:flex items-center gap-1.5">
-          <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
+        <div className="hidden md:flex items-center gap-1 shrink-0">
+          <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5 shrink-0" />
           {STUDIO_THEMES.map(t => (
             <button
               key={t.id}
               onClick={() => chooseTheme(t.id)}
               title={`${t.name} — ${t.tagline}`}
               aria-label={`Switch theme to ${t.name}`}
-              className={`px-2 py-1 rounded-full border text-[10px] font-mono font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2 py-1 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1 shrink-0 ${
                 theme === t.id
                   ? 'border-white/80 bg-white/10 text-white scale-105'
                   : 'border-slate-700/80 bg-black/35 text-slate-300 opacity-75 hover:opacity-100'
@@ -255,7 +255,7 @@ export const StudioTransportBar: React.FC = () => {
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: t.dot }}
               />
-              <span className="hidden xl:inline">{t.shortName}</span>
+              <span className="hidden 2xl:inline">{t.shortName}</span>
             </button>
           ))}
         </div>

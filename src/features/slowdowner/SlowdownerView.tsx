@@ -220,6 +220,21 @@ export const SlowdownerView: React.FC = () => {
     }
   };
 
+  // High-precision rAF A-B loop check (replaces ~250ms onTimeUpdate overshoot)
+  useEffect(() => {
+    if (!playing || !abEnabled || loopA === null || loopB === null || loopB <= loopA) return;
+    let raf = 0;
+    const checkLoop = () => {
+      const el = audioRef.current;
+      if (el && !el.paused && el.currentTime >= loopB) {
+        el.currentTime = loopA;
+      }
+      raf = requestAnimationFrame(checkLoop);
+    };
+    raf = requestAnimationFrame(checkLoop);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, abEnabled, loopA, loopB]);
+
   const handleTimeUpdate = () => {
     const el = audioRef.current;
     if (!el) return;

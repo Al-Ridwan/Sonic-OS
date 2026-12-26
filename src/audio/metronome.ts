@@ -20,8 +20,12 @@ export interface MetronomeConfig {
 export class MetronomeEngine {
   private timerId: number | null = null;
   private nextNoteTime = 0;
+  private nextPolyTime = 0;
   private currentStep = 0;
   private barCount = 0;
+  private gateGain: GainNode | null = null;
+  private cachedHihatBuf: AudioBuffer | null = null;
+  private uiTimers = new Set<number>();
   private bpm = 120;
   private beatsPerBar = 4;
   private subdivision: Subdivision = 1;
@@ -43,6 +47,8 @@ export class MetronomeEngine {
     if (opts.polyrhythm !== undefined) this.polyrhythm = opts.polyrhythm;
     if (opts.speedTrainer !== undefined) this.speedTrainer = opts.speedTrainer;
     if (opts.gapClick !== undefined) this.gapClick = opts.gapClick;
+    const totalSteps = Math.max(1, this.beatsPerBar * this.subdivision);
+    this.currentStep = this.currentStep % totalSteps;
   }
 
   start(
@@ -52,10 +58,23 @@ export class MetronomeEngine {
     this.onBeatCb = onBeat;
     this.onBpmChangeCb = onBpmChange;
     const ctx = getAudioContext();
+    if (ctx.state === 'suspended') void ctx.resume();
     this.running = true;
     this.currentStep = 0;
     this.barCount = 0;
-    this.nextNoteTime = ctx.currentTime + 0.03;
+    this.nextNoteTime = ctx.currentTime + 0.04;
+    this.nextPolyTime = this.nextNoteTime;
+
+    try {
+      this.gateGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    const gate = ctx.createGain();
+    gate.gain.setValueAtTime(1, ctx.currentTime);
+    gate.connect(getChannelInput('metronome', ctx));
+    this.gateGain = gate;
+
     if (this.timerId !== null) window.clearInterval(this.timerId);
     this.timerId = window.setInterval(() => this.scheduler(), 25);
   }
@@ -66,6 +85,28 @@ export class MetronomeEngine {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.uiTimers.forEach(id => window.clearTimeout(id));
+    this.uiTimers.clear();
+    if (this.gateGain) {
+      const gate = this.gateGain;
+      this.gateGain = null;
+      try {
+        const ctx = getAudioContext();
+        const now = ctx.currentTime;
+        gate.gain.cancelScheduledValues(now);
+        gate.gain.setValueAtTime(gate.gain.value, now);
+        gate.gain.linearRampToValueAtTime(0, now + 0.012);
+        window.setTimeout(() => {
+          try {
+            gate.disconnect();
+          } catch {
+            // ignore
+          }
+        }, 25);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private scheduler() {
@@ -75,7 +116,25 @@ export class MetronomeEngine {
     // Prevent machine-gun burst of clicks after tab backgrounding/throttling
     if (this.nextNoteTime < ctx.currentTime - 0.15) {
       this.nextNoteTime = ctx.currentTime + 0.03;
+      this.nextPolyTime = this.nextNoteTime;
     }
+    // Exact polyrhythm phase clock (3:2 = 3 over 2 beats, 4:3 = 4 over 3 beats, 5:4 = 5 over 4 beats)
+    if (this.polyrhythm !== 'none') {
+      const [num, denom] = this.polyrhythm === '3:2' ? [3, 2] : this.polyrhythm === '4:3' ? [4, 3] : [5, 4];
+      const polyInterval = ((60 / this.bpm) * denom) / num;
+      if (this.nextPolyTime < ctx.currentTime - 0.15) {
+        this.nextPolyTime = this.nextNoteTime;
+      }
+      const isMutedNow =
+        this.gapClick.enabled &&
+        this.gapClick.playBars + this.gapClick.muteBars > 0 &&
+        this.barCount % (this.gapClick.playBars + this.gapClick.muteBars) >= this.gapClick.playBars;
+      while (this.nextPolyTime < ctx.currentTime + lookaheadSec) {
+        if (!isMutedNow) this.schedulePolyClick(this.nextPolyTime);
+        this.nextPolyTime += polyInterval;
+      }
+    }
+
     while (this.nextNoteTime < ctx.currentTime + lookaheadSec) {
       const totalSteps = this.beatsPerBar * this.subdivision;
       const isBarStart = this.currentStep === 0;
@@ -99,15 +158,6 @@ export class MetronomeEngine {
         isMutedBar = cycle > 0 && this.barCount % cycle >= this.gapClick.playBars;
       }
 
-      // Schedule polyrhythm cross-pulses at start of each bar
-      if (isBarStart && this.polyrhythm !== 'none' && !isMutedBar) {
-        const barDur = (60 / this.bpm) * this.beatsPerBar;
-        const crossCount = this.polyrhythm === '3:2' ? 3 : this.polyrhythm === '4:3' ? 4 : 5;
-        for (let p = 0; p < crossCount; p++) {
-          this.schedulePolyClick(this.nextNoteTime + (barDur * p) / crossCount);
-        }
-      }
-
       this.scheduleClick(this.currentStep, this.nextNoteTime, isMutedBar, this.barCount);
 
       const secPerBeat = 60 / this.bpm;
@@ -126,7 +176,8 @@ export class MetronomeEngine {
     gain.gain.setValueAtTime(0.0001, time);
     gain.gain.exponentialRampToValueAtTime(0.14, time + 0.003);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
-    osc.connect(gain).connect(getChannelInput('metronome', ctx));
+    const dest = this.gateGain ?? getChannelInput('metronome', ctx);
+    osc.connect(gain).connect(dest);
     osc.start(time);
     osc.stop(time + 0.05);
   }
@@ -149,19 +200,23 @@ export class MetronomeEngine {
             : 0.07;
 
       if (this.soundPack === 'hihat') {
-        // Short filtered noise hi-hat click
-        const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.04), ctx.sampleRate);
-        const ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+        if (!this.cachedHihatBuf || this.cachedHihatBuf.sampleRate !== ctx.sampleRate) {
+          const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.045), ctx.sampleRate);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+          this.cachedHihatBuf = buf;
+        }
         const src = ctx.createBufferSource();
-        src.buffer = buf;
+        src.buffer = this.cachedHihatBuf;
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
         hp.frequency.setValueAtTime(isAccent ? 8200 : 6200, time);
         const g = ctx.createGain();
-        g.gain.setValueAtTime(vol, time);
+        g.gain.setValueAtTime(0.0001, time);
+        g.gain.linearRampToValueAtTime(vol, time + 0.002);
         g.gain.exponentialRampToValueAtTime(0.0001, time + 0.038);
-        src.connect(hp).connect(g).connect(getChannelInput('metronome', ctx));
+        const dest = this.gateGain ?? getChannelInput('metronome', ctx);
+        src.connect(hp).connect(g).connect(dest);
         src.start(time);
         src.stop(time + 0.042);
       } else {
@@ -182,7 +237,8 @@ export class MetronomeEngine {
         gain.gain.setValueAtTime(0.0001, time);
         gain.gain.exponentialRampToValueAtTime(vol, time + 0.003);
         gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.055);
-        osc.connect(gain).connect(getChannelInput('metronome', ctx));
+        const dest = this.gateGain ?? getChannelInput('metronome', ctx);
+        osc.connect(gain).connect(dest);
         osc.start(time);
         osc.stop(time + 0.06);
       }
@@ -191,9 +247,11 @@ export class MetronomeEngine {
     if (isMainBeat && this.onBeatCb) {
       const delayMs = Math.max(0, (time - ctx.currentTime) * 1000);
       const cb = this.onBeatCb;
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
+        this.uiTimers.delete(id);
         if (this.running) cb(beatIndex, isAccent, isMutedBar, barNum);
       }, delayMs);
+      this.uiTimers.add(id);
     }
   }
 }
