@@ -102,7 +102,7 @@ function extractSongChords(content: string): string[] {
 }
 
 export const AcademyView: React.FC = () => {
-  const { store, instrument, a4Hz } = useStudio();
+  const { store, instrument, a4Hz, setActiveTab } = useStudio();
   const { lastMidiEvent } = useMidi();
 
   const [subTab, setSubTab] = useState<AcademySubTab>('curriculum');
@@ -613,6 +613,10 @@ export const AcademyView: React.FC = () => {
   }, [stopWaitMic, stopSightMic, stopRhythmCoach, stopVocalMic]);
 
   const handleLaunchLesson = (lesson: CurriculumLesson) => {
+    if (lesson.targetTab === 'kalimba') {
+      setActiveTab('kalimba');
+      return;
+    }
     setSubTab(lesson.targetTab);
     setBanner(`Lesson started: "${lesson.title}" (+${lesson.xpReward} XP on completion)`);
   };
@@ -743,7 +747,14 @@ export const AcademyView: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {CURRICULUM_PATHS.map(path => {
-              const lessons = CURRICULUM_LESSONS.filter(l => l.pathId === path.id);
+              const levelOrder: Record<CurriculumLesson['level'], number> = {
+                Beginner: 0,
+                Intermediate: 1,
+                Pro: 2,
+              };
+              const lessons = CURRICULUM_LESSONS.filter(l => l.pathId === path.id).sort(
+                (a, b) => levelOrder[a.level] - levelOrder[b.level]
+              );
               return (
                 <div key={path.id} className={`glass rounded-2xl p-4 space-y-3 border ${path.accent}`}>
                   <div>

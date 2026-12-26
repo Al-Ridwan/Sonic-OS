@@ -159,7 +159,7 @@ const PILLAR_META: { id: AcademyPillar; label: string; color: string }[] = [
 ];
 
 const PATH_META: {
-  id: 'guitar' | 'vocal' | 'piano' | 'ear' | 'theory';
+  id: 'guitar' | 'vocal' | 'piano' | 'kalimba' | 'ear' | 'theory';
   label: string;
   barClass: string;
   textClass: string;
@@ -167,6 +167,7 @@ const PATH_META: {
   { id: 'guitar', label: 'Guitar & Soloing', barClass: 'from-cyan-400 to-blue-500', textClass: 'text-cyan-300' },
   { id: 'vocal', label: 'Vocal Academy', barClass: 'from-rose-400 to-pink-500', textClass: 'text-rose-300' },
   { id: 'piano', label: 'Piano Mastery', barClass: 'from-fuchsia-400 to-purple-500', textClass: 'text-fuchsia-300' },
+  { id: 'kalimba', label: 'Kalimba Mastery', barClass: 'from-teal-400 to-emerald-500', textClass: 'text-teal-300' },
   { id: 'ear', label: 'Ear & Dictation', barClass: 'from-emerald-400 to-teal-500', textClass: 'text-emerald-300' },
   { id: 'theory', label: 'Music Theory', barClass: 'from-amber-400 to-orange-500', textClass: 'text-amber-300' },
 ];

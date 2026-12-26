@@ -11,6 +11,7 @@ import { freqToNoteInfo, type NoteInfo } from '../../theory/notes';
 interface TuningPreset {
   id: string;
   label: string;
+  vibe?: string;
   strings: { name: string; freq: number }[];
 }
 
@@ -41,13 +42,118 @@ const TUNING_PRESETS: TuningPreset[] = [
   },
   {
     id: 'guitar-dadgad',
-    label: 'Guitar DADGAD',
+    label: 'Guitar DADGAD (Celtic Dsus4)',
+    vibe: 'Open Dsus4 modal drone — iconic acoustic fingerstyle & cinematic resonance',
     strings: [
       { name: 'D2', freq: 73.42 },
       { name: 'A2', freq: 110.0 },
       { name: 'D3', freq: 146.83 },
       { name: 'G3', freq: 196.0 },
       { name: 'A3', freq: 220.0 },
+      { name: 'D4', freq: 293.66 },
+    ],
+  },
+  {
+    id: 'guitar-openc',
+    label: 'Guitar Open C (CGCGCE) ★ Angelic',
+    vibe: 'Massive orchestral C Major drone — 1-finger barres at frets 5 (F) & 7 (G) sound huge',
+    strings: [
+      { name: 'C2', freq: 65.41 },
+      { name: 'G2', freq: 98.0 },
+      { name: 'C3', freq: 130.81 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'C4', freq: 261.63 },
+      { name: 'E4', freq: 329.63 },
+    ],
+  },
+  {
+    id: 'guitar-angelic-cmaj9',
+    label: 'Guitar Angelic Cmaj9 (CGDGBE) ★',
+    vibe: 'Harp-like shimmering Cmaj9 open resonance — heavenly fingerpicking with 1–2 fingers',
+    strings: [
+      { name: 'C2', freq: 65.41 },
+      { name: 'G2', freq: 98.0 },
+      { name: 'D3', freq: 146.83 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'B3', freq: 246.94 },
+      { name: 'E4', freq: 329.63 },
+    ],
+  },
+  {
+    id: 'guitar-csus2',
+    label: 'Guitar Open Csus2 (CGCGCD) ★',
+    vibe: 'Hypnotic, floating cinematic acoustic drone (no fixed major/minor 3rd)',
+    strings: [
+      { name: 'C2', freq: 65.41 },
+      { name: 'G2', freq: 98.0 },
+      { name: 'C3', freq: 130.81 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'C4', freq: 261.63 },
+      { name: 'D4', freq: 293.66 },
+    ],
+  },
+  {
+    id: 'guitar-facgce',
+    label: 'Guitar FACGCE (Lush Fmaj9 Twinkle) ★',
+    vibe: 'Sparkling Midwest Emo / Math Rock Fmaj9 open tuning — effortless angelic hammer-ons',
+    strings: [
+      { name: 'F2', freq: 87.31 },
+      { name: 'A2', freq: 110.0 },
+      { name: 'C3', freq: 130.81 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'C4', freq: 261.63 },
+      { name: 'E4', freq: 329.63 },
+    ],
+  },
+  {
+    id: 'guitar-daeacse',
+    label: 'Guitar DAEAC#E (Open Aadd9 Ambient) ★',
+    vibe: 'Warm, glassy ethereal fingerstyle tuning — gorgeous open 9th harmonics',
+    strings: [
+      { name: 'D2', freq: 73.42 },
+      { name: 'A2', freq: 110.0 },
+      { name: 'E3', freq: 164.81 },
+      { name: 'A3', freq: 220.0 },
+      { name: 'C#4', freq: 277.18 },
+      { name: 'E4', freq: 329.63 },
+    ],
+  },
+  {
+    id: 'guitar-orkney',
+    label: 'Guitar Orkney (CGDGAD) ★ Celestial',
+    vibe: 'Stacked 5ths & 2nds — almost any 2-finger grip rings like a cathedral harp',
+    strings: [
+      { name: 'C2', freq: 65.41 },
+      { name: 'G2', freq: 98.0 },
+      { name: 'D3', freq: 146.83 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'A3', freq: 220.0 },
+      { name: 'D4', freq: 293.66 },
+    ],
+  },
+  {
+    id: 'guitar-opend',
+    label: 'Guitar Open D (DADF#AD)',
+    vibe: 'Rich warm acoustic slide, folk & blues resonance',
+    strings: [
+      { name: 'D2', freq: 73.42 },
+      { name: 'A2', freq: 110.0 },
+      { name: 'D3', freq: 146.83 },
+      { name: 'F#3', freq: 185.0 },
+      { name: 'A3', freq: 220.0 },
+      { name: 'D4', freq: 293.66 },
+    ],
+  },
+  {
+    id: 'guitar-openg',
+    label: 'Guitar Open G (DGDGBD)',
+    vibe: 'Classic open folk, blues & rock resonance',
+    strings: [
+      { name: 'D2', freq: 73.42 },
+      { name: 'G2', freq: 98.0 },
+      { name: 'D3', freq: 146.83 },
+      { name: 'G3', freq: 196.0 },
+      { name: 'B3', freq: 246.94 },
       { name: 'D4', freq: 293.66 },
     ],
   },
@@ -461,6 +567,11 @@ export const TunerView: React.FC = () => {
                 );
               })}
             </div>
+            {preset.vibe && (
+              <div className="text-[11px] text-cyan-200/90 bg-cyan-500/10 border border-cyan-400/25 rounded-xl px-3 py-2">
+                <span className="font-semibold text-cyan-300">Tuning Guide:</span> {preset.vibe}
+              </div>
+            )}
           </div>
         </div>
 

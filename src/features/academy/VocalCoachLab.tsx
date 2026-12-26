@@ -45,10 +45,14 @@ export const VocalCoachLab: React.FC<{
 
   const warmups = useMemo(
     () => [
-      { id: 'wu-sustain', label: 'Breath Support Sustain', midis: [vocalRootMidi] },
-      { id: 'wu-5note', label: '5-Note Scale (1–2–3–4–5–4–3–2–1)', midis: [0, 2, 4, 5, 7, 5, 4, 2, 0].map(o => vocalRootMidi + o) },
-      { id: 'wu-arp', label: 'Major Triad Arpeggio (1–3–5–8–5–3–1)', midis: [0, 4, 7, 12, 7, 4, 0].map(o => vocalRootMidi + o) },
-      { id: 'wu-siren', label: 'Octave Siren Glide', midis: [vocalRootMidi, vocalRootMidi + 5, vocalRootMidi + 12, vocalRootMidi + 5, vocalRootMidi] },
+      { id: 'wu-sustain', label: '1. Breath Support Sustain (Root Lock)', midis: [vocalRootMidi] },
+      { id: 'wu-5note', label: '2. 5-Note Scale (1–2–3–4–5–4–3–2–1)', midis: [0, 2, 4, 5, 7, 5, 4, 2, 0].map(o => vocalRootMidi + o) },
+      { id: 'wu-lip', label: '3. Lip Trill Passaggio Bridge (1–3–5–6–5–3–1)', midis: [0, 4, 7, 9, 7, 4, 0].map(o => vocalRootMidi + o) },
+      { id: 'wu-arp', label: '4. Major Triad Arpeggio (1–3–5–8–5–3–1)', midis: [0, 4, 7, 12, 7, 4, 0].map(o => vocalRootMidi + o) },
+      { id: 'wu-siren', label: '5. Octave Siren Glide (Chest → Head Mix)', midis: [vocalRootMidi, vocalRootMidi + 5, vocalRootMidi + 12, vocalRootMidi + 5, vocalRootMidi] },
+      { id: 'wu-staccato', label: '6. Staccato Diaphragm Pulses (1–3–5–3–1)', midis: [0, 4, 7, 4, 0, 4, 7, 12].map(o => vocalRootMidi + o) },
+      { id: 'wu-pent', label: '7. Minor Pentatonic Riff & Agility Run', midis: [0, 3, 5, 7, 10, 12, 10, 7, 5, 3, 0].map(o => vocalRootMidi + o) },
+      { id: 'wu-jazz9', label: '8. Jazz 9th Interval Accuracy (1–3–5–7–9–7–5–3–1)', midis: [0, 4, 7, 11, 14, 11, 7, 4, 0].map(o => vocalRootMidi + o) },
     ],
     [vocalRootMidi]
   );

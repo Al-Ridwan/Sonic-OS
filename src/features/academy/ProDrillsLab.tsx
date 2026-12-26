@@ -110,25 +110,89 @@ export const ProDrillsLab: React.FC<{
     }
   };
 
-  // #9 DAILY 10-MINUTE AUTO-CURATED WORKOUT
+  // #9 DAILY 10-MINUTE AUTO-CURATED WORKOUT (scans all 6 pillars & persists today's checkmarks)
   const workoutSteps = useMemo(() => {
-    const ear = getPillarMastery(profile, 'ear');
-    const sight = getPillarMastery(profile, 'sight');
-    const weakestTab: 'ear' | 'sight' = ear.pct <= sight.pct ? 'ear' : 'sight';
+    const candidates: Array<{
+      id: 'ear' | 'sight' | 'rhythm' | 'vocal' | 'theory' | 'solo';
+      label: string;
+      pct: number;
+      attempts: number;
+    }> = (['ear', 'sight', 'rhythm', 'vocal', 'theory', 'solo'] as const).map(id => {
+      const m = getPillarMastery(profile, id);
+      const labels: Record<typeof id, string> = {
+        ear: 'Adaptive Ear',
+        sight: 'Sight-Reading',
+        rhythm: 'Rhythm Pocket',
+        vocal: 'Vocal Pitch',
+        theory: 'Music Theory',
+        solo: 'Guitar Soloing',
+      };
+      return { id, label: labels[id], pct: m.pct, attempts: m.attempts };
+    });
+    const practiced = candidates.filter(c => c.attempts > 0).sort((a, b) => a.pct - b.pct);
+    const weakest = practiced[0] ?? candidates[0];
+
     return [
-      { id: 'w1', title: 'Vocal / Finger Warm-Up', durationMin: 2, target: 'vocal' as const, desc: 'Breath pacer + 5-note range scale' },
+      {
+        id: 'w1',
+        title: profile.vocalRange
+          ? `Vocal Warm-Up (${profile.vocalRange.voiceType})`
+          : 'Vocal Range Calibration & Warm-Up',
+        durationMin: 2,
+        target: 'vocal' as const,
+        desc: profile.vocalRange
+          ? 'Guided breathing + 5-note scale auto-transposed to your voice'
+          : 'Find your comfortable voice type so every vocal drill fits you',
+      },
       {
         id: 'w2',
-        title: `Weak-Spot Focus (${weakestTab === 'ear' ? 'Adaptive Ear' : 'Sight-Reading'})`,
+        title: `Weak-Spot Focus: ${weakest.label}${weakest.attempts > 0 ? ` (${weakest.pct}%)` : ''}`,
         durationMin: 3,
-        target: weakestTab,
-        desc: 'Auto-picked from your lowest mastery pillar',
+        target: weakest.id,
+        desc:
+          weakest.attempts > 0
+            ? `Auto-picked from your lowest accuracy across all 6 skill pillars`
+            : 'Start building your adaptive mastery baseline',
       },
-      { id: 'w3', title: 'Rhythm Pocket Lock', durationMin: 2, target: 'rhythm' as const, desc: 'Tighten eighth-note & syncopation timing' },
-      { id: 'w4', title: 'Guitar Soloing or Wait-Mode Song', durationMin: 3, target: 'solo' as const, desc: 'Apply everything over a live backing groove' },
+      {
+        id: 'w3',
+        title: 'Rhythm Pocket Lock',
+        durationMin: 2,
+        target: 'rhythm' as const,
+        desc: 'Tighten eighth-note, skank & syncopation timing with mic/tap',
+      },
+      {
+        id: 'w4',
+        title: 'Guitar Soloing & Chord-Tone Phrasing',
+        durationMin: 3,
+        target: 'solo' as const,
+        desc: 'Apply chord-tone targeting & bends over a live backing groove',
+      },
     ];
   }, [profile]);
-  const [completedWorkoutIds, setCompletedWorkoutIds] = useState<string[]>([]);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [completedWorkoutIds, setCompletedWorkoutIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('sonic-os-daily-workout-v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as { date?: string; ids?: string[] };
+      return parsed.date === todayIso && Array.isArray(parsed.ids) ? parsed.ids : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'sonic-os-daily-workout-v1',
+        JSON.stringify({ date: todayIso, ids: completedWorkoutIds })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [todayIso, completedWorkoutIds]);
 
   // #10 60-SECOND FRETBOARD & KEYBOARD FLUENCY SPRINT
   const [sprintRunning, setSprintRunning] = useState(false);

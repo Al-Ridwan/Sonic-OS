@@ -48,6 +48,12 @@ export const KNOWLEDGE_BASE_CHAPTERS: KnowledgeChapter[] = [
         keyFormula: 'Half-step bend = +100¢ • Whole-step bend = +200¢ • Pitch before vibrato',
         drill: 'Use the String Bend Trainer in Guitar Solo Lab to lock 5 whole-step bends in a row within ±15 cents.',
       },
+      {
+        heading: '5. Angelic & Unconventional Alternate Tunings (Open C, FACGCE, Orkney)',
+        body: 'Standard EADGBE is built for versatility, but alternate tunings turn the guitar into an orchestral harp. Open C (CGCGCE) gives a massive low-C drone where 1-finger barres at frets 5 and 7 create soaring F and G chords. Angelic Cmaj9 (CGDGBE), FACGCE (Fmaj9), DAEAC#E (Open Aadd9), and Orkney (CGDGAD) let open strings ring continuously as shimmering drones behind simple 1–2 finger melodies.',
+        keyFormula: 'Open C: C–G–C–G–C–E • Angelic Cmaj9: C–G–D–G–B–E • FACGCE: F–A–C–G–C–E • Orkney: C–G–D–G–A–D',
+        drill: 'Select Guitar Open C (CGCGCE) in Tuner & Live Chord, tune all 6 strings, then slide 0-2-0-2-0-0 → 0-4-0-4-0-0 → 0-5-0-5-0-0 letting open C & G strings ring like a harp.',
+      },
     ],
   },
   {

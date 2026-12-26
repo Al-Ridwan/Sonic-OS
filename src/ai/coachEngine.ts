@@ -1,3 +1,9 @@
+import {
+  getPillarMastery,
+  getRankInfo,
+  loadAcademyProfile,
+  type AcademyPillar,
+} from '../academy/masteryEngine';
 import { LIVE_SONGWRITER_KEY } from '../studio/currentMidi';
 import { parseChordSymbol } from '../theory/chords';
 import { mod12, pitchClassToName, shouldUseFlatsForKey } from '../theory/notes';
@@ -48,6 +54,10 @@ export interface StudioTelemetrySummary {
   kalimbaMastered: number;
   pianoMastered: number;
   currentSongwriterBars: number;
+  academyRank?: string;
+  academyXp?: number;
+  vocalVoiceType?: string;
+  weakestPillar?: string;
   recommendedDrillBpm: number;
   headline: string;
   drills: { title: string; durationMin: number; focus: string; targetBpm: number }[];
@@ -79,12 +89,32 @@ export function analyzeStudioTelemetry(fallbackBpm = 100): StudioTelemetrySummar
   try {
     const raw = localStorage.getItem('sonic-os-practice-streak-v1');
     if (raw) {
-      const parsed = JSON.parse(raw) as { count?: number; streak?: number };
-      practiceStreakDays = parsed.count ?? parsed.streak ?? 0;
+      const parsed = JSON.parse(raw) as { currentDays?: number; count?: number; streak?: number };
+      practiceStreakDays = parsed.currentDays ?? parsed.count ?? parsed.streak ?? 0;
     }
   } catch {
     // ignore
   }
+
+  // Pull live Music Academy mastery so AI Coach & LLM know rank, vocal range, and weakest pillar
+  const academy = loadAcademyProfile();
+  const rank = getRankInfo(academy.xp);
+  const corePillars: { id: AcademyPillar; label: string }[] = [
+    { id: 'solo', label: 'Guitar Soloing' },
+    { id: 'vocal', label: 'Vocal Pitch' },
+    { id: 'ear', label: 'Ear Training' },
+    { id: 'rhythm', label: 'Rhythm Pocket' },
+    { id: 'sight', label: 'Sight-Reading' },
+    { id: 'theory', label: 'Music Theory' },
+  ];
+  const practicedPillars = corePillars
+    .map(p => ({ ...p, ...getPillarMastery(academy, p.id) }))
+    .filter(p => p.attempts > 0)
+    .sort((a, b) => a.pct - b.pct);
+  const weakestPillar = practicedPillars[0]
+    ? `${practicedPillars[0].label} (${practicedPillars[0].pct}%)`
+    : undefined;
+  const vocalVoiceType = academy.vocalRange?.voiceType;
 
   let kalimbaMastered = 0;
   try {
@@ -131,6 +161,10 @@ export function analyzeStudioTelemetry(fallbackBpm = 100): StudioTelemetrySummar
       kalimbaMastered,
       pianoMastered,
       currentSongwriterBars,
+      academyRank: `Lv.${rank.level} ${rank.title}`,
+      academyXp: academy.xp,
+      vocalVoiceType,
+      weakestPillar,
       recommendedDrillBpm: drillBpm,
       headline: 'No timing telemetry recorded yet — start with a 5-minute pocket warm-up.',
       drills: [
@@ -844,6 +878,9 @@ export async function askNeuralCoach(
   const systemPrompt = [
     'You are SONIC.OS Offline Music Coach and Songwriter. Be concise, practical, and musical.',
     `User telemetry: ${telemetry.headline} (avg BPM ${telemetry.averageBpm}, streak ${telemetry.practiceStreakDays}d).`,
+    telemetry.academyRank ? `Academy Rank: ${telemetry.academyRank} (${telemetry.academyXp ?? 0} XP).` : '',
+    telemetry.vocalVoiceType ? `Vocal Range: ${telemetry.vocalVoiceType}.` : '',
+    telemetry.weakestPillar ? `Weakest skill pillar: ${telemetry.weakestPillar}.` : '',
     activeChords.length > 0 ? `Current chords: ${activeChords.join(' - ')}.` : '',
   ]
     .filter(Boolean)
