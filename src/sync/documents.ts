@@ -19,6 +19,7 @@ export const SYNC_DOCUMENTS: SyncDocumentDef[] = [
   { key: 'sonic-os-live-progression-v1', type: 'studio_lab', localId: 'live_progression' },
   { key: 'sonic-os-live-drum-grid-v1', type: 'studio_lab', localId: 'live_drum_grid' },
   { key: 'sonic-os-live-songwriter-v1', type: 'studio_lab', localId: 'live_songwriter' },
+  { key: 'sonic-os-academy-v1', type: 'studio_lab', localId: 'academy' },
 ];
 
 export const SYNC_META_KEY = 'sonic-os-sync-meta-v1';

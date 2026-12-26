@@ -242,6 +242,7 @@ const AUX_STORAGE_KEYS = [
   'sonic-os-subtractive-v1',
   'sonic-os-midi-learn-v1',
   'sonic-os-beat-grid-v1',
+  'sonic-os-academy-v1',
 ] as const;
 
 export const STREAK_STORAGE_KEY = 'sonic-os-practice-streak-v1';

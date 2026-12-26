@@ -70,6 +70,7 @@ export type AppTab =
   | 'telemetry'
   | 'ailabs'
   | 'aicoach'
+  | 'academy'
   | 'drummachine'
   | 'profile'
   | 'synthfx'
@@ -213,6 +214,7 @@ const VALID_TABS = new Set<AppTab>([
   'telemetry',
   'ailabs',
   'aicoach',
+  'academy',
   'drummachine',
   'profile',
   'synthfx',

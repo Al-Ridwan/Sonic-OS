@@ -38,6 +38,7 @@ const TAB_COMMANDS: { tab: AppTab; label: string }[] = [
   { tab: 'telemetry', label: 'Groove Extractor, Reactive Jam & Practice Telemetry' },
   { tab: 'ailabs', label: 'Harmonic Waterfall, RT60, Posture Cam & Modular AI Pack Hub' },
   { tab: 'aicoach', label: 'Offline AI Practice Coach, Songwriter & Lyric Composer' },
+  { tab: 'academy', label: 'Music Academy (Wait-Mode Songs, Sight-Reading, Rhythm, Vocal Pitch, Ear & Theory)' },
   { tab: 'drummachine', label: 'Drum Machine, MPC Beat Pads & Acoustic Drum Kit' },
   { tab: 'profile', label: 'Profile, Sign-in & Cloud Sync' },
   { tab: 'synthfx', label: 'Subtractive Synth & Studio FX Rack' },

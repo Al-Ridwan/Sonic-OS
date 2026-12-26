@@ -124,6 +124,9 @@ const AiLabsView = lazy(() =>
 const AiCoachView = lazy(() =>
   import('./features/aicoach/AiCoachView').then(m => ({ default: m.AiCoachView }))
 );
+const AcademyView = lazy(() =>
+  import('./features/academy/AcademyView').then(m => ({ default: m.AcademyView }))
+);
 const DrumMachineView = lazy(() =>
   import('./features/drummachine/DrumMachineView').then(m => ({ default: m.DrumMachineView }))
 );
@@ -197,6 +200,7 @@ const NAV_GROUPS: NavGroup[] = [
     shortTitle: 'Practice',
     icon: Timer,
     items: [
+      { id: 'academy', label: 'Music Academy (6 Labs)', short: 'Academy', icon: GraduationCap },
       { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
       { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
       { id: 'metronome', label: 'Metronome Lab', short: 'Metro', icon: Timer },
@@ -296,6 +300,8 @@ const renderModuleView = (tab: AppTab) => {
       return <AiLabsView />;
     case 'aicoach':
       return <AiCoachView />;
+    case 'academy':
+      return <AcademyView />;
     case 'drummachine':
       return <DrumMachineView />;
     case 'profile':
@@ -478,7 +484,7 @@ const AppShell: React.FC = () => {
               SONIC<span className="neon-violet">.OS</span>
             </div>
             <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              33 Pro Studio Tools
+              34 Pro Studio Tools
             </div>
           </button>
           <div className="flex flex-col items-end gap-1">
