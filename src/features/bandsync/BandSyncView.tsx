@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Wifi, Radio, Send, Usb, Copy, Check } from 'lucide-react';
+import { requestConfirm, showToast } from '../../components/studioDialogBus';
 import { useStudio } from '../../context/AppContext';
 import { useSyncRefresh } from '../../sync/refresh';
 
@@ -195,7 +196,7 @@ export const BandSyncView: React.FC = () => {
     setHwMsg(`Sent MIDI Program Change #${prog} to ${out.name || 'device'}.`);
   };
 
-  const sendRawSysex = (hex: string) => {
+  const sendRawSysex = async (hex: string) => {
     const out = midiAccessRef.current?.outputs.get(selectedOutId);
     if (!out) {
       setHwMsg('Select a connected MIDI hardware output first.');
@@ -216,15 +217,17 @@ export const BandSyncView: React.FC = () => {
       setHwMsg('All SysEx data bytes between F0 and F7 must be 7-bit (00–7F).');
       return;
     }
-    if (
-      !window.confirm(
-        `Send ${bytes.length}-byte raw SysEx message to "${out.name || 'MIDI device'}"? Raw SysEx can modify or reset hardware patches.`
-      )
-    ) {
-      return;
-    }
+    const ok = await requestConfirm({
+      title: 'Send Raw MIDI SysEx?',
+      message: `Transmit ${bytes.length}-byte raw SysEx message to "${out.name || 'MIDI device'}"? Raw SysEx can modify or reset hardware patches.`,
+      confirmLabel: 'Send SysEx',
+      tone: 'danger',
+    });
+    if (!ok) return;
     out.send(bytes);
-    setHwMsg(`Sent ${bytes.length}-byte SysEx message to ${out.name || 'device'}.`);
+    const msg = `Sent ${bytes.length}-byte SysEx message to ${out.name || 'device'}.`;
+    setHwMsg(msg);
+    showToast(msg, 'success');
   };
 
   const saveHardwarePatch = () => {
@@ -434,8 +437,8 @@ export const BandSyncView: React.FC = () => {
             className="rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 font-mono text-xs text-fuchsia-200"
           />
           <button
-            onClick={() => sendRawSysex(sysexHex)}
-            className="rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 text-xs text-fuchsia-200 font-semibold cursor-pointer"
+            onClick={() => void sendRawSysex(sysexHex)}
+            className="touch-target rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 text-xs text-fuchsia-200 font-semibold cursor-pointer"
           >
             Send Raw SysEx
           </button>

@@ -63,6 +63,19 @@ html[data-theme="oled"] {
   button:not(:disabled):active {
     transform: scale(0.975);
   }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  a:focus-visible {
+    outline: 2px solid rgba(var(--sonic-accent-rgb), 0.85);
+    outline-offset: 2px;
+  }
+
+  /* Lift low-contrast micro-labels on dark glass panels for stage readability */
+  .text-slate-500 {
+    color: rgb(148 163 184 / 0.88);
+  }
 }
 
 /* GPU-friendly fixed background layer (adapts to active studio theme) */
@@ -228,7 +241,7 @@ input[type="range"]::-moz-range-thumb {
   cursor: pointer;
 }
 
-/* Smooth Module Panel Entrance */
+/* Smooth Module Panel & Drawer Entrances */
 @keyframes panelIn {
   0% {
     opacity: 0;
@@ -240,8 +253,42 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
+@keyframes drawerUp {
+  0% {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .panel-enter {
-  animation: panelIn 0.18s ease-out;
+  animation: panelIn 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer-enter {
+  animation: drawerUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Comfortable 44px touch target helper on coarse pointers (iOS / Android) */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @keyframes beatPulse {

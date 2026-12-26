@@ -32,12 +32,18 @@ import {
   Disc3,
   UserRound,
   AudioWaveform,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Clock,
 } from 'lucide-react';
 import { SOUND_VOICE_OPTIONS, type SoundVoice } from './audio/synth';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingMetronome } from './components/FloatingMetronome';
 import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 import { ReactiveStudioBackdrop } from './components/ReactiveStudioBackdrop';
+import { StudioDialogHost } from './components/StudioDialogHost';
+import { requestConfirm, showToast } from './components/studioDialogBus';
 import { StudioTransportBar } from './components/StudioTransportBar';
 import { SyncConflictPrompt } from './components/SyncConflictPrompt';
 import { BeatGridOverlay } from './components/BeatGridOverlay';
@@ -358,7 +364,54 @@ const AppShell: React.FC = () => {
   const [mobileGroupId, setMobileGroupId] = useState<string | null>(null);
   const [splitTab, setSplitTab] = useState<AppTab | null>(null);
   const [visitedPersistent, setVisitedPersistent] = useState<Set<AppTab>>(() => new Set());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sonic-os-sidebar-collapsed-v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [recentTabs, setRecentTabs] = useState<AppTab[]>(() => {
+    try {
+      const raw = localStorage.getItem('sonic-os-recent-tabs-v1');
+      const parsed = raw ? (JSON.parse(raw) as AppTab[]) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  });
+  const drawerTouchStartY = useRef<number | null>(null);
   const waitingSwRef = useRef<ServiceWorker | null>(null);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('sonic-os-sidebar-collapsed-v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const toggleNavGroup = (groupId: string) => {
+    setCollapsedGroups(prev => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  useEffect(() => {
+    if (activeTab === 'home') return;
+    setRecentTabs(prev => {
+      const next = [activeTab, ...prev.filter(t => t !== activeTab)].slice(0, 4);
+      try {
+        localStorage.setItem('sonic-os-recent-tabs-v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, [activeTab]);
 
   const toggleSplitView = () => {
     setSplitTab(prev => (prev ? null : activeTab === 'chords' ? 'scales' : 'chords'));
@@ -376,19 +429,27 @@ const AppShell: React.FC = () => {
     // Strip ?share=... immediately so reloading never loops
     const cleanHash = window.location.hash.split('?')[0] || '#/home';
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${cleanHash}`);
-    const ok = window.confirm('Restore the shared studio snapshot from this link?');
-    if (!ok) return;
-    const payload = decodeSharePayload<{ snapshot?: StudioSnapshot }>(raw);
-    const validSnap = validateSharedSnapshot(payload?.snapshot);
-    if (!validSnap) return;
-    try {
-      const existing = loadSnapshots().filter(s => s.id !== validSnap.id);
-      localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([validSnap, ...existing]));
-    } catch {
-      // ignore quota overflow
-    }
-    recallSnapshot(validSnap.id);
-    window.location.reload();
+    void requestConfirm({
+      title: 'Restore Shared Studio Snapshot?',
+      message: 'This link contains shared synth, mixer, and beat settings. Your private songbook will not be overwritten.',
+      confirmLabel: 'Restore Snapshot',
+    }).then(ok => {
+      if (!ok) return;
+      const payload = decodeSharePayload<{ snapshot?: StudioSnapshot }>(raw);
+      const validSnap = validateSharedSnapshot(payload?.snapshot);
+      if (!validSnap) {
+        showToast('Shared snapshot link was invalid or too large.', 'danger');
+        return;
+      }
+      try {
+        const existing = loadSnapshots().filter(s => s.id !== validSnap.id);
+        localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([validSnap, ...existing]));
+      } catch {
+        // ignore quota overflow
+      }
+      recallSnapshot(validSnap.id);
+      window.location.reload();
+    });
   }, []);
 
   // Global Hands-Free Stage Hotkeys (Alt+M Metronome, Alt+D Drone, Alt+S Split Workbench)
@@ -478,145 +539,222 @@ const AppShell: React.FC = () => {
       {/* Live 60fps Beat-Reactive Aurora & Perspective Synth Grid Backdrop */}
       <ReactiveStudioBackdrop />
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md p-4 gap-3 sticky top-0 h-screen">
-        <div className="flex items-center justify-between px-1">
+      {/* Desktop Sidebar (Collapsible full 256px or compact 72px icon rail) */}
+      <aside
+        className={`hidden md:flex shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md gap-3 sticky top-0 h-screen transition-all duration-200 ${
+          sidebarCollapsed ? 'md:w-[74px] p-2.5 items-center' : 'md:w-64 p-4'
+        }`}
+      >
+        <div className={`flex items-center w-full ${sidebarCollapsed ? 'flex-col gap-2' : 'justify-between px-1'}`}>
           <button
             type="button"
             onClick={() => setActiveTab('home')}
             className="text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-lg"
             title="Go to Studio Cockpit Dashboard"
           >
-            <div className="text-lg font-black tracking-widest neon-cyan group-hover:opacity-85 transition">
-              SONIC<span className="neon-violet">.OS</span>
-            </div>
-            <div className="text-[10px] uppercase tracking-widest text-slate-400">
-              34 Pro Studio Tools
-            </div>
+            {sidebarCollapsed ? (
+              <div className="text-sm font-black tracking-tight neon-cyan group-hover:opacity-85 transition">
+                S<span className="neon-violet">.OS</span>
+              </div>
+            ) : (
+              <>
+                <div className="text-lg font-black tracking-widest neon-cyan group-hover:opacity-85 transition">
+                  SONIC<span className="neon-violet">.OS</span>
+                </div>
+                <div className="text-[10px] uppercase tracking-widest text-slate-400">
+                  34 Pro Studio Tools
+                </div>
+              </>
+            )}
           </button>
-          <div className="flex flex-col items-end gap-1">
-            <span className="text-[10px] px-2 py-0.5 rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300 font-mono">
-              OFFLINE
-            </span>
-            <span
-              className="text-[10px] px-2 py-0.5 rounded-full border border-amber-400/35 bg-amber-500/10 text-amber-300 font-mono flex items-center gap-1"
-              title={`Daily Practice Streak (${practiceStreak.totalSessions} total sessions)`}
+
+          <div className="flex items-center gap-1.5">
+            {!sidebarCollapsed && (
+              <span
+                className="text-[10px] px-2 py-0.5 rounded-full border border-amber-400/35 bg-amber-500/10 text-amber-300 font-mono flex items-center gap-1"
+                title={`Daily Practice Streak (${practiceStreak.totalSessions} total sessions)`}
+              >
+                <Flame className="w-2.5 h-2.5" />
+                {practiceStreak.currentDays}d
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar for Wide Instruments'}
+              aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              className="p-1.5 rounded-lg border border-slate-700/80 bg-black/40 text-slate-300 hover:text-cyan-300 hover:border-cyan-400/50 transition cursor-pointer"
             >
-              <Flame className="w-2.5 h-2.5" />
-              {practiceStreak.currentDays}d streak
-            </span>
+              {sidebarCollapsed ? <PanelLeftOpen className="w-3.5 h-3.5" /> : <PanelLeftClose className="w-3.5 h-3.5" />}
+            </button>
           </div>
         </div>
 
         {/* Synced Instrument Mode & Global Sound Voice */}
-        <div className="glass-subtle rounded-xl p-2 space-y-2">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 px-1">
-            <span>View Mode</span>
-            <button
-              onClick={openCommandPalette}
-              className="font-mono text-cyan-400 hover:text-cyan-200 cursor-pointer"
-            >
-              Ctrl+K
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              onClick={() => setInstrument('guitar')}
-              className={`py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
-                instrument === 'guitar' ? 'pill-active' : 'border-slate-700/80 text-slate-400'
-              }`}
-            >
-              Guitar
-            </button>
-            <button
-              onClick={() => setInstrument('piano')}
-              className={`py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
-                instrument === 'piano' ? 'pill-active' : 'border-slate-700/80 text-slate-400'
-              }`}
-            >
-              Piano
-            </button>
-          </div>
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1 px-1">
-              Playback Sound ({SOUND_VOICE_OPTIONS.length})
+        {!sidebarCollapsed && (
+          <div className="glass-subtle rounded-xl p-2 space-y-2 w-full">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 px-1">
+              <span>View Mode</span>
+              <button
+                onClick={openCommandPalette}
+                className="font-mono text-cyan-400 hover:text-cyan-200 cursor-pointer"
+              >
+                Ctrl+K
+              </button>
             </div>
-            <select
-              value={soundVoice}
-              onChange={e => setSoundVoice(e.target.value as SoundVoice)}
-              className="w-full bg-[#060912] border border-cyan-500/30 rounded-lg px-2 py-1.5 text-xs text-cyan-200 outline-none"
-            >
-              {SOUND_VOICE_OPTIONS.map(v => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            onClick={toggleSplitView}
-            className={`w-full py-1.5 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer transition ${
-              splitTab
-                ? 'pill-active'
-                : 'border-slate-700/80 text-slate-300 hover:border-cyan-500/40'
-            }`}
-            title="Pin two studio modules side-by-side (Alt+S)"
-          >
-            <Columns2 className="w-3.5 h-3.5" />
-            {splitTab ? 'Close Split View' : 'Split Workbench (Alt+S)'}
-          </button>
-        </div>
-
-        {/* Grouped Navigation (4 Studio Sections) */}
-        <nav className="flex-1 overflow-y-auto space-y-3 pr-1">
-          {NAV_GROUPS.map(group => (
-            <div key={group.id} className="space-y-1">
-              <div className="px-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                {group.title}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                onClick={() => setInstrument('guitar')}
+                className={`py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                  instrument === 'guitar' ? 'pill-active' : 'border-slate-700/80 text-slate-300'
+                }`}
+              >
+                Guitar
+              </button>
+              <button
+                onClick={() => setInstrument('piano')}
+                className={`py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                  instrument === 'piano' ? 'pill-active' : 'border-slate-700/80 text-slate-300'
+                }`}
+              >
+                Piano
+              </button>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1 px-1">
+                Playback Sound ({SOUND_VOICE_OPTIONS.length})
               </div>
-              {group.items.map((item, idx) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                const showSection = Boolean(item.section && item.section !== group.items[idx - 1]?.section);
+              <select
+                value={soundVoice}
+                onChange={e => setSoundVoice(e.target.value as SoundVoice)}
+                className="w-full bg-[#060912] border border-cyan-500/30 rounded-lg px-2 py-1.5 text-xs text-cyan-200 outline-none"
+              >
+                {SOUND_VOICE_OPTIONS.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              onClick={toggleSplitView}
+              className={`w-full py-1.5 px-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                splitTab
+                  ? 'pill-active'
+                  : 'border-slate-700/80 text-slate-300 hover:border-cyan-500/40'
+              }`}
+              title="Pin two studio modules side-by-side (Alt+S)"
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              {splitTab ? 'Close Split View' : 'Split Workbench (Alt+S)'}
+            </button>
+          </div>
+        )}
+
+        {/* Recent Tools Quick Strip */}
+        {!sidebarCollapsed && recentTabs.length > 0 && (
+          <div className="w-full space-y-1">
+            <div className="px-2 text-[10px] font-bold uppercase tracking-widest text-slate-400 flex items-center gap-1">
+              <Clock className="w-2.5 h-2.5 text-cyan-400" />
+              Recent
+            </div>
+            <div className="flex flex-wrap gap-1 px-1">
+              {recentTabs.map(tabId => {
+                const navItem = ALL_NAV_ITEMS.find(i => i.id === tabId);
+                if (!navItem) return null;
                 return (
-                  <React.Fragment key={item.id}>
-                    {showSection ? (
-                      <div className="px-2 pt-2 text-[10px] font-bold uppercase tracking-widest text-cyan-400/80">
-                        {item.section}
-                      </div>
-                    ) : null}
-                    <button
-                      onClick={() => setActiveTab(item.id)}
-                      className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl border border-transparent text-xs font-medium transition cursor-pointer ${
-                        active
-                          ? 'nav-active'
-                          : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </span>
-                      {item.id === 'metronome' && metroRunning && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      )}
-                      {item.id === 'practice' && droneOn && (
-                        <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse" />
-                      )}
-                      {item.id === 'midi' && midiConnected && (
-                        <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-                      )}
-                    </button>
-                  </React.Fragment>
+                  <button
+                    key={tabId}
+                    onClick={() => setActiveTab(tabId)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                      activeTab === tabId
+                        ? 'pill-active'
+                        : 'border-slate-800 bg-black/40 text-slate-300 hover:border-cyan-400/50 hover:text-white'
+                    }`}
+                  >
+                    {navItem.short}
+                  </button>
                 );
               })}
             </div>
-          ))}
+          </div>
+        )}
+
+        {/* Collapsible Grouped Navigation (5 Studio Sections) */}
+        <nav className="flex-1 w-full overflow-y-auto space-y-2.5 pr-0.5">
+          {NAV_GROUPS.map(group => {
+            const isGroupOpen =
+              sidebarCollapsed || group.id === activeGroupId || !collapsedGroups[group.id];
+            return (
+              <div key={group.id} className="space-y-1">
+                {!sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => toggleNavGroup(group.id)}
+                    className="w-full flex items-center justify-between px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-widest text-slate-400 hover:text-cyan-300 transition cursor-pointer"
+                  >
+                    <span>{group.title}</span>
+                    <ChevronDown
+                      className={`w-3 h-3 transition-transform duration-150 ${
+                        isGroupOpen ? 'rotate-0' : '-rotate-90'
+                      }`}
+                    />
+                  </button>
+                )}
+                {isGroupOpen &&
+                  group.items.map((item, idx) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    const showSection =
+                      !sidebarCollapsed &&
+                      Boolean(item.section && item.section !== group.items[idx - 1]?.section);
+                    return (
+                      <React.Fragment key={item.id}>
+                        {showSection ? (
+                          <div className="px-2 pt-2 text-[10px] font-bold uppercase tracking-widest text-cyan-400/85">
+                            {item.section}
+                          </div>
+                        ) : null}
+                        <button
+                          onClick={() => setActiveTab(item.id)}
+                          title={item.label}
+                          className={`w-full flex items-center rounded-xl border border-transparent text-xs font-medium transition cursor-pointer ${
+                            sidebarCollapsed
+                              ? 'justify-center p-2.5'
+                              : 'justify-between px-3 py-1.5'
+                          } ${
+                            active
+                              ? 'nav-active'
+                              : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                          </span>
+                          {!sidebarCollapsed && item.id === 'metronome' && metroRunning && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                          )}
+                          {!sidebarCollapsed && item.id === 'practice' && droneOn && (
+                            <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse" />
+                          )}
+                          {!sidebarCollapsed && item.id === 'midi' && midiConnected && (
+                            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                          )}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+              </div>
+            );
+          })}
         </nav>
 
-        <div className="text-[10px] text-slate-400 px-1 pt-2 border-t border-slate-800/80">
-          Offline-First PWA &bull; Optional Cloud Sync
-        </div>
+        {!sidebarCollapsed && (
+          <div className="text-[10px] text-slate-400 px-1 pt-2 border-t border-slate-800/80 w-full">
+            Offline-First PWA &bull; Optional Cloud Sync
+          </div>
+        )}
       </aside>
 
       {/* Mobile Top Header (with iOS Dynamic Island safe-area clearance + Command Search + Sound Voice) */}
@@ -776,6 +914,7 @@ const AppShell: React.FC = () => {
       </main>
 
       {/* Global Overlays */}
+      <StudioDialogHost />
       <FloatingMetronome />
       <CommandPalette />
       <SyncConflictPrompt />
@@ -790,23 +929,37 @@ const AppShell: React.FC = () => {
         Beat Grid
       </button>
 
-      {/* Mobile Floating Group Picker Drawer (sits strictly above bottom dock & overlays) */}
+      {/* Mobile Floating Group Picker Drawer (swipe down to dismiss, sits strictly above bottom dock) */}
       {openMobileGroup && (
         <div
           className="md:hidden fixed inset-0 z-[75] bg-black/65 backdrop-blur-[2px] flex items-end"
           onClick={() => setMobileGroupId(null)}
         >
           <div
-            className="w-full bg-[#090f1e] border-t border-cyan-500/40 rounded-t-2xl p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 shadow-2xl"
+            className="drawer-enter w-full bg-[#090f1e] border-t border-cyan-500/40 rounded-t-2xl p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 shadow-2xl"
             onClick={e => e.stopPropagation()}
+            onTouchStart={e => {
+              drawerTouchStartY.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={e => {
+              const startY = drawerTouchStartY.current;
+              const endY = e.changedTouches[0]?.clientY ?? null;
+              drawerTouchStartY.current = null;
+              if (startY !== null && endY !== null && endY - startY > 60) {
+                setMobileGroupId(null);
+              }
+            }}
           >
+            {/* Swipe Handle */}
+            <div className="w-10 h-1 rounded-full bg-slate-600/80 mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-cyan-300">
                 {openMobileGroup.title}
               </span>
               <button
                 onClick={() => setMobileGroupId(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                aria-label="Close drawer"
+                className="touch-target p-2 rounded-lg text-slate-300 hover:text-white flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -819,7 +972,7 @@ const AppShell: React.FC = () => {
                 return (
                   <React.Fragment key={item.id}>
                     {showSection ? (
-                      <div className="col-span-2 pt-1 text-[10px] font-bold uppercase tracking-widest text-cyan-400/80">
+                      <div className="col-span-2 pt-1 text-[10px] font-bold uppercase tracking-widest text-cyan-400/85">
                         {item.section}
                       </div>
                     ) : null}
@@ -828,7 +981,7 @@ const AppShell: React.FC = () => {
                         setActiveTab(item.id);
                         setMobileGroupId(null);
                       }}
-                      className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left ${
+                      className={`touch-target flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold text-left ${
                         active
                           ? 'nav-active'
                           : 'border-slate-800 bg-slate-900/70 text-slate-200'
@@ -855,8 +1008,8 @@ const AppShell: React.FC = () => {
             <button
               key={group.id}
               onClick={() => setMobileGroupId(isDrawerOpen ? null : group.id)}
-              className={`py-1.5 rounded-xl border border-transparent flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                isGroupActive || isDrawerOpen ? 'nav-active' : 'text-slate-400'
+              className={`min-h-[44px] py-1.5 rounded-xl border border-transparent flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold ${
+                isGroupActive || isDrawerOpen ? 'nav-active' : 'text-slate-300'
               }`}
             >
               <Icon className="w-4 h-4" />

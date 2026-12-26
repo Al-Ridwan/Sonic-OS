@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, CloudOff, LogIn, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { requestConfirm, showToast } from '../../components/studioDialogBus';
 import { Button, Notice, Panel } from '../../components/ui';
 import { isCloudConfigured } from '../../sync/client';
 import {
@@ -51,41 +52,48 @@ export const ProfileView: React.FC = () => {
     }
   };
 
-  const handleSignOut = (clearLocalData: boolean) => {
-    if (
-      clearLocalData &&
-      !window.confirm(
-        'Sign out and wipe all locally cached songs, snapshots, and Academy progress from this browser? Your cloud backup stays safe.'
-      )
-    ) {
-      return;
+  const handleSignOut = async (clearLocalData: boolean) => {
+    if (clearLocalData) {
+      const ok = await requestConfirm({
+        title: 'Sign Out & Wipe Local Data?',
+        message:
+          'This removes all locally cached songs, snapshots, and Academy progress from this browser. Your cloud backup stays safe.',
+        confirmLabel: 'Sign Out & Wipe',
+        tone: 'danger',
+      });
+      if (!ok) return;
     }
     setBusy(true);
     setMessage(null);
     void signOutCloud({ clearLocalData })
       .then(() => {
-        setMessage(
-          clearLocalData
-            ? 'Signed out and wiped all local studio data from this browser.'
-            : 'Signed out. Local studio cache remains on this device for offline use.'
-        );
+        const msg = clearLocalData
+          ? 'Signed out and wiped all local studio data from this browser.'
+          : 'Signed out. Local studio cache remains on this device for offline use.';
+        setMessage(msg);
+        showToast(msg, 'success');
       })
       .catch(err => setMessage(err instanceof Error ? err.message : 'Sign-out failed'))
       .finally(() => setBusy(false));
   };
 
-  const handleDeleteCloudData = () => {
-    if (
-      !window.confirm(
-        'Permanently delete all your synced projects and settings from Supabase cloud? Local files on this device will not be deleted.'
-      )
-    ) {
-      return;
-    }
+  const handleDeleteCloudData = async () => {
+    const ok = await requestConfirm({
+      title: 'Delete All Cloud Data?',
+      message:
+        'Permanently delete all your synced projects and settings from Supabase cloud? Local files on this device will not be deleted.',
+      confirmLabel: 'Delete Cloud Data',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setBusy(true);
     setMessage(null);
     void deleteCloudData()
-      .then(() => setMessage('All synced cloud projects and settings have been deleted.'))
+      .then(() => {
+        const msg = 'All synced cloud projects and settings have been deleted.';
+        setMessage(msg);
+        showToast(msg, 'warning');
+      })
       .catch(err => setMessage(err instanceof Error ? err.message : 'Could not delete cloud data.'))
       .finally(() => setBusy(false));
   };
@@ -126,20 +134,20 @@ export const ProfileView: React.FC = () => {
             <Button variant="neon" disabled={busy || !status.online} onClick={() => void syncNow()}>
               Sync now
             </Button>
-            <Button disabled={busy} onClick={() => handleSignOut(false)}>
+            <Button disabled={busy} onClick={() => void handleSignOut(false)}>
               Sign out (keep offline cache)
             </Button>
             <Button
               disabled={busy}
               className="border-amber-400/40 text-amber-200 hover:bg-amber-500/15"
-              onClick={() => handleSignOut(true)}
+              onClick={() => void handleSignOut(true)}
             >
               Sign out &amp; wipe local data
             </Button>
             <Button
               disabled={busy || !status.online}
               className="border-rose-500/40 text-rose-200 hover:bg-rose-500/15 flex items-center gap-1.5"
-              onClick={handleDeleteCloudData}
+              onClick={() => void handleDeleteCloudData()}
             >
               <Trash2 className="w-3.5 h-3.5" />
               Delete cloud data
