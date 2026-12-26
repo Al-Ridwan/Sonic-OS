@@ -292,8 +292,149 @@ export const StudioDashboardView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* HERO COCKPIT BANNER */}
-      <div className="glass-hero rounded-3xl p-6 md:p-8 relative overflow-hidden">
+      {/* HERO COCKPIT BANNER — Structurally adapts per visual skin */}
+      <div
+        className={`glass-hero rounded-3xl p-5 md:p-7 relative overflow-hidden ${
+          activeTheme === 'abbey' ? 'abbey-console-frame' : ''
+        }`}
+      >
+        {/* SKIN-SPECIFIC TOP HARDWARE CHROME */}
+        {activeTheme === 'logic' && (
+          <div className="relative z-10 flex items-center justify-between gap-3 pb-4 mb-5 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-[#ff5f57] border border-black/30" />
+              <span className="w-3 h-3 rounded-full bg-[#febc2e] border border-black/30" />
+              <span className="w-3 h-3 rounded-full bg-[#28c840] border border-black/30" />
+              <span className="ml-2 text-[11px] font-medium text-slate-400 hidden sm:inline">
+                SONIC.OS Pro — Project Studio
+              </span>
+            </div>
+            <div className="flex items-center gap-3 px-4 py-1 rounded-lg bg-[#0a0c10] border border-white/10 font-mono text-[11px]">
+              <span className="text-sky-400 font-bold">{bpm}.0 BPM</span>
+              <span className="text-slate-600">|</span>
+              <span className="text-amber-400">{instrument.toUpperCase()}</span>
+              <span className="text-slate-600">|</span>
+              <span className="text-slate-200">LV.{rank.level}</span>
+            </div>
+            <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              CORE AUDIO 48kHz
+            </div>
+          </div>
+        )}
+
+        {activeTheme === 'te' && (
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-4 pb-5 mb-5 border-b-2 border-black/15 items-center">
+            {/* Perforated Speaker Grille + Model Stamp */}
+            <div className="md:col-span-3 flex items-center gap-3">
+              <div
+                className="w-12 h-12 rounded-full border-2 border-black/25 shrink-0"
+                style={{
+                  backgroundImage: 'radial-gradient(#18181b 1.4px, transparent 1.4px)',
+                  backgroundSize: '5px 5px',
+                }}
+                aria-hidden="true"
+              />
+              <div>
+                <div className="text-xs font-black tracking-widest text-[#141416]">SONIC // OP-OS</div>
+                <div className="text-[10px] font-mono text-[#52525b]">FIELD UNIT 34-MOD</div>
+              </div>
+            </div>
+
+            {/* Embedded Pitch-Black OLED Hardware Screen */}
+            <div className="te-oled md:col-span-6 rounded-md bg-[#0b0b0d] border-2 border-[#27272a] px-4 py-2.5 flex items-center justify-between gap-3 shadow-inner">
+              <div className="space-y-0.5">
+                <div className="text-[9px] font-mono text-[#ff5500] tracking-widest">
+                  SEQ ACTIVE &bull; {bpm} BPM
+                </div>
+                <div className="text-sm font-black font-mono text-white">
+                  LV.{rank.level} {rank.title.toUpperCase()}
+                </div>
+                <div className="text-[10px] font-mono text-slate-400">
+                  {academy.xp} XP &bull; {completedLessons}/{totalLessons} LESSONS &bull; {practiceStreak.currentDays}D STREAK
+                </div>
+              </div>
+              <div className="flex items-end gap-1 h-8" aria-hidden="true">
+                {[40, 85, 55, 100, 70, 45, 90, 60].map((h, i) => (
+                  <span
+                    key={i}
+                    className="eq-bar w-1.5"
+                    style={{
+                      height: `${h}%`,
+                      animationDelay: `${i * 95}ms`,
+                      background: i % 3 === 0 ? '#ff5500' : '#ffffff',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* 4 Iconic Color-Coded Rotary Encoder Knobs */}
+            <div className="md:col-span-3 flex items-center justify-start md:justify-end gap-2.5" aria-hidden="true">
+              {[
+                { color: '#3b82f6', label: 'TONE' },
+                { color: '#d4a359', label: 'BPM' },
+                { color: '#e5e5e5', label: 'MIX' },
+                { color: '#ff5500', label: 'DRIVE' },
+              ].map(knob => (
+                <div key={knob.label} className="flex flex-col items-center gap-1">
+                  <div
+                    className="w-8 h-8 rounded-full border-2 border-black/30 flex items-start justify-center pt-1 shadow-sm"
+                    style={{ backgroundColor: knob.color }}
+                  >
+                    <span className="w-1 h-2.5 rounded-full bg-black/70" />
+                  </div>
+                  <span className="text-[8px] font-mono font-bold text-[#3f3f46]">{knob.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeTheme === 'abbey' && (
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 pb-5 mb-5 border-b border-amber-400/25">
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-[0.25em] text-amber-300/80">
+                Abbey Road &bull; Studio Two Mastering Desk
+              </div>
+              <div className="sonic-display text-xl md:text-2xl font-bold text-amber-100 mt-0.5">
+                SONIC.OS Analog Console
+              </div>
+            </div>
+
+            {/* Dual Stereo Illuminated Analog Needle VU Meters (L + R) */}
+            <div className="flex items-center gap-2.5" aria-hidden="true">
+              {['CH L • MASTER', 'CH R • MASTER'].map((ch, idx) => (
+                <div
+                  key={ch}
+                  className="w-32 sm:w-36 h-16 rounded-xl bg-gradient-to-b from-[#332211] to-[#170f07] border border-amber-400/50 px-2 pt-1 pb-0.5 flex flex-col items-center justify-between shadow-inner"
+                >
+                  <svg viewBox="0 0 100 44" className="w-full h-11 overflow-visible">
+                    <path d="M 10 38 A 40 40 0 0 1 70 10" fill="none" stroke="#f0b94b" strokeWidth="2.5" strokeLinecap="round" />
+                    <path d="M 70 10 A 40 40 0 0 1 90 38" fill="none" stroke="#e05a2b" strokeWidth="3" strokeLinecap="round" />
+                    <text x="12" y="25" fill="#d4a03a" fontSize="7" fontFamily="monospace">-20</text>
+                    <text x="45" y="13" fill="#f0b94b" fontSize="7" fontFamily="monospace">0</text>
+                    <text x="78" y="24" fill="#e05a2b" fontSize="7" fontFamily="monospace">+3</text>
+                    <line
+                      x1="50"
+                      y1="40"
+                      x2="50"
+                      y2="10"
+                      stroke="#fef3c7"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      className="vu-needle"
+                      style={{ animationDelay: idx === 1 ? '320ms' : '0ms' }}
+                    />
+                    <circle cx="50" cy="40" r="3.5" fill="#f0b94b" />
+                  </svg>
+                  <span className="text-[8px] font-mono tracking-widest text-amber-300/85 -mt-1">{ch}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
@@ -738,42 +879,69 @@ export const StudioDashboardView: React.FC = () => {
         </Panel>
       </div>
 
-      {/* FLAGSHIP STUDIO BENTO GRID */}
+      {/* FLAGSHIP STUDIO BENTO GRID (Adapts layout: 2-col Mastering Strips in Abbey, 4-col Hardware Pads/DAW Grid elsewhere) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">
-            Flagship Studio Modules
+            {activeTheme === 'abbey'
+              ? 'Mastering Console Channel Modules'
+              : activeTheme === 'te'
+                ? 'Hardware Function Modules [01–08]'
+                : activeTheme === 'logic'
+                  ? 'Studio Instrument & FX Rack'
+                  : 'Flagship Studio Modules'}
           </h2>
           <span className="text-[11px] font-mono text-slate-400">Press Ctrl+K for instant jump</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {FLAGSHIP_TOOLS.map(tool => {
+        <div
+          className={
+            activeTheme === 'abbey'
+              ? 'grid grid-cols-1 md:grid-cols-2 gap-3.5'
+              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5'
+          }
+        >
+          {FLAGSHIP_TOOLS.map((tool, idx) => {
             const Icon = tool.icon;
             return (
               <button
                 key={tool.tab}
                 onClick={() => setActiveTab(tool.tab)}
-                className="sonic-module-card group text-left p-4 backdrop-blur-md cursor-pointer flex flex-col justify-between gap-4"
+                className={`sonic-module-card group text-left p-4 backdrop-blur-md cursor-pointer flex ${
+                  activeTheme === 'abbey'
+                    ? 'flex-row items-center justify-between gap-4'
+                    : 'flex-col justify-between gap-4'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-black/50 border border-white/15 flex items-center justify-center sonic-accent group-hover:scale-110 transition-transform">
+                  <div className="w-10 h-10 rounded-xl bg-black/50 border border-white/15 flex items-center justify-center sonic-accent group-hover:scale-110 transition-transform shrink-0">
                     <Icon className="w-5 h-5" />
                   </div>
-                  <span className="sonic-badge text-[10px] font-mono px-2 py-0.5 rounded-full">
-                    {tool.badge}
-                  </span>
+                  {activeTheme !== 'abbey' && (
+                    <span className="sonic-badge text-[10px] font-mono px-2 py-0.5 rounded-full">
+                      {activeTheme === 'te' ? `0${idx + 1} • ${tool.badge}` : tool.badge}
+                    </span>
+                  )}
                 </div>
 
-                <div>
-                  <div className="text-sm font-bold text-white flex items-center justify-between">
-                    <span>{tool.title}</span>
-                    <ArrowUpRight className="w-4 h-4 sonic-accent opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-bold text-white flex items-center justify-between gap-2">
+                    <span className="truncate">{tool.title}</span>
+                    <ArrowUpRight className="w-4 h-4 sonic-accent opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition shrink-0" />
                   </div>
                   <p className="text-[11px] text-slate-300/90 mt-1 leading-snug">
                     {tool.subtitle}
                   </p>
                 </div>
+
+                {activeTheme === 'abbey' && (
+                  <div className="shrink-0 flex flex-col items-end gap-1.5">
+                    <span className="sonic-badge text-[10px] font-mono px-2 py-0.5 rounded-full">
+                      CH 0{idx + 1}
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-300/75">{tool.badge}</span>
+                  </div>
+                )}
               </button>
             );
           })}

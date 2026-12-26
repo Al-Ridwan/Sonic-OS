@@ -57,29 +57,29 @@ html[data-theme="logic"] {
   --sonic-meter-hi: #ef4444;
 }
 
-/* 2. TEENAGE ENGINEERING / BRAUN — Matte industrial hardware, JetBrains Mono, sharp 4px bevels, Signal Orange */
+/* 2. TEENAGE ENGINEERING / OP-1 FIELD — Machined Light Warm-Aluminum Chassis, Pitch-Black OLED LCDs, Signal Orange Keycaps */
 html[data-theme="te"] {
-  --sonic-bg: #161618;
-  --sonic-chrome: #1e1e21;
-  --sonic-text: #f4f4f5;
-  --sonic-muted: #a1a1aa;
+  --sonic-bg: #e6e4df;
+  --sonic-chrome: #dddad3;
+  --sonic-text: #141416;
+  --sonic-muted: #52525b;
   --sonic-accent: #ff5500;
   --sonic-accent-rgb: 255, 85, 0;
-  --sonic-accent2: #ffffff;
-  --sonic-accent2-rgb: 255, 255, 255;
-  --sonic-card-top: #242428;
-  --sonic-card-bot: #1c1c20;
-  --sonic-card-top-desk: #242428;
-  --sonic-card-bot-desk: #1c1c20;
-  --sonic-border: rgba(255, 255, 255, 0.16);
+  --sonic-accent2: #18181b;
+  --sonic-accent2-rgb: 24, 24, 27;
+  --sonic-card-top: #f2f0ec;
+  --sonic-card-bot: #e3e0d9;
+  --sonic-card-top-desk: #f2f0ec;
+  --sonic-card-bot-desk: #e3e0d9;
+  --sonic-border: rgba(20, 20, 22, 0.18);
   --sonic-radius: 0.375rem;
   --sonic-glow: 0px;
   --sonic-font-display: 'JetBrains Mono', ui-monospace, monospace;
   --sonic-font-body: 'JetBrains Mono', ui-monospace, monospace;
   --sonic-heading-tracking: 0.04em;
   --sonic-heading-transform: uppercase;
-  --sonic-meter-low: #ffffff;
-  --sonic-meter-mid: #ff8c42;
+  --sonic-meter-low: #18181b;
+  --sonic-meter-mid: #ff7a29;
   --sonic-meter-hi: #ff5500;
 }
 
@@ -219,14 +219,15 @@ html[data-theme="logic"] .sonic-module-card:hover {
 
 html[data-theme="te"] .sonic-module-card {
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 4px 0 #09090b, inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(20, 20, 22, 0.22);
+  background: linear-gradient(180deg, #f5f3ef, #e4e1da);
+  box-shadow: 0 3px 0 #b8b4aa, inset 0 1px 0 #ffffff;
 }
 
 html[data-theme="te"] .sonic-module-card:hover {
   transform: translateY(-2px);
   border-color: #ff5500;
-  box-shadow: 0 6px 0 #09090b, 0 0 0 1px #ff5500;
+  box-shadow: 0 5px 0 #b8b4aa, 0 0 0 1px #ff5500;
 }
 
 html[data-theme="abbey"] .sonic-module-card {
@@ -262,11 +263,11 @@ html[data-theme="logic"] .sonic-bg-layer {
   background-size: 100% 100%;
 }
 
-/* Teenage Engineering: industrial perforated speaker dot-matrix chassis */
+/* Teenage Engineering: machined aluminum perforated speaker-grille dot pattern */
 html[data-theme="te"] .sonic-bg-layer {
   background-image:
-    radial-gradient(rgba(255, 255, 255, 0.09) 1.25px, transparent 1.25px);
-  background-size: 16px 16px;
+    radial-gradient(rgba(20, 20, 22, 0.11) 1.15px, transparent 1.15px);
+  background-size: 14px 14px;
 }
 
 /* Abbey Road: warm tungsten analog studio lamp vignette */
@@ -308,9 +309,11 @@ html[data-theme="logic"] .glass {
 
 html[data-theme="te"] .glass {
   border-radius: 6px;
+  background: linear-gradient(180deg, #f4f2ee, #e5e2db);
+  border: 1px solid rgba(20, 20, 22, 0.2);
   box-shadow:
-    0 4px 0 #09090b,
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 3px 0 #bdb9af,
+    inset 0 1px 0 #ffffff;
 }
 
 html[data-theme="abbey"] .glass {
@@ -339,10 +342,75 @@ html[data-theme="logic"] .glass-hero {
 }
 
 html[data-theme="te"] .glass-hero {
-  background: #222226;
-  border: 2px solid #ff5500;
+  background: linear-gradient(180deg, #f4f2ee, #e5e2da);
+  border: 2px solid #18181b;
   border-radius: 6px;
-  box-shadow: 0 6px 0 #09090b, inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 0 #b3afa5, inset 0 1px 0 #ffffff;
+}
+
+/* Teenage Engineering high-contrast light aluminum text & surface overrides */
+html[data-theme="te"] .text-white,
+html[data-theme="te"] .text-slate-100,
+html[data-theme="te"] .text-slate-200 {
+  color: #141416;
+}
+
+html[data-theme="te"] .text-slate-300,
+html[data-theme="te"] .text-slate-400 {
+  color: #4b4b53;
+}
+
+/* Keep pitch-black hardware OLED LCD screens crisp white text inside TE */
+html[data-theme="te"] .te-oled,
+html[data-theme="te"] .te-oled .text-white,
+html[data-theme="te"] .te-oled .text-slate-200 {
+  color: #f8fafc !important;
+}
+html[data-theme="te"] .te-oled .text-slate-300,
+html[data-theme="te"] .te-oled .text-slate-400 {
+  color: #a1a1aa !important;
+}
+
+html[data-theme="te"] .bg-black\/50,
+html[data-theme="te"] .bg-black\/45,
+html[data-theme="te"] .bg-black\/40,
+html[data-theme="te"] .bg-black\/35,
+html[data-theme="te"] .bg-slate-900\/80,
+html[data-theme="te"] .bg-slate-900\/70 {
+  background-color: #efede8;
+  border-color: rgba(20, 20, 22, 0.2);
+}
+
+html[data-theme="te"] .bg-\[\#060912\],
+html[data-theme="te"] .bg-\[\#060a14\] {
+  background-color: #ffffff;
+  color: #141416;
+  border-color: rgba(20, 20, 22, 0.25);
+}
+
+html[data-theme="te"] .border-white\/10,
+html[data-theme="te"] .border-white\/15 {
+  border-color: rgba(20, 20, 22, 0.16);
+}
+
+html[data-theme="te"] .glass-subtle {
+  background: #ece9e2;
+  border-color: rgba(20, 20, 22, 0.2);
+}
+
+html[data-theme="te"] main button:not(:disabled) {
+  box-shadow: 0 2px 0 #b8b4aa, inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+html[data-theme="te"] main button:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 #b8b4aa, inset 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+/* Abbey Road walnut console wood side cheeks */
+html[data-theme="abbey"] .abbey-console-frame {
+  border-left: 8px solid #4a2a15;
+  border-right: 8px solid #4a2a15;
 }
 
 html[data-theme="abbey"] .glass-hero {
@@ -362,15 +430,6 @@ html[data-theme="te"] .rounded-3xl {
 
 html[data-theme="te"] .rounded-xl {
   border-radius: 4px !important;
-}
-
-html[data-theme="te"] main button:not(:disabled) {
-  box-shadow: 0 2px 0 #09090b, inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
-html[data-theme="te"] main button:not(:disabled):active {
-  transform: translateY(2px);
-  box-shadow: 0 0 0 #09090b, inset 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
 /* Abbey Road analog VU needle subtle sway */

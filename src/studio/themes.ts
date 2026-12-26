@@ -27,10 +27,10 @@ export const STUDIO_THEMES: StudioThemeDef[] = [
     id: 'te',
     name: 'Teenage Engineering',
     shortName: 'TE-1',
-    tagline: 'Tactile industrial carbon • signal orange & bevel hardware',
+    tagline: 'Machined light aluminum • black OLED screen & orange keycaps',
     dot: '#ff5500',
-    dot2: '#f5f5f5',
-    previewBg: 'linear-gradient(135deg, #161618, #242428)',
+    dot2: '#18181b',
+    previewBg: 'linear-gradient(135deg, #e7e5e0, #d4d1ca)',
   },
   {
     id: 'abbey',
