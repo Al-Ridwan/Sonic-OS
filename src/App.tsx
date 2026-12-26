@@ -200,7 +200,7 @@ const NAV_GROUPS: NavGroup[] = [
     shortTitle: 'Practice',
     icon: Timer,
     items: [
-      { id: 'academy', label: 'Music Academy (6 Labs)', short: 'Academy', icon: GraduationCap },
+      { id: 'academy', label: 'Music Academy (10 Labs)', short: 'Academy', icon: GraduationCap },
       { id: 'trainer', label: 'Note Trainer (88-Key)', short: 'Train', icon: Target },
       { id: 'practice', label: 'Ear & Drone Pad', short: 'Ear', icon: Headphones },
       { id: 'metronome', label: 'Metronome Lab', short: 'Metro', icon: Timer },

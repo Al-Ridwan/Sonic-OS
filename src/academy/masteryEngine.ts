@@ -6,7 +6,17 @@ export type AcademyPillar =
   | 'rhythm'
   | 'songs'
   | 'vocal'
-  | 'theory';
+  | 'theory'
+  | 'solo'
+  | 'dictation'
+  | 'sprint';
+
+export interface VocalRangeProfile {
+  lowMidi: number;
+  highMidi: number;
+  voiceType: 'Bass' | 'Baritone' | 'Tenor' | 'Alto' | 'Mezzo-Soprano' | 'Soprano';
+  measuredAt: number;
+}
 
 export interface SkillStat {
   attempts: number;
@@ -31,6 +41,8 @@ export interface AcademyProfile {
   completedLessonIds: string[];
   skillStats: Record<string, SkillStat>; // key: `${pillar}:${itemId}`
   songScores: Record<string, SongHighScore>;
+  vocalRange?: VocalRangeProfile;
+  sprintBestScore?: number;
 }
 
 export interface RankInfo {
@@ -43,12 +55,12 @@ export interface RankInfo {
 
 export interface CurriculumLesson {
   id: string;
-  pathId: 'guitar' | 'piano' | 'ear' | 'theory';
+  pathId: 'guitar' | 'piano' | 'ear' | 'theory' | 'vocal';
   level: 'Beginner' | 'Intermediate' | 'Pro';
   title: string;
   description: string;
   xpReward: number;
-  targetTab: 'waitmode' | 'sight' | 'rhythm' | 'vocal' | 'ear' | 'theory';
+  targetTab: 'waitmode' | 'sight' | 'rhythm' | 'vocal' | 'ear' | 'theory' | 'solo' | 'dictation' | 'sprint' | 'workout';
   durationMin: number;
 }
 
@@ -84,7 +96,7 @@ const RANKS: { title: string; minXp: number }[] = [
 ];
 
 export const CURRICULUM_PATHS: {
-  id: 'guitar' | 'piano' | 'ear' | 'theory';
+  id: 'guitar' | 'piano' | 'ear' | 'theory' | 'vocal';
   title: string;
   subtitle: string;
   accent: string;
@@ -112,6 +124,12 @@ export const CURRICULUM_PATHS: {
     title: 'Harmony & Composition',
     subtitle: 'Key signatures, Roman numerals, modes, and functional reharmonization',
     accent: 'text-amber-300 border-amber-500/35',
+  },
+  {
+    id: 'vocal',
+    title: 'Vocal Mastery Path',
+    subtitle: 'Range calibration, breath control, pitch lock, interval singing & melody review',
+    accent: 'text-rose-300 border-rose-500/35',
   },
 ];
 
@@ -234,6 +252,36 @@ export const CURRICULUM_LESSONS: CurriculumLesson[] = [
     description: 'Master Dorian, Mixolydian, Lydian, and extended chord formulas.',
     xpReward: 120,
     targetTab: 'theory',
+    durationMin: 5,
+  },
+  {
+    id: 'voc-1',
+    pathId: 'vocal',
+    level: 'Beginner',
+    title: 'Range Calibration & Breath Support',
+    description: 'Measure your comfortable range and complete a 5-min breath + siren warm-up.',
+    xpReward: 65,
+    targetTab: 'vocal',
+    durationMin: 5,
+  },
+  {
+    id: 'voc-2',
+    pathId: 'vocal',
+    level: 'Intermediate',
+    title: 'Pitch Lock & No-Scooping Control',
+    description: 'Hit and hold 5 target notes in your range within ±20¢ without sliding flat.',
+    xpReward: 90,
+    targetTab: 'vocal',
+    durationMin: 4,
+  },
+  {
+    id: 'voc-3',
+    pathId: 'vocal',
+    level: 'Pro',
+    title: 'Record & Review Melody Intonation',
+    description: 'Record a vocal phrase over the pitch trace and achieve 80%+ intonation accuracy.',
+    xpReward: 120,
+    targetTab: 'vocal',
     durationMin: 5,
   },
 ];
@@ -405,6 +453,8 @@ export function loadAcademyProfile(): AcademyProfile {
       completedLessonIds: Array.isArray(parsed.completedLessonIds) ? parsed.completedLessonIds : [],
       skillStats: parsed.skillStats && typeof parsed.skillStats === 'object' ? parsed.skillStats : {},
       songScores: parsed.songScores && typeof parsed.songScores === 'object' ? parsed.songScores : {},
+      vocalRange: parsed.vocalRange,
+      sprintBestScore: typeof parsed.sprintBestScore === 'number' ? parsed.sprintBestScore : 0,
     };
   } catch {
     return createDefaultAcademyProfile();
@@ -598,4 +648,41 @@ export function scoreRhythmHits(
     accuracyPct >= 90 ? 'S' : accuracyPct >= 75 ? 'A' : accuracyPct >= 55 ? 'B' : 'C';
 
   return { accuracyPct, meanOffsetMs, grade, matched };
+}
+
+export function classifyVocalRange(lowMidi: number, highMidi: number): VocalRangeProfile {
+  const low = Math.min(lowMidi, highMidi);
+  const high = Math.max(lowMidi, highMidi);
+  const mid = (low + high) / 2;
+  let voiceType: VocalRangeProfile['voiceType'];
+  if (mid < 50) voiceType = 'Bass';
+  else if (mid < 55) voiceType = 'Baritone';
+  else if (mid < 60) voiceType = 'Tenor';
+  else if (mid < 65) voiceType = 'Alto';
+  else if (mid < 69) voiceType = 'Mezzo-Soprano';
+  else voiceType = 'Soprano';
+  return { lowMidi: low, highMidi: high, voiceType, measuredAt: Date.now() };
+}
+
+export function saveVocalRange(profile: AcademyProfile, lowMidi: number, highMidi: number): AcademyProfile {
+  const range = classifyVocalRange(lowMidi, highMidi);
+  const next: AcademyProfile = {
+    ...profile,
+    xp: profile.xp + 35,
+    dailyXp: profile.dailyXp + 35,
+    vocalRange: range,
+  };
+  saveAcademyProfile(next);
+  return next;
+}
+
+export function recordSprintScore(profile: AcademyProfile, score: number): AcademyProfile {
+  const next: AcademyProfile = {
+    ...profile,
+    xp: profile.xp + Math.max(15, score * 3),
+    dailyXp: profile.dailyXp + Math.max(15, score * 3),
+    sprintBestScore: Math.max(profile.sprintBestScore ?? 0, score),
+  };
+  saveAcademyProfile(next);
+  return next;
 }

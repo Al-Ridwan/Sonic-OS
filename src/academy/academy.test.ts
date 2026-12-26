@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyVocalRange,
   completeCurriculumLesson,
   createDefaultAcademyProfile,
   getPillarMastery,
   getRankInfo,
   pickAdaptiveItem,
   recordSkillAttempt,
+  recordSprintScore,
   scoreRhythmHits,
 } from './masteryEngine';
 
@@ -49,5 +51,17 @@ describe('SONIC.OS Music Academy Engine', () => {
 
     const missed = scoreRhythmHits([0, 1, 2, 3], [0.5], 100);
     expect(missed.grade).toBe('C');
+  });
+
+  it('classifies vocal range voice types and records sprint high scores', () => {
+    const baritone = classifyVocalRange(45, 62); // A2..D4
+    expect(baritone.voiceType).toBe('Baritone');
+    const soprano = classifyVocalRange(60, 81); // C4..A5
+    expect(soprano.voiceType).toBe('Soprano');
+
+    let profile = createDefaultAcademyProfile();
+    profile = recordSprintScore(profile, 22);
+    expect(profile.sprintBestScore).toBe(22);
+    expect(profile.xp).toBe(66);
   });
 });

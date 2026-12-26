@@ -15,6 +15,8 @@ import {
   Flame,
   Volume2,
   RotateCcw,
+  Zap,
+  Guitar,
 } from 'lucide-react';
 import {
   completeCurriculumLesson,
@@ -46,10 +48,24 @@ import { getChordData, getGuitarVoicings, parseChordSymbol } from '../../theory/
 import { freqToNoteInfo, mod12, SHARP_NOTES } from '../../theory/notes';
 import { PUBLIC_DOMAIN_SONGBOOK } from '../../theory/publicDomainSongs';
 import { BASS_NOTES, TREBLE_NOTES, type StaffNoteDef } from '../../academy/staffNotes';
+import { GuitarSoloLab } from './GuitarSoloLab';
+import { ProDrillsLab } from './ProDrillsLab';
 import { RhythmStaffSVG } from './RhythmStaffSVG';
 import { StaffSVG } from './StaffSVG';
+import { VocalCoachLab } from './VocalCoachLab';
 
-type AcademySubTab = 'curriculum' | 'waitmode' | 'sight' | 'rhythm' | 'vocal' | 'ear' | 'theory';
+type AcademySubTab =
+  | 'curriculum'
+  | 'workout'
+  | 'solo'
+  | 'vocal'
+  | 'waitmode'
+  | 'sight'
+  | 'rhythm'
+  | 'ear'
+  | 'dictation'
+  | 'sprint'
+  | 'theory';
 
 const EAR_ITEMS: { id: string; label: string; kind: 'interval' | 'chord'; offsets: number[] }[] = [
   { id: 'm3', label: 'Minor 3rd', kind: 'interval', offsets: [0, 3] },
@@ -602,11 +618,13 @@ export const AcademyView: React.FC = () => {
   };
 
   const pillars: { id: AcademyPillar; label: string; tab: AcademySubTab }[] = [
+    { id: 'solo', label: 'Guitar Soloing', tab: 'solo' },
+    { id: 'vocal', label: 'Vocal Coach', tab: 'vocal' },
     { id: 'songs', label: 'Wait-Mode Songs', tab: 'waitmode' },
     { id: 'sight', label: 'Sight-Reading', tab: 'sight' },
     { id: 'rhythm', label: 'Rhythm Reading', tab: 'rhythm' },
-    { id: 'vocal', label: 'Pitch Contour', tab: 'vocal' },
     { id: 'ear', label: 'Adaptive Ear', tab: 'ear' },
+    { id: 'dictation', label: 'Dictation', tab: 'dictation' },
     { id: 'theory', label: 'Theory Quizzes', tab: 'theory' },
   ];
 
@@ -664,11 +682,15 @@ export const AcademyView: React.FC = () => {
         <div className="flex flex-wrap gap-1.5 pt-1">
           {[
             { id: 'curriculum' as const, label: 'Curriculum', icon: Sparkles },
+            { id: 'workout' as const, label: '10-Min Workout', icon: Flame },
+            { id: 'solo' as const, label: 'Guitar Solo Lab', icon: Guitar },
+            { id: 'vocal' as const, label: 'Vocal Coach', icon: Mic },
             { id: 'waitmode' as const, label: 'Wait-Mode Songs', icon: Music },
             { id: 'sight' as const, label: 'Sight-Reading', icon: BookOpen },
             { id: 'rhythm' as const, label: 'Rhythm Coach', icon: Activity },
-            { id: 'vocal' as const, label: 'Pitch Contour', icon: Mic },
             { id: 'ear' as const, label: 'Adaptive Ear', icon: Headphones },
+            { id: 'dictation' as const, label: 'Dictation', icon: Volume2 },
+            { id: 'sprint' as const, label: '60s Sprint', icon: Zap },
             { id: 'theory' as const, label: 'Theory Quiz', icon: GraduationCap },
           ].map(tab => {
             const Icon = tab.icon;
@@ -702,7 +724,7 @@ export const AcademyView: React.FC = () => {
       {/* TAB 1: CURRICULUM & MASTERY HEATMAP */}
       {subTab === 'curriculum' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {pillars.map(p => {
               const m = getPillarMastery(profile, p.id);
               return (
@@ -1050,9 +1072,16 @@ export const AcademyView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: VOCAL & INSTRUMENT PITCH-CONTOUR STUDIO */}
+      {/* TAB: GUITAR SOLOING & IMPROVISATION LAB */}
+      {subTab === 'solo' && (
+        <GuitarSoloLab profile={profile} onUpdateProfile={setProfile} />
+      )}
+
+      {/* TAB: FULL VOCAL COACH & SINGING ACADEMY */}
       {subTab === 'vocal' && (
-        <div className="glass rounded-2xl p-4 space-y-3 border border-emerald-500/25">
+        <div className="space-y-4">
+          <VocalCoachLab profile={profile} onUpdateProfile={setProfile} />
+          <div className="glass rounded-2xl p-4 space-y-3 border border-emerald-500/25">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-white">Vocal &amp; Melodic Pitch-Contour Studio</h2>
@@ -1106,7 +1135,18 @@ export const AcademyView: React.FC = () => {
             height={190}
             className="w-full rounded-xl border border-emerald-500/30 bg-[#040812]"
           />
+          </div>
         </div>
+      )}
+
+      {/* TAB: DICTATION, 10-MIN DAILY WORKOUT, AND 60s FLUENCY SPRINT */}
+      {(subTab === 'dictation' || subTab === 'workout' || subTab === 'sprint') && (
+        <ProDrillsLab
+          mode={subTab}
+          profile={profile}
+          onUpdateProfile={setProfile}
+          onNavigateSubTab={next => setSubTab(next)}
+        />
       )}
 
       {/* TAB 6: ADAPTIVE SPACED-REPETITION EAR LAB */}
