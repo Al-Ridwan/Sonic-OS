@@ -60,6 +60,15 @@ export interface SoloDissection {
   midiSteps: MidiChordEvent[];
 }
 
+export interface SignatureMoment {
+  id: string;
+  timeSec: number;
+  label: string;
+  category: 'dynamics' | 'harmony' | 'modulation' | 'solo' | 'ostinato';
+  detail: string;
+  color: string;
+}
+
 export interface MusicologyCard {
   id: string;
   title: string;
@@ -77,6 +86,9 @@ export interface SongDeconstruction {
   keyRootPc: number;
   isMinorKey: boolean;
   modulationHint: string | null;
+  structuralArchetype: string;
+  dynamicContrastPct: number;
+  signatureMoments: SignatureMoment[];
   waveformPeaks: number[]; // 120 normalized bars 0..1
   energyCurve: number[]; // 120 normalized bars 0..1
   brightnessCurve: number[]; // 120 normalized bars 0..1
@@ -436,6 +448,101 @@ export function deconstructPcm(
   const mixProfile = estimateMixBands(mono, sampleRate);
   const soloSec = sections[soloIdx] ?? sections[sections.length - 1];
 
+  // Barracuda / Beato-style structural pattern & signature moment detection
+  const energies = sections.map(s => s.avgEnergy);
+  const minEnergy = Math.min(...energies, 0.01);
+  const maxEnergy = Math.max(...energies, 0.01);
+  const dynamicContrastPct = Math.max(0, Math.round(((maxEnergy - minEnergy) / maxEnergy) * 100));
+
+  const isHypnoticLoop = chordRes.uniqueChords.length <= 4 && chordTimeline.length >= 6;
+  const structuralArchetype =
+    dynamicContrastPct >= 45
+      ? 'Quiet-to-Loud Dynamic Surge'
+      : hasRelativeRoot
+        ? 'Relative Key Emotional Lift'
+        : isHypnoticLoop
+          ? 'Hypnotic Ostinato / Pedal Loop'
+          : hasBorrowed
+            ? 'Modal / Borrowed-Color Tension'
+            : 'Steady Diatonic Groove';
+
+  const signatureMoments: SignatureMoment[] = [];
+
+  // 1. Biggest Quiet -> Loud transition across sections (Smells Like Teen Spirit / Black style)
+  let bestJump = 0;
+  let jumpSec: SongSection | null = null;
+  for (let i = 1; i < sections.length; i++) {
+    const jump = sections[i].avgEnergy - sections[i - 1].avgEnergy;
+    if (jump > bestJump) {
+      bestJump = jump;
+      jumpSec = sections[i];
+    }
+  }
+  if (jumpSec && bestJump >= 0.14) {
+    signatureMoments.push({
+      id: 'sig-dynamic-lift',
+      timeSec: jumpSec.startSec,
+      label: `Dynamic Lift (+${Math.round(bestJump * 100)}%)`,
+      category: 'dynamics',
+      detail: `Energy surges into ${jumpSec.label} (${jumpSec.dominantChords.slice(0, 3).join(' → ') || 'full band entry'}).`,
+      color: '#f59e0b',
+    });
+  }
+
+  // 2. Relative Major / Minor pivot moment (Comfortably Numb Bm -> D style)
+  const relChord = chordTimeline.find(
+    c => c.rootPc === (isMinorKey ? relMajorPc : relMinorPc) && c.qualityId === (isMinorKey ? 'Major' : 'Minor')
+  );
+  if (relChord) {
+    signatureMoments.push({
+      id: 'sig-relative-pivot',
+      timeSec: relChord.startSec,
+      label: `Key Lift → ${relChord.symbol} (${relChord.roman})`,
+      category: 'modulation',
+      detail: `Shifts gravity toward relative ${relLabel}, opening up the emotional horizon.`,
+      color: '#38bdf8',
+    });
+  }
+
+  // 3. First Borrowed / Modal Color chord (Wicked Game / Classic Rock modal interchange)
+  const borrowedFirst = chordTimeline.find(c => c.isBorrowed);
+  if (borrowedFirst) {
+    signatureMoments.push({
+      id: 'sig-borrowed-color',
+      timeSec: borrowedFirst.startSec,
+      label: `Color Chord: ${borrowedFirst.symbol} (${borrowedFirst.roman})`,
+      category: 'harmony',
+      detail: `Steps outside pure ${chordRes.detectedKey} for bittersweet modal tension.`,
+      color: '#a855f7',
+    });
+  }
+
+  // 4. Hypnotic Ostinato / Pedal Loop anchor (Wicked Game / 1979 style)
+  if (isHypnoticLoop) {
+    signatureMoments.push({
+      id: 'sig-ostinato',
+      timeSec: chordTimeline[0]?.startSec ?? 0,
+      label: `Hypnotic ${chordRes.uniqueChords.length}-Chord Loop`,
+      category: 'ostinato',
+      detail: `Cycles ${chordRes.uniqueChords.join(' → ')} so melody and texture carry the narrative.`,
+      color: '#10b981',
+    });
+  }
+
+  // 5. Featured Solo / Lead Spotlight entry
+  if (soloSec) {
+    signatureMoments.push({
+      id: 'sig-solo-entry',
+      timeSec: soloSec.startSec,
+      label: `${soloSec.label} Spotlight`,
+      category: 'solo',
+      detail: `Highest upper-mid lead presence (${Math.round(soloSec.avgBrightness * 100)}% brightness).`,
+      color: '#f43f5e',
+    });
+  }
+
+  signatureMoments.sort((a, b) => a.timeSec - b.timeSec);
+
   return {
     durationSec,
     sampleRate,
@@ -445,6 +552,9 @@ export function deconstructPcm(
     keyRootPc,
     isMinorKey,
     modulationHint,
+    structuralArchetype,
+    dynamicContrastPct,
+    signatureMoments,
     waveformPeaks,
     energyCurve,
     brightnessCurve,
@@ -659,16 +769,17 @@ export function buildMusicologyReport(
     {
       id: 'arrangement-mix',
       title: '2. Arrangement, Dynamics & Mix X-Ray',
-      badge: `${analysis.mixProfile.dynamicRangeDb} dB Crest`,
+      badge: `${analysis.structuralArchetype} • ${analysis.mixProfile.dynamicRangeDb} dB`,
       body:
-        `The track builds clear contrast between its quietest zone (${lowSection?.label ?? 'Verse'} at ${Math.round((lowSection?.avgEnergy ?? 0.3) * 100)}% energy) ` +
+        `Architectural blueprint: ${analysis.structuralArchetype} (${analysis.dynamicContrastPct}% quiet-to-loud contrast). ` +
+        `The track builds contrast between its quietest zone (${lowSection?.label ?? 'Verse'} at ${Math.round((lowSection?.avgEnergy ?? 0.3) * 100)}% energy) ` +
         `and its peak payoff (${highSection?.label ?? 'Chorus'} at ${Math.round((highSection?.avgEnergy ?? 0.9) * 100)}% energy).`,
       bullets: [
         `4-Band Mix Balance: Sub/Bass ${analysis.mixProfile.subBassPct}% • Chords/Mids ${analysis.mixProfile.chordsMidPct}% • Lead/Vocals ${analysis.mixProfile.leadVocalPct}% • Air/Cymbals ${analysis.mixProfile.airCymbalPct}%`,
         analysis.mixProfile.dynamicRangeDb >= 12
           ? 'Wide, breathing analog dynamic range — loud sections genuinely hit harder because verses stay restrained.'
           : 'Tight, modern compressed density — consistent loudness keeps the groove driving forward.',
-        'Use the Stem Solo buttons (Vocals, Guitar, Bass, Drums) on the waveform to hear each layer like a studio console.',
+        'Click any Signature Moment pin above the waveform to jump straight to key lifts, color chords, and solo peaks.',
       ],
     },
   ];

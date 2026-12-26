@@ -58,6 +58,9 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(deconstructed.sections.length).toBeGreaterThanOrEqual(3);
     expect(deconstructed.waveformPeaks.length).toBe(120);
     expect(deconstructed.chordTimeline[0]?.roman).toBe('I');
+    expect(deconstructed.signatureMoments.length).toBeGreaterThanOrEqual(1);
+    expect(deconstructed.structuralArchetype.length).toBeGreaterThan(3);
+    expect(deconstructed.dynamicContrastPct).toBeGreaterThanOrEqual(0);
 
     // Synthesize a clean solo sine melody (C5 -> E5 -> G5) for solo dissector test
     const soloPcm = new Float32Array(sr * 3);

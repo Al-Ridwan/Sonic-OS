@@ -248,13 +248,21 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: 'deconstruct',
+    title: 'Song Deconstructor',
+    shortTitle: 'Analyze',
+    icon: AudioWaveform,
+    items: [
+      { id: 'deconstructor', label: 'Song Deconstructor', short: 'Analyze', icon: AudioWaveform },
+    ],
+  },
+  {
     id: 'studiolab',
     title: 'AI & Studio Lab',
     shortTitle: 'AI & Lab',
     icon: Sparkles,
     items: [
       { id: 'aicoach', label: 'AI Coach & Songwriter', short: 'Coach', icon: Sparkles },
-      { id: 'deconstructor', label: 'Song Deconstructor', short: 'Analyze', icon: AudioWaveform },
       { id: 'ailabs', label: 'Waterfall, Cam & AI Hub', short: 'AI Hub', icon: HardDrive },
       { id: 'snapshots', label: 'Studio Snapshots', short: 'Snaps', icon: HardDrive },
       { id: 'midilearn', label: 'MIDI Learn', short: 'Learn', icon: Sliders },
@@ -264,7 +272,7 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 // Audio-active modules stay mounted once visited so switching tabs never kills loops/beats/playback
-const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter', 'drummachine'];
+const PERSISTENT_AUDIO_TABS: AppTab[] = ['looper', 'slowdowner', 'songwriter', 'drummachine', 'deconstructor'];
 
 const renderModuleView = (tab: AppTab) => {
   switch (tab) {

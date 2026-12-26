@@ -68,6 +68,7 @@ export const SongDeconstructorView: React.FC = () => {
   // Playback + Beato Stem Soloing + A-B Loop state
   const [playing, setPlaying] = useState(false);
   const [playheadSec, setPlayheadSec] = useState(0);
+  const [followPlayhead, setFollowPlayhead] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [stemMode, setStemMode] = useState<StemSoloMode>('full');
   const [loopEnabled, setLoopEnabled] = useState(false);
@@ -309,15 +310,26 @@ export const SongDeconstructorView: React.FC = () => {
     showToast(`Saved "${songTitle}" chord map to Songbook & Stage!`, 'success');
   };
 
+  const activePlayheadChord = useMemo(() => {
+    if (!analysis) return null;
+    return (
+      analysis.chordTimeline.find(c => playheadSec >= c.startSec && playheadSec < c.endSec) ??
+      analysis.chordTimeline[analysis.chordTimeline.length - 1] ??
+      null
+    );
+  }, [analysis, playheadSec]);
+
+  const displayedChord = followPlayhead && playing && activePlayheadChord ? activePlayheadChord : selectedChord;
+
   const selectedChordData = useMemo(() => {
-    if (!selectedChord) return null;
-    return getChordData(selectedChord.rootPc, selectedChord.qualityId, preferFlats);
-  }, [selectedChord, preferFlats]);
+    if (!displayedChord) return null;
+    return getChordData(displayedChord.rootPc, displayedChord.qualityId, preferFlats);
+  }, [displayedChord, preferFlats]);
 
   const selectedGuitarVoicing = useMemo(() => {
-    if (!selectedChord) return null;
-    return getGuitarVoicings(selectedChord.rootPc, selectedChord.qualityId)[0] ?? null;
-  }, [selectedChord]);
+    if (!displayedChord) return null;
+    return getGuitarVoicings(displayedChord.rootPc, displayedChord.qualityId)[0] ?? null;
+  }, [displayedChord]);
 
   const soloFretPositions = useMemo<FretPosition[]>(() => {
     if (!solo || !analysis || solo.activePitchClasses.length === 0) return [];
@@ -470,6 +482,9 @@ export const SongDeconstructorView: React.FC = () => {
               <div className="text-lg font-black font-mono text-amber-300 mt-0.5">
                 {analysis.mixProfile.dynamicRangeDb} dB
               </div>
+              <div className="text-[9px] text-slate-400 truncate" title={analysis.structuralArchetype}>
+                {analysis.structuralArchetype}
+              </div>
             </Panel>
             <Panel className="p-3">
               <div className="text-[10px] uppercase tracking-wider text-slate-400">Unique Chords</div>
@@ -591,6 +606,24 @@ export const SongDeconstructorView: React.FC = () => {
                   width: `${Math.max(1, ((loopB - loopA) / Math.max(0.1, analysis.durationSec)) * 100)}%`,
                 }}
               />
+              {/* Signature Moment Pins */}
+              {analysis.signatureMoments.map(m => (
+                <div
+                  key={m.id}
+                  title={`${formatTime(m.timeSec)} — ${m.label}: ${m.detail}`}
+                  className="absolute top-0 bottom-0 w-0.5 pointer-events-none z-[5]"
+                  style={{
+                    left: `${(m.timeSec / Math.max(0.1, analysis.durationSec)) * 100}%`,
+                    backgroundColor: m.color,
+                    opacity: 0.75,
+                  }}
+                >
+                  <span
+                    className="block w-2 h-2 rounded-full -ml-[3px] mt-1"
+                    style={{ backgroundColor: m.color }}
+                  />
+                </div>
+              ))}
               {/* Playhead Needle */}
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_#fff] pointer-events-none z-10"
@@ -614,6 +647,40 @@ export const SongDeconstructorView: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Beato / Barracuda Signature Moments (Click to Jump & Hear) */}
+            {analysis.signatureMoments.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  Signature Moments — Click any callout to jump &amp; listen
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {analysis.signatureMoments.map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setLoopEnabled(false);
+                        setPlayheadSec(m.timeSec);
+                        startPlaybackAt(m.timeSec);
+                      }}
+                      className="rounded-xl bg-black/45 border border-white/10 hover:border-cyan-400/60 p-2.5 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: m.color }} />
+                          {m.label}
+                        </span>
+                        <span className="text-[10px] font-mono text-cyan-300 shrink-0">
+                          {formatTime(m.timeSec)}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-1 line-clamp-2">{m.detail}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* 4-Band Arrangement X-Ray Bar */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
@@ -648,7 +715,17 @@ export const SongDeconstructorView: React.FC = () => {
                   Click any chord to audition it aloud and inspect its Guitar &amp; Piano voicings.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFollowPlayhead(f => !f)}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                    followPlayhead ? 'pill-active' : 'border-slate-700 bg-black/40 text-slate-300'
+                  }`}
+                  title="Automatically highlight chords & update Guitar/Piano diagrams as the track plays"
+                >
+                  {followPlayhead ? 'Live Follow: ON' : 'Live Follow: OFF'}
+                </button>
                 <Button onClick={handleSendToSongbook} className="text-xs flex items-center gap-1.5">
                   <BookOpen className="w-3.5 h-3.5 sonic-accent" />
                   Send to Songbook
@@ -662,7 +739,7 @@ export const SongDeconstructorView: React.FC = () => {
 
             <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
               {analysis.chordTimeline.slice(0, 48).map((c, idx) => {
-                const isSelected = selectedChord?.startSec === c.startSec && selectedChord?.symbol === c.symbol;
+                const isSelected = displayedChord?.startSec === c.startSec && displayedChord?.symbol === c.symbol;
                 return (
                   <button
                     key={`${c.startSec}-${idx}`}
@@ -693,15 +770,15 @@ export const SongDeconstructorView: React.FC = () => {
               })}
             </div>
 
-            {selectedChord && selectedChordData && (
+            {displayedChord && selectedChordData && (
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-3 border-t border-white/10 items-center">
                 <div className="md:col-span-4 space-y-2">
                   <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
-                    Selected Voicing ({formatTime(selectedChord.startSec)})
+                    {followPlayhead && playing ? 'Live Playhead Voicing' : 'Selected Voicing'} ({formatTime(displayedChord.startSec)})
                   </div>
                   <div className="text-2xl font-black font-mono text-white">
-                    {selectedChord.symbol}{' '}
-                    <span className="text-base sonic-accent">({selectedChord.roman})</span>
+                    {displayedChord.symbol}{' '}
+                    <span className="text-base sonic-accent">({displayedChord.roman})</span>
                   </div>
                   <p className="text-xs text-slate-300">
                     Notes: <span className="font-mono text-white">{selectedChordData.noteNames.join(' – ')}</span>
@@ -716,13 +793,13 @@ export const SongDeconstructorView: React.FC = () => {
                 </div>
                 <div className="md:col-span-3 flex justify-center">
                   {selectedGuitarVoicing && (
-                    <GuitarChordSVG voicing={selectedGuitarVoicing} rootPc={selectedChord.rootPc} />
+                    <GuitarChordSVG voicing={selectedGuitarVoicing} rootPc={displayedChord.rootPc} />
                   )}
                 </div>
                 <div className="md:col-span-5">
                   <PianoKeyboardSVG
                     activeMidiNotes={selectedChordData.midiNotes}
-                    rootPc={selectedChord.rootPc}
+                    rootPc={displayedChord.rootPc}
                     startMidi={48}
                     endMidi={72}
                   />
