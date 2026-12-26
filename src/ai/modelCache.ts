@@ -6,6 +6,46 @@ export const BASIC_PITCH_ONNX_URLS = [
   'https://huggingface.co/kjarni-ai/basic-pitch/resolve/main/nmp.onnx',
 ];
 
+export interface DemucsVariantOption {
+  id: '6s-fp16' | '4s-fp16' | '4s-fp32';
+  label: string;
+  sizeHint: string;
+  fileName: string;
+  urls: string[];
+}
+
+export const HTDEMUCS_VARIANTS: DemucsVariantOption[] = [
+  {
+    id: '6s-fp16',
+    label: 'HTDemucs 6-Stem FP16 (~136 MB • Best for Mobile/Guitar)',
+    sizeHint: '~136 MB',
+    fileName: 'htdemucs-6s-fp16.onnx',
+    urls: [
+      'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx',
+      'https://huggingface.co/adowu/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx',
+    ],
+  },
+  {
+    id: '4s-fp16',
+    label: 'HTDemucs 4-Stem FP16 (~166 MB • Balanced)',
+    sizeHint: '~166 MB',
+    fileName: 'htdemucs-4s-fp16.onnx',
+    urls: [
+      'https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx',
+      'https://huggingface.co/smank/htdemucs-onnx/resolve/main/htdemucs_embedded.onnx',
+    ],
+  },
+  {
+    id: '4s-fp32',
+    label: 'HTDemucs 4-Stem Full FP32 (~316 MB • Max Precision)',
+    sizeHint: '~316 MB',
+    fileName: 'htdemucs-4s-fp32.onnx',
+    urls: [
+      'https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs.onnx',
+    ],
+  },
+];
+
 export type AiPackKind = 'basic-pitch' | 'stems-onnx' | 'nam-amp' | 'llm-coach' | 'custom';
 
 export interface CachedModelRecord {
@@ -110,12 +150,14 @@ export async function cacheLocalModelFile(
 }
 
 /**
- * Downloads an opt-in ONNX model pack from verified CDN/HF mirrors and stores it in Cache Storage for offline reuse.
+ * Downloads an opt-in ONNX model pack from verified CDN/HF mirrors with live progress
+ * and stores it in Cache Storage for offline reuse.
  */
 export async function downloadAndCacheModelPack(
   urls: string[],
   fileName: string,
-  kind: AiPackKind
+  kind: AiPackKind,
+  onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
 ): Promise<CachedModelRecord> {
   let lastError: Error | null = null;
   let bytes: ArrayBuffer | null = null;
@@ -127,7 +169,36 @@ export async function downloadAndCacheModelPack(
         lastError = new Error(`HTTP ${resp.status} from ${url}`);
         continue;
       }
-      const buf = await resp.arrayBuffer();
+
+      const contentLen = Number(resp.headers.get('content-length') ?? 0);
+      let buf: ArrayBuffer;
+      if (resp.body && onProgress) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            const pct = contentLen > 0 ? Math.min(99, Math.round((loaded / contentLen) * 100)) : 50;
+            onProgress(pct, loaded, contentLen);
+          }
+        }
+        const merged = new Uint8Array(loaded);
+        let offset = 0;
+        for (const ch of chunks) {
+          merged.set(ch, offset);
+          offset += ch.byteLength;
+        }
+        buf = merged.buffer;
+        onProgress(100, loaded, contentLen || loaded);
+      } else {
+        buf = await resp.arrayBuffer();
+        onProgress?.(100, buf.byteLength, buf.byteLength);
+      }
+
       if (buf.byteLength < 10_000) {
         lastError = new Error('Downloaded model payload was unexpectedly small');
         continue;

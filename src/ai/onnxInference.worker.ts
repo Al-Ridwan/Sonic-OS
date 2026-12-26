@@ -307,14 +307,15 @@ async function runPolyphonicTranscribe(
 }
 
 /**
- * Offline STFT Spectral-Masking 4-Stem Separator (Vocals, Bass, Drums, Instruments)
- * running in the Web Worker, with optional ONNX Runtime Web model hook.
+ * Offline 4-Stem Separator (Vocals, Bass, Drums, Instruments) running in the Web Worker:
+ * Uses cached HTDemucs ONNX when supplied (chunked 7.8s stereo 44.1kHz windows),
+ * falling back cleanly to the built-in STFT Spectral-Masking engine.
  */
 async function runSpectralStemSeparation(
   left: Float32Array,
   right: Float32Array,
   sampleRate: number,
-  _modelBytes?: ArrayBuffer | null
+  modelBytes?: ArrayBuffer | null
 ): Promise<{
   vocals: Float32Array;
   bass: Float32Array;
@@ -322,10 +323,109 @@ async function runSpectralStemSeparation(
   instruments: Float32Array;
   engine: 'onnx-stems' | 'spectral-mask-worker';
 }> {
-  void _modelBytes;
-  const engine: 'onnx-stems' | 'spectral-mask-worker' = 'spectral-mask-worker';
-
   const len = Math.min(left.length, right.length);
+
+  if (modelBytes && modelBytes.byteLength > 100_000) {
+    let session: OrtSessionLike | null = null;
+    try {
+      const ort = await import('onnxruntime-web');
+      if (ort.env?.wasm && !self.crossOriginIsolated) {
+        ort.env.wasm.numThreads = 1;
+      }
+      let hasWebGpu = false;
+      try {
+        const navGpu = (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
+        if (navGpu?.requestAdapter) {
+          hasWebGpu = Boolean(await navGpu.requestAdapter());
+        }
+      } catch {
+        hasWebGpu = false;
+      }
+
+      const providers = hasWebGpu ? (['webgpu', 'wasm'] as const) : (['wasm'] as const);
+      try {
+        session = (await ort.InferenceSession.create(modelBytes, {
+          executionProviders: [...providers],
+        })) as unknown as OrtSessionLike;
+      } catch {
+        session = (await ort.InferenceSession.create(modelBytes, {
+          executionProviders: ['wasm'],
+        })) as unknown as OrtSessionLike;
+      }
+
+      if (session && session.inputNames[0]) {
+        // HTDemucs expects 44.1kHz stereo planar [1, 2, SEG] with SEG = 343980 (~7.8s)
+        const DEMUCS_SR = 44100;
+        const SEG = 343980;
+        const left44 = resampleMono(left.subarray(0, len), sampleRate, DEMUCS_SR);
+        const right44 = resampleMono(right.subarray(0, len), sampleRate, DEMUCS_SR);
+        const total44 = Math.min(left44.length, right44.length);
+
+        const outDrums44 = new Float32Array(total44);
+        const outBass44 = new Float32Array(total44);
+        const outInst44 = new Float32Array(total44);
+        const outVocals44 = new Float32Array(total44);
+
+        const inputName = session.inputNames[0];
+        const planar = new Float32Array(2 * SEG);
+
+        for (let offset = 0; offset < total44; offset += SEG) {
+          planar.fill(0);
+          const chunkLen = Math.min(SEG, total44 - offset);
+          planar.set(left44.subarray(offset, offset + chunkLen), 0);
+          planar.set(right44.subarray(offset, offset + chunkLen), SEG);
+
+          const tensor = new ort.Tensor('float32', planar, [1, 2, SEG]);
+          const outputs = await session.run({ [inputName]: tensor });
+          const outKey = session.outputNames[0];
+          const outTensor = outputs[outKey];
+          if (outTensor && outTensor.data instanceof Float32Array && outTensor.dims.length >= 4) {
+            const numStems = outTensor.dims[1] ?? 4;
+            const outCh = outTensor.dims[2] ?? 2;
+            const outSeg = outTensor.dims[3] ?? SEG;
+            const stemStride = outCh * outSeg;
+            const copyLen = Math.min(chunkLen, outSeg);
+            const data = outTensor.data;
+
+            const readStemMono = (stemIdx: number, dest: Float32Array) => {
+              if (stemIdx >= numStems) return;
+              const baseL = stemIdx * stemStride;
+              const baseR = baseL + (outCh > 1 ? outSeg : 0);
+              for (let i = 0; i < copyLen; i++) {
+                dest[offset + i] += 0.5 * (data[baseL + i] + data[baseR + i]);
+              }
+            };
+
+            // Standard HTDemucs order: 0=drums, 1=bass, 2=other, 3=vocals [, 4=guitar, 5=piano]
+            readStemMono(0, outDrums44);
+            readStemMono(1, outBass44);
+            readStemMono(2, outInst44);
+            readStemMono(3, outVocals44);
+            if (numStems >= 6) {
+              readStemMono(4, outInst44);
+              readStemMono(5, outInst44);
+            }
+          }
+        }
+
+        return {
+          drums: resampleMono(outDrums44, DEMUCS_SR, sampleRate).subarray(0, len),
+          bass: resampleMono(outBass44, DEMUCS_SR, sampleRate).subarray(0, len),
+          instruments: resampleMono(outInst44, DEMUCS_SR, sampleRate).subarray(0, len),
+          vocals: resampleMono(outVocals44, DEMUCS_SR, sampleRate).subarray(0, len),
+          engine: 'onnx-stems',
+        };
+      }
+    } catch {
+      // Fall through cleanly to built-in STFT Spectral Mask separator
+    } finally {
+      if (session?.release) {
+        await session.release().catch(() => {});
+      }
+    }
+  }
+
+  const engine: 'onnx-stems' | 'spectral-mask-worker' = 'spectral-mask-worker';
   const vocals = new Float32Array(len);
   const bass = new Float32Array(len);
   const drums = new Float32Array(len);

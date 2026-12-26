@@ -22,6 +22,9 @@ import {
   downloadAndCacheModelPack,
   findCachedModelByKind,
   formatBytes,
+  HTDEMUCS_VARIANTS,
+  removeCachedModel,
+  type DemucsVariantOption,
 } from '../../ai/modelCache';
 import {
   separateAudioBufferStems,
@@ -93,6 +96,8 @@ export const SongDeconstructorView: React.FC = () => {
   const [basicPitchPack, setBasicPitchPack] = useState(() => findCachedModelByKind('basic-pitch') ?? null);
   const [stemsPack, setStemsPack] = useState(() => findCachedModelByKind('stems-onnx') ?? null);
   const [installingPack, setInstallingPack] = useState(false);
+  const [selectedDemucsId, setSelectedDemucsId] = useState<DemucsVariantOption['id']>('6s-fp16');
+  const [demucsProgress, setDemucsProgress] = useState<string | null>(null);
   const [neuralBusy, setNeuralBusy] = useState<string | null>(null);
   const [stemsSeparated, setStemsSeparated] = useState(false);
 
@@ -337,6 +342,34 @@ export const SongDeconstructorView: React.FC = () => {
     } finally {
       setInstallingPack(false);
     }
+  };
+
+  const handleInstallDemucs = async () => {
+    const variant = HTDEMUCS_VARIANTS.find(v => v.id === selectedDemucsId) ?? HTDEMUCS_VARIANTS[0];
+    setDemucsProgress(`Connecting ${variant.sizeHint}...`);
+    try {
+      const rec = await downloadAndCacheModelPack(
+        variant.urls,
+        variant.fileName,
+        'stems-onnx',
+        (pct, loaded) => {
+          setDemucsProgress(`Downloading ${variant.id} ${pct}% (${formatBytes(loaded)})...`);
+        }
+      );
+      setStemsPack(rec);
+      showToast(`${variant.fileName} (${formatBytes(rec.sizeBytes)}) cached offline!`, 'success');
+    } catch {
+      showToast('Could not download HTDemucs ONNX. Check storage space or load a local .onnx file.', 'danger');
+    } finally {
+      setDemucsProgress(null);
+    }
+  };
+
+  const handleRemovePack = async (kind: 'basic-pitch' | 'stems-onnx', cacheKey: string) => {
+    await removeCachedModel(cacheKey);
+    if (kind === 'basic-pitch') setBasicPitchPack(null);
+    if (kind === 'stems-onnx') setStemsPack(null);
+    showToast('Removed offline model pack and freed device storage.', 'info');
   };
 
   const handleDropCustomOnnx = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -603,8 +636,16 @@ export const SongDeconstructorView: React.FC = () => {
             Neural Audio Packs (On-Device ONNX):
           </span>
           {basicPitchPack ? (
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px]">
-              Basic Pitch ONNX Ready ({formatBytes(basicPitchPack.sizeBytes)})
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] inline-flex items-center gap-1.5">
+              Basic Pitch ONNX ({formatBytes(basicPitchPack.sizeBytes)})
+              <button
+                type="button"
+                title="Remove Basic Pitch pack to free storage"
+                onClick={() => void handleRemovePack('basic-pitch', basicPitchPack.cacheKey)}
+                className="text-emerald-200/70 hover:text-rose-300 cursor-pointer"
+              >
+                ×
+              </button>
             </span>
           ) : (
             <Button
@@ -613,13 +654,44 @@ export const SongDeconstructorView: React.FC = () => {
               disabled={installingPack}
               className="text-[11px] py-1 px-2.5"
             >
-              {installingPack ? 'Downloading...' : 'Install Basic Pitch ONNX (~230 KB)'}
+              {installingPack ? 'Downloading...' : 'Install Basic Pitch (~230 KB)'}
             </Button>
           )}
-          {stemsPack && (
-            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-mono text-[10px]">
-              Stems ONNX Ready ({formatBytes(stemsPack.sizeBytes)})
+          {stemsPack ? (
+            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-mono text-[10px] inline-flex items-center gap-1.5">
+              {stemsPack.name} ({formatBytes(stemsPack.sizeBytes)})
+              <button
+                type="button"
+                title="Remove Demucs pack to switch tiers or free storage"
+                onClick={() => void handleRemovePack('stems-onnx', stemsPack.cacheKey)}
+                className="text-cyan-200/70 hover:text-rose-300 cursor-pointer"
+              >
+                ×
+              </button>
             </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Choose HTDemucs ONNX Model Tier"
+                value={selectedDemucsId}
+                onChange={e => setSelectedDemucsId(e.target.value as DemucsVariantOption['id'])}
+                disabled={Boolean(demucsProgress)}
+                className="bg-[#060a14] border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-cyan-400"
+              >
+                {HTDEMUCS_VARIANTS.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <Button
+                onClick={() => void handleInstallDemucs()}
+                disabled={Boolean(demucsProgress)}
+                className="text-[11px] py-1 px-2.5"
+              >
+                {demucsProgress ?? 'Install Demucs'}
+              </Button>
+            </div>
           )}
           {stemsSeparated && (
             <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 font-mono text-[10px]">
