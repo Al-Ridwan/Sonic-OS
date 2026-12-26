@@ -76,7 +76,7 @@ const CHORD_TEMPLATES: ChordTemplateDef[] = [
     suffix: 'sus4',
     intervals: [0, 5, 7],
     weights: [1.1, 1.15, 0.75],
-    penalty: 0.105,
+    penalty: 0.17,
     definingThirdOffset: 5,
     conflictingOffsets: [3, 4],
     requiredSeventhOffset: null,
@@ -86,7 +86,7 @@ const CHORD_TEMPLATES: ChordTemplateDef[] = [
     suffix: '7',
     intervals: [0, 4, 7, 10],
     weights: [1.05, 1.0, 0.65, 0.9],
-    penalty: 0.095,
+    penalty: 0.16,
     definingThirdOffset: 4,
     conflictingOffsets: [3, 11],
     requiredSeventhOffset: 10,
@@ -96,7 +96,7 @@ const CHORD_TEMPLATES: ChordTemplateDef[] = [
     suffix: 'maj7',
     intervals: [0, 4, 7, 11],
     weights: [1.05, 1.0, 0.65, 0.9],
-    penalty: 0.105,
+    penalty: 0.18,
     definingThirdOffset: 4,
     conflictingOffsets: [3, 10],
     requiredSeventhOffset: 11,
@@ -106,7 +106,7 @@ const CHORD_TEMPLATES: ChordTemplateDef[] = [
     suffix: 'm7',
     intervals: [0, 3, 7, 10],
     weights: [1.05, 1.0, 0.65, 0.9],
-    penalty: 0.095,
+    penalty: 0.16,
     definingThirdOffset: 3,
     conflictingOffsets: [4, 11],
     requiredSeventhOffset: 10,
@@ -218,15 +218,6 @@ function downsampleForHarmonicAnalysis(
   }
 
   return { pcm: out, effRate };
-}
-
-function median3(a: number, b: number, c: number): number {
-  if (a > b) {
-    if (b > c) return b;
-    return a > c ? c : a;
-  }
-  if (a > c) return a;
-  return b > c ? c : b;
 }
 
 function median5(a: number, b: number, c: number, d: number, e: number): number {
@@ -432,34 +423,24 @@ function extractOvertoneCleanedPeaks(
   const maxBin = Math.min(spec.length - 2, Math.ceil(maxHz / binHz));
   if (maxBin <= minBin) return [];
 
-  // 1. Subtract local moving-window spectral noise floor (±14 bins ≈ ±38 Hz)
-  // This flattens pink-noise 1/f spectral tilt and suppresses residual drum/reverb wash
+  // 1. Register-adaptive local spectral noise-floor subtraction:
+  // Use a narrow ±3 bin window in the bass (<180 Hz) so low roots (Ab1/F1/A1) aren't wiped out,
+  // and ±14 bins (~±38 Hz) above 180 Hz to flatten 1/f tilt and suppress residual drum/reverb wash.
   const clean = new Float32Array(maxBin + 2);
-  const radius = 14;
-  let runningSum = 0;
-  let runningCnt = 0;
-  for (let i = Math.max(1, minBin - radius); i <= Math.min(spec.length - 1, minBin + radius); i++) {
-    runningSum += spec[i];
-    runningCnt++;
-  }
-
   let peakMax = 1e-6;
   for (let k = minBin; k <= maxBin; k++) {
-    const localMean = runningSum / Math.max(1, runningCnt);
-    const val = Math.max(0, spec[k] - localMean * 1.05);
+    const hz = k * binHz;
+    const r = hz < 180 ? 3 : 14;
+    let sum = 0;
+    let cnt = 0;
+    for (let j = Math.max(1, k - r); j <= Math.min(spec.length - 1, k + r); j++) {
+      sum += spec[j];
+      cnt++;
+    }
+    const localMean = sum / Math.max(1, cnt);
+    const val = Math.max(0, spec[k] - localMean * (hz < 180 ? 0.75 : 1.05));
     clean[k] = val;
     if (val > peakMax) peakMax = val;
-
-    const outIdx = k - radius;
-    if (outIdx >= 1) {
-      runningSum -= spec[outIdx];
-      runningCnt--;
-    }
-    const inIdx = k + radius + 1;
-    if (inIdx < spec.length) {
-      runningSum += spec[inIdx];
-      runningCnt++;
-    }
   }
 
   // 2. Parabolic peak picking (sorted naturally from lowest frequency to highest)
@@ -479,15 +460,14 @@ function extractOvertoneCleanedPeaks(
     }
   }
 
-  // 3. Sub-harmonic overtone deconvolution (Chordino / Mauch style):
-  // Lower fundamentals radiate strong 2f (octave), 3f (+19st 5th), 4f (2 oct), 5f (+28st Major 3rd), 6f (5th).
-  // Subtract expected acoustic harmonic decay from matching upper peaks while keeping real chord intervals intact.
+  // 3. Gentle sub-harmonic overtone deconvolution:
+  // Tame bass overtones (2f..6f) without erasing real guitar/piano 3rds & 5ths.
   const harmonicFactors: Array<[number, number]> = [
-    [2, 0.36],
-    [3, 0.44], // 3rd harmonic (+19 st = P5 ghost)
-    [4, 0.22],
-    [5, 0.36], // 5th harmonic (+28 st = Major 3rd ghost on minor chords!)
-    [6, 0.20],
+    [2, 0.25],
+    [3, 0.22], // gently tame 5th overtone without erasing real P5
+    [4, 0.15],
+    [5, 0.14], // gently tame M3 overtone without flipping Major -> Minor
+    [6, 0.10],
   ];
 
   for (let i = 0; i < peaks.length; i++) {
@@ -562,12 +542,12 @@ function scoreChordEmission(
     const bThird = bs[st.definingThirdPc] ?? 0;
     const bFifth = bs[mod12(st.rootPc + 7)] ?? 0;
     const bestChordBass = Math.max(bRoot, bThird * 0.45, bFifth * 0.3);
-    bassScore = 0.35 * bRoot + 0.08 * bThird - 0.11 * Math.max(0, maxBass - bestChordBass);
+    bassScore = 0.48 * bRoot + 0.08 * bThird - 0.14 * Math.max(0, maxBass - bestChordBass);
   }
 
   const diatonicBonus = includeDiatonicBonus && st.isDiatonic ? 0.068 : 0;
   const missingSeventhPenalty =
-    st.requiredSeventhPc !== null && (ch[st.requiredSeventhPc] ?? 0) < 0.48 ? 0.26 : 0;
+    st.requiredSeventhPc !== null && (ch[st.requiredSeventhPc] ?? 0) < 0.62 ? 0.26 : 0;
   const weakSusPenalty =
     st.qualityId === 'sus4' && thirdVal < 0.56 ? 0.24 : 0;
 
@@ -704,38 +684,16 @@ export function analyzePcmChords(
     };
   }
 
-  // 1. Build musical time windows (beat-aligned 2-beat half-bars when BPM is provided, else windowSec)
+  // 1. Fine-grained 0.35s frames so Viterbi detects exact chord changes regardless of tempo drift
   const windows: Array<{ startSec: number; endSec: number }> = [];
-  if (options?.bpm && options.bpm >= 50 && options.bpm <= 210) {
-    const beatSec = 60 / options.bpm;
-    const beatsPerWin = options.bpm >= 150 ? 4 : 2;
-    const stepSec = beatSec * beatsPerWin;
-    const offset = Math.max(0, Math.min(stepSec * 0.9, options.beatOffsetSec ?? 0));
-
-    if (offset >= stepSec * 0.45) {
-      windows.push({ startSec: 0, endSec: Math.min(durationSec, offset) });
+  const stepSec = Math.max(0.25, Math.min(0.4, windowSec > 0 ? Math.min(windowSec, 0.35) : 0.35));
+  for (let t = 0; t + 0.15 < durationSec; t += stepSec) {
+    const end = Math.min(durationSec, t + stepSec);
+    if (durationSec - end < stepSec * 0.4) {
+      windows.push({ startSec: t, endSec: durationSec });
+      break;
     }
-    let cur = offset >= stepSec * 0.45 ? offset : 0;
-    while (cur + 0.25 < durationSec) {
-      const next = cur === 0 && offset > 0.05 ? offset + stepSec : cur + stepSec;
-      const clampedNext = Math.min(durationSec, next);
-      if (durationSec - clampedNext < stepSec * 0.35) {
-        windows.push({ startSec: cur, endSec: durationSec });
-        break;
-      }
-      windows.push({ startSec: cur, endSec: clampedNext });
-      cur = clampedNext;
-    }
-  } else {
-    const safeWin = Math.max(0.4, windowSec);
-    for (let t = 0; t + 0.2 < durationSec; t += safeWin) {
-      const end = Math.min(durationSec, t + safeWin);
-      if (end - t < safeWin * 0.3 && windows.length > 0) {
-        windows[windows.length - 1].endSec = end;
-        break;
-      }
-      windows.push({ startSec: t, endSec: end });
-    }
+    windows.push({ startSec: t, endSec: end });
   }
 
   if (windows.length === 0) {
@@ -961,8 +919,8 @@ export function analyzePcmChords(
               : 0.32;
         chroma[pc] += compressedAmp * regWeight;
       } else if (pk.hz < 60) {
-        // Low bass root still informs chord harmony mildly
-        chroma[pc] += compressedAmp * 0.45;
+        // Low bass root strongly anchors IV/I chord harmony (e.g. F1 / Ab1)
+        chroma[pc] += compressedAmp * 0.85;
       }
     }
 
@@ -973,8 +931,7 @@ export function analyzePcmChords(
     rawBass.push(maxB > 1e-5 ? bass.map(v => v / maxB) : new Array<number>(12).fill(0));
   }
 
-  // 7. Gentle 3-window median denoising on dense beat-synced timelines (>= 18 windows)
-  const useMedian = windows.length >= 18 && durationSec / windows.length <= 1.45;
+  // 7. HPSS already removed percussive transients; never median-filter across chord windows
   const frames: AnalyzedFrameFeature[] = [];
   const bassChromas: number[][] = [];
   const meanChroma = new Array<number>(12).fill(0);
@@ -982,18 +939,8 @@ export function analyzePcmChords(
   let audibleFrameCount = 0;
 
   for (let t = 0; t < windows.length; t++) {
-    let ch = rawChromas[t];
-    let bs = rawBass[t];
-    if (useMedian && t > 0 && t < windows.length - 1 && !silentFlags[t]) {
-      ch = new Array<number>(12);
-      bs = new Array<number>(12);
-      for (let p = 0; p < 12; p++) {
-        ch[p] = median3(rawChromas[t - 1][p], rawChromas[t][p], rawChromas[t + 1][p]);
-        bs[p] = median3(rawBass[t - 1][p], rawBass[t][p], rawBass[t + 1][p]);
-      }
-      const mc = Math.max(...ch, 1e-6);
-      for (let p = 0; p < 12; p++) ch[p] /= mc;
-    }
+    const ch = rawChromas[t];
+    const bs = rawBass[t];
 
     if (!silentFlags[t]) {
       audibleFrameCount++;
@@ -1098,39 +1045,10 @@ export function analyzePcmChords(
     }
   }
 
-  const switchPenaltyPass1 = T >= 10 ? 0.115 : 0.035;
-  let path = runViterbi(emitScores, T, S, switchPenaltyPass1);
-
-  // Pass 2: Core-Vocabulary Pruning on full songs (>= 16 frames)
-  // Retains all 6 diatonic triads + harmonic-minor V + up to 6 genuinely recurring borrowed/7th/sus4 chords
-  // (up to 12–13 real musical chords!) while eliminating 1-frame vocal/drum transient hallucinations.
-  if (T >= 16) {
-    const stateCounts = new Int32Array(S);
-    for (let t = 0; t < T; t++) {
-      if (!silentFlags[t]) stateCounts[path[t]]++;
-    }
-
-    const allowed = new Uint8Array(S);
-    for (let s = 0; s < S; s++) {
-      if (states[s].isDiatonic && (states[s].qualityId === 'Major' || states[s].qualityId === 'Minor')) {
-        allowed[s] = 1;
-      }
-    }
-
-    const minRecurringFrames = Math.max(2, Math.ceil(audibleFrameCount * 0.025));
-    const extras: Array<{ s: number; count: number }> = [];
-    for (let s = 0; s < S; s++) {
-      if (allowed[s] === 0 && stateCounts[s] >= minRecurringFrames) {
-        extras.push({ s, count: stateCounts[s] });
-      }
-    }
-    extras.sort((a, b) => b.count - a.count);
-    for (const ex of extras.slice(0, 6)) {
-      allowed[ex.s] = 1;
-    }
-
-    path = runViterbi(emitScores, T, S, 0.135, allowed);
-  }
+  // Scale switch penalty for 0.35s frames (~0.38 holds steady across beats, switches cleanly on real changes).
+  // No Pass-2 hard allowed-mask lockout so borrowed/modulating chords are never banned.
+  const switchPenaltyPass1 = T >= 10 ? 0.38 : 0.12;
+  const path = runViterbi(emitScores, T, S, switchPenaltyPass1);
 
   // Merge contiguous segments and absorb ultra-brief <0.42s single-window glitches on long tracks
   const rawSegments: AnalyzedChordSegment[] = [];

@@ -28,7 +28,6 @@ import {
 import {
   buildMusicologyReport,
   buildSyntheticDemoBuffer,
-  deconstructPcm,
   dissectSoloFromPolyphonicNotes,
   mixDownToMono,
   rekeySongDeconstruction,
@@ -39,6 +38,7 @@ import {
   type SongSection,
 } from '../../audio/songDeconstructor';
 import { playChordAudio } from '../../audio/synth';
+import { encodeAudioBuffersToWav } from '../../audio/wavExport';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
 import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
@@ -135,34 +135,107 @@ export const SongDeconstructorView: React.FC = () => {
 
   const bufferRef = useRef<AudioBuffer | null>(null);
   const stemBuffersRef = useRef<Partial<Record<StemSoloMode, AudioBuffer>>>({});
+  const stemUrlsRef = useRef<Partial<Record<StemSoloMode, string>>>({});
   const monoRef = useRef<Float32Array | null>(null);
-  const srcRef = useRef<AudioBufferSourceNode | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const mediaSrcRef = useRef<MediaElementAudioSourceNode | null>(null);
   const filterStage1Ref = useRef<BiquadFilterNode | null>(null);
   const filterStage2Ref = useRef<BiquadFilterNode | null>(null);
-  const startCtxTimeRef = useRef(0);
-  const startOffsetRef = useRef(0);
+  const activeUrlRef = useRef<string | null>(null);
+  const activeLoopRef = useRef<{ enabled: boolean; a: number; b: number; maxDur: number }>({
+    enabled: false,
+    a: 0,
+    b: 8,
+    maxDur: 0,
+  });
   const speedRef = useRef(1);
   const chordListRef = useRef<HTMLDivElement | null>(null);
   const activeChordBtnRef = useRef<HTMLButtonElement | null>(null);
   const rafRef = useRef(0);
 
+  const revokeStemUrls = useCallback(() => {
+    Object.values(stemUrlsRef.current).forEach(url => {
+      if (url) URL.revokeObjectURL(url);
+    });
+    stemUrlsRef.current = {};
+    activeUrlRef.current = null;
+  }, []);
+
+  const ensureAudioChain = useCallback(() => {
+    const ctx = getAudioContext();
+    if (!audioElRef.current) {
+      const el = new Audio();
+      el.preload = 'auto';
+      const pitchEl = el as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+      };
+      pitchEl.preservesPitch = true;
+      pitchEl.webkitPreservesPitch = true;
+      pitchEl.mozPreservesPitch = true;
+      audioElRef.current = el;
+    }
+    if (!mediaSrcRef.current) {
+      const mediaSrc = ctx.createMediaElementSource(audioElRef.current);
+      const f1 = ctx.createBiquadFilter();
+      const f2 = ctx.createBiquadFilter();
+      mediaSrc.connect(f1);
+      f1.connect(f2);
+      f2.connect(ctx.destination);
+      mediaSrcRef.current = mediaSrc;
+      filterStage1Ref.current = f1;
+      filterStage2Ref.current = f2;
+    }
+    return {
+      ctx,
+      el: audioElRef.current,
+      f1: filterStage1Ref.current!,
+      f2: filterStage2Ref.current!,
+    };
+  }, []);
+
+  const getOrCreateAudioUrl = useCallback((mode: StemSoloMode, useStem: boolean): string | null => {
+    const key: StemSoloMode = useStem ? mode : 'full';
+    const cached = stemUrlsRef.current[key];
+    if (cached) return cached;
+    const buf = useStem ? stemBuffersRef.current[mode] : bufferRef.current;
+    if (!buf) return null;
+    const wav = encodeAudioBuffersToWav([{ buffer: buf, volume: 1, muted: false }]);
+    if (!wav) return null;
+    const url = URL.createObjectURL(wav);
+    stemUrlsRef.current[key] = url;
+    return url;
+  }, []);
+
   const stopPlayback = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
-    try {
-      srcRef.current?.stop();
-    } catch {
-      // already stopped
+    const el = audioElRef.current;
+    if (el) {
+      el.pause();
     }
-    srcRef.current?.disconnect();
-    filterStage1Ref.current?.disconnect();
-    filterStage2Ref.current?.disconnect();
-    srcRef.current = null;
-    filterStage1Ref.current = null;
-    filterStage2Ref.current = null;
     setPlaying(false);
   }, []);
 
-  useEffect(() => () => stopPlayback(), [stopPlayback]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(rafRef.current);
+      audioElRef.current?.pause();
+      if (audioElRef.current) {
+        audioElRef.current.removeAttribute('src');
+        audioElRef.current.load();
+      }
+      mediaSrcRef.current?.disconnect();
+      filterStage1Ref.current?.disconnect();
+      filterStage2Ref.current?.disconnect();
+      mediaSrcRef.current = null;
+      filterStage1Ref.current = null;
+      filterStage2Ref.current = null;
+      audioElRef.current = null;
+      revokeStemUrls();
+    },
+    [revokeStemUrls]
+  );
 
   // 2-stage natural studio crossover EQ for instant 0 MB stem soloing (avoiding boxy telephone bandpass!)
   const applyFilterChainMode = useCallback(
@@ -221,8 +294,11 @@ export const SongDeconstructorView: React.FC = () => {
         candidateStem && offsetSec < candidateStem.duration - 0.15 ? candidateStem : undefined;
       const buf = separatedStemBuf ?? bufferRef.current;
       if (!buf) return;
-      stopPlayback();
-      const ctx = getAudioContext();
+      const url = getOrCreateAudioUrl(activeMode, Boolean(separatedStemBuf));
+      if (!url) return;
+
+      cancelAnimationFrame(rafRef.current);
+      const { ctx, el, f1, f2 } = ensureAudioChain();
       if (ctx.state === 'suspended') {
         try {
           await ctx.resume();
@@ -231,58 +307,73 @@ export const SongDeconstructorView: React.FC = () => {
         }
       }
 
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.value = speedRef.current;
-      if (useLoop && effB > effA + 0.5 && effA < buf.duration - 0.1) {
-        src.loop = true;
-        src.loopStart = Math.max(0, effA);
-        src.loopEnd = Math.min(buf.duration, effB);
-      }
-
-      const f1 = ctx.createBiquadFilter();
-      const f2 = ctx.createBiquadFilter();
       applyFilterChainMode(f1, f2, separatedStemBuf ? 'full' : activeMode);
 
-      src.connect(f1);
-      f1.connect(f2);
-      f2.connect(ctx.destination);
+      if (activeUrlRef.current !== url) {
+        activeUrlRef.current = url;
+        el.src = url;
+      }
+      const pitchEl = el as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+      };
+      pitchEl.preservesPitch = true;
+      pitchEl.webkitPreservesPitch = true;
+      pitchEl.mozPreservesPitch = true;
+      el.playbackRate = speedRef.current;
 
       const safeOffset = Math.max(0, Math.min(buf.duration - 0.05, offsetSec));
-      src.start(0, safeOffset);
-      srcRef.current = src;
-      filterStage1Ref.current = f1;
-      filterStage2Ref.current = f2;
-      startCtxTimeRef.current = ctx.currentTime;
-      startOffsetRef.current = safeOffset;
-      setPlayheadSec(safeOffset);
-      setPlaying(true);
+      activeLoopRef.current = {
+        enabled: useLoop && effB > effA + 0.5 && effA < buf.duration - 0.1,
+        a: Math.max(0, effA),
+        b: Math.min(buf.duration, effB),
+        maxDur: buf.duration,
+      };
+      try {
+        el.currentTime = safeOffset;
+      } catch {
+        // metadata not ready yet; seek once loaded
+        el.addEventListener(
+          'loadedmetadata',
+          () => {
+            el.currentTime = Math.max(0, Math.min(buf.duration - 0.05, safeOffset));
+          },
+          { once: true }
+        );
+      }
 
-      src.onended = () => {
-        if (srcRef.current === src) {
-          cancelAnimationFrame(rafRef.current);
-          setPlaying(false);
-        }
+      setPlayheadSec(safeOffset);
+      el.onended = () => {
+        cancelAnimationFrame(rafRef.current);
+        setPlaying(false);
       };
 
+      try {
+        await el.play();
+      } catch {
+        setPlaying(false);
+        return;
+      }
+      setPlaying(true);
+
       const tick = () => {
-        if (!srcRef.current) return;
-        const elapsed = (ctx.currentTime - startCtxTimeRef.current) * speedRef.current;
-        let cur = startOffsetRef.current + elapsed;
-        if (useLoop && effB > effA + 0.5 && effA < buf.duration - 0.1) {
-          const span = Math.min(buf.duration, effB) - Math.max(0, effA);
-          if (span > 0.1) {
-            cur = Math.max(0, effA) + (((cur - Math.max(0, effA)) % span) + span) % span;
-          }
-        } else if (cur >= buf.duration) {
-          cur = buf.duration;
+        const audio = audioElRef.current;
+        if (!audio || audio.paused) return;
+        let cur = audio.currentTime;
+        const lp = activeLoopRef.current;
+        if (lp.enabled && cur >= lp.b) {
+          audio.currentTime = lp.a;
+          cur = lp.a;
+        } else if (cur >= lp.maxDur) {
+          cur = lp.maxDur;
         }
         setPlayheadSec(cur);
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [applyFilterChainMode, loopA, loopB, loopEnabled, stemMode, stopPlayback]
+    [applyFilterChainMode, ensureAudioChain, getOrCreateAudioUrl, loopA, loopB, loopEnabled, stemMode]
   );
 
   // Live-update stem filter or swap to separated stem buffer while playing
@@ -299,34 +390,43 @@ export const SongDeconstructorView: React.FC = () => {
 
   useEffect(() => {
     speedRef.current = speed;
-    if (srcRef.current) {
-      const ctx = getAudioContext();
-      startOffsetRef.current = playheadSec;
-      startCtxTimeRef.current = ctx.currentTime;
-      srcRef.current.playbackRate.value = speed;
+    const el = audioElRef.current;
+    if (el) {
+      const pitchEl = el as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+      };
+      pitchEl.preservesPitch = true;
+      pitchEl.webkitPreservesPitch = true;
+      pitchEl.mozPreservesPitch = true;
+      el.playbackRate = speed;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speed]);
 
   useEffect(() => {
-    const src = srcRef.current;
-    if (!playing || !src || !src.buffer) return;
-    if (loopEnabled && loopB > loopA + 0.5 && loopA < src.buffer.duration - 0.1) {
-      src.loop = true;
-      src.loopStart = Math.max(0, loopA);
-      src.loopEnd = Math.min(src.buffer.duration, loopB);
-      if (playheadSec < loopA || playheadSec >= loopB) {
-        void startPlaybackAt(loopA, { loop: true, a: loopA, b: loopB });
-      }
-    } else {
-      src.loop = false;
+    const buf = bufferRef.current;
+    if (!playing || !buf) return;
+    const active = loopEnabled && loopB > loopA + 0.5 && loopA < buf.duration - 0.1;
+    activeLoopRef.current = {
+      enabled: active,
+      a: Math.max(0, loopA),
+      b: Math.min(buf.duration, loopB),
+      maxDur: buf.duration,
+    };
+    if (active && (playheadSec < loopA || playheadSec >= loopB)) {
+      void startPlaybackAt(loopA, { loop: true, a: loopA, b: loopB });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loopEnabled, loopA, loopB]);
 
   const runAnalysisOnBuffer = useCallback(
-    async (buf: AudioBuffer, title: string) => {
+    async (buf: AudioBuffer, title: string, sourceFile?: File) => {
       stopPlayback();
+      revokeStemUrls();
+      if (sourceFile) {
+        stemUrlsRef.current.full = URL.createObjectURL(sourceFile);
+      }
       bufferRef.current = buf;
       stemBuffersRef.current = {};
       setStemsSeparated(false);
@@ -355,7 +455,7 @@ export const SongDeconstructorView: React.FC = () => {
         'success'
       );
     },
-    [preferFlats, stopPlayback]
+    [preferFlats, revokeStemUrls, stopPlayback]
   );
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -367,7 +467,7 @@ export const SongDeconstructorView: React.FC = () => {
       const arr = await file.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arr);
       const cleanName = file.name.replace(/\.[^.]+$/, '');
-      await runAnalysisOnBuffer(decoded, cleanName);
+      await runAnalysisOnBuffer(decoded, cleanName, file);
     } catch {
       showToast('Could not decode audio file. Try MP3, WAV, M4A, or OGG.', 'danger');
     } finally {
@@ -473,6 +573,13 @@ export const SongDeconstructorView: React.FC = () => {
         bass: makeMonoBuf(res.bass),
         air: makeMonoBuf(res.drums),
       };
+      // Clear cached stem URLs (keeping 'full') so newly separated stems encode on demand
+      (['lead', 'guitar', 'bass', 'air'] as StemSoloMode[]).forEach(k => {
+        if (stemUrlsRef.current[k]) {
+          URL.revokeObjectURL(stemUrlsRef.current[k]!);
+          delete stemUrlsRef.current[k];
+        }
+      });
       setStemsSeparated(true);
 
       if (res.engine === 'onnx-stems') {
@@ -481,7 +588,12 @@ export const SongDeconstructorView: React.FC = () => {
         for (let i = 0; i < harmonicLen; i++) {
           cleanHarmonic[i] = 0.65 * res.instruments[i] + 0.35 * res.bass[i];
         }
-        const cleaned = deconstructPcm(cleanHarmonic, res.sampleRate, preferFlats);
+        const { analysis: cleaned } = await runDeconstructInWorker(
+          cleanHarmonic,
+          res.sampleRate,
+          preferFlats,
+          msg => setNeuralBusy(msg)
+        );
         const stemDurSec = cleanHarmonic.length / res.sampleRate;
         setAnalysis(prev => {
           if (!prev) return cleaned;

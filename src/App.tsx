@@ -50,7 +50,7 @@ import { BeatGridOverlay } from './components/BeatGridOverlay';
 import { ExportDock } from './components/ExportDock';
 import { OnboardingTour } from './components/OnboardingTour';
 import { MidiLearnHost } from './components/MidiLearnHost';
-import { SYNC_APPLIED_EVENT } from './sync/refresh';
+import { emitSyncApplied, SYNC_APPLIED_EVENT } from './sync/refresh';
 import {
   decodeSharePayload,
   loadSnapshots,
@@ -464,7 +464,8 @@ const AppShell: React.FC = () => {
         // ignore quota overflow
       }
       recallSnapshot(validSnap.id);
-      window.location.reload();
+      emitSyncApplied();
+      showToast(`Restored snapshot "${validSnap.name}".`, 'success');
     });
   }, []);
 
@@ -487,6 +488,16 @@ const AppShell: React.FC = () => {
     window.addEventListener('keydown', onHotkey);
     return () => window.removeEventListener('keydown', onHotkey);
   }, [toggleMetronome, toggleDrone, activeTab]);
+
+  const unloadPersistentTab = (tabId: AppTab, label: string) => {
+    setVisitedPersistent(prev => {
+      if (!prev.has(tabId)) return prev;
+      const next = new Set(prev);
+      next.delete(tabId);
+      return next;
+    });
+    showToast(`Unloaded ${label} from memory.`, 'info');
+  };
 
   // Track visited audio-active tabs so they stay mounted in the background once opened
   useEffect(() => {
@@ -757,6 +768,31 @@ const AppShell: React.FC = () => {
                           {!sidebarCollapsed && item.id === 'midi' && midiConnected && (
                             <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
                           )}
+                          {!sidebarCollapsed &&
+                            PERSISTENT_AUDIO_TABS.includes(item.id) &&
+                            visitedPersistent.has(item.id) &&
+                            !active && (
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  unloadPersistentTab(item.id, item.label);
+                                }}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    unloadPersistentTab(item.id, item.label);
+                                  }
+                                }}
+                                title={`Unload ${item.label} from memory`}
+                                aria-label={`Unload ${item.label} from memory`}
+                                className="p-0.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 transition shrink-0"
+                              >
+                                <X className="w-3 h-3" />
+                              </span>
+                            )}
                         </button>
                       </React.Fragment>
                     );

@@ -98,7 +98,7 @@ export async function runDissectSoloInWorker(
   const worker = getDeconWorker();
   const s0 = Math.max(0, Math.floor(startSec * sampleRate));
   const s1 = Math.min(mono.length, Math.ceil(endSec * sampleRate));
-  if (!worker || s1 - s0 < sampleRate * 4) {
+  if (!worker) {
     return dissectSoloPcm(mono, sampleRate, startSec, endSec, keyRootPc, isMinorKey, chordTimeline, bpm);
   }
 
