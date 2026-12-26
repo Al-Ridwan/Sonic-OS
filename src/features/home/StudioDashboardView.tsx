@@ -59,7 +59,7 @@ const FLAGSHIP_TOOLS: LaunchCard[] = [
   {
     tab: 'academy',
     title: 'Music Academy (10 Labs)',
-    subtitle: 'Guitar Solo Lab, Vocal Coach, Sight-Reading, Rhythm & 26 Lessons',
+    subtitle: 'Guitar Solo Lab, Vocal Coach, Sight-Reading, Rhythm & 62 Lessons',
     badge: '10 Labs',
     accent: 'from-amber-500/25 to-rose-500/10 border-amber-400/45',
     icon: Trophy,

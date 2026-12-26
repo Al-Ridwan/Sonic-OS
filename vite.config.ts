@@ -90,7 +90,7 @@ export default defineConfig(({ mode }) => {
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',
         short_name: 'SONIC.OS',
-        description: 'Offline cross-platform musician studio with 33 tools: tuner, kalimba, piano, chords, looper, drums, synth, AI coach, session recorder, and more.',
+        description: 'Offline cross-platform musician studio with 35 tools: Song Deconstructor, Music Academy, tuner, kalimba, piano, chords, looper, drums, synth, AI coach, session recorder, and more.',
         theme_color: '#060912',
         background_color: '#060912',
         display: 'standalone',
