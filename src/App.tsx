@@ -612,8 +612,8 @@ const AppShell: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Top Header (with Command Search + Sound Voice parity!) */}
-      <header className="md:hidden flex items-center justify-between gap-2 px-3 py-2.5 border-b border-cyan-500/15 bg-[#070b15]/96 sticky top-0 z-30">
+      {/* Mobile Top Header (with iOS Dynamic Island safe-area clearance + Command Search + Sound Voice) */}
+      <header className="md:hidden flex items-center justify-between gap-2 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] border-b border-cyan-500/15 bg-[#070b15]/96 backdrop-blur-md sticky top-0 z-30">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
