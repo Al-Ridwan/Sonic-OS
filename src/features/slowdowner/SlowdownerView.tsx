@@ -22,6 +22,7 @@ import {
   type StemLevels,
   type StemMixerHandle,
 } from '../../audio/stemSeparator';
+import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
 import { useStudio } from '../../context/AppContext';
 
 const STEM_META: { id: StemId; label: string; sub: string; accent: string }[] = [
@@ -261,7 +262,7 @@ export const SlowdownerView: React.FC = () => {
             Offline Audio Slowdowner, 4-Stem Isolator &amp; Chord Analyzer
           </h1>
           <p className="text-xs text-slate-400">
-            Load any local MP3/WAV to isolate/mute stems in real time (0 MB offline DSP), slow down solos (50%–150%), loop A–B, and extract chords
+            Load any local MP3/WAV to isolate/mute stems (0 MB instant DSP or optional HTDemucs ONNX), slow down solos (50%–150%), loop A–B, and extract chords
           </p>
         </div>
 
@@ -300,6 +301,8 @@ export const SlowdownerView: React.FC = () => {
           />
         </div>
       </div>
+
+      <NeuralAudioPackBar mode="stems" compact />
 
       {analyzeError && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">

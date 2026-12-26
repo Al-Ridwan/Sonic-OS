@@ -4,6 +4,7 @@ import { transcribePolyphonicAudioBuffer } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playSingleNote } from '../../audio/synth';
+import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
 import { useStudio } from '../../context/AppContext';
 import { KALIMBA_LAYOUTS } from '../../theory/kalimba';
 import { downloadMidiFile } from '../../theory/midiExport';
@@ -234,7 +235,7 @@ export const TranscriberView: React.FC = () => {
             Live Audio-to-MIDI, Guitar TAB &amp; Kalimba Transcriber
           </h1>
           <p className="text-xs text-slate-400">
-            Sing, hum, or pluck a riff — SONIC.OS transcribes it offline into Guitar TAB, Kalimba KTab &amp; downloadable .MID
+            Sing, hum, or upload audio — runs 0 MB offline DSP or optional Basic Pitch ONNX for polyphonic Guitar TAB, Kalimba KTab &amp; .MID
           </p>
         </div>
 
@@ -292,6 +293,8 @@ export const TranscriberView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <NeuralAudioPackBar mode="pitch" compact />
 
       {err && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Square, Play, Trash2, Download, Volume2, VolumeX, AlertTriangle } from 'lucide-react';
+import { Mic, Square, Play, Trash2, Download, Volume2, VolumeX, AlertTriangle, Layers } from 'lucide-react';
+import { separateAudioBufferStems } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import { getChannelInput } from '../../audio/studioBus';
 import { encodeAudioBuffersToWav } from '../../audio/wavExport';
+import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
 import { useStudio } from '../../context/AppContext';
 
 interface LoopTrack {
@@ -45,6 +47,7 @@ export const LooperView: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [stemImporting, setStemImporting] = useState<string | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -206,6 +209,44 @@ export const LooperView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleImportSongStems = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setStemImporting(`Separating "${file.name}" into 4 loop tracks (Demucs / Worker)...`);
+    try {
+      stopPlayback();
+      const ctx = getAudioContext();
+      const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+      const res = await separateAudioBufferStems(decoded);
+      const makeBuf = (pcm: Float32Array) => {
+        const ab = ctx.createBuffer(1, pcm.length, res.sampleRate);
+        ab.getChannelData(0).set(pcm);
+        return ab;
+      };
+      const stemDefs: Array<{ id: number; name: string; buf: AudioBuffer }> = [
+        { id: 1, name: 'Track 1 (Guitar / Keys)', buf: makeBuf(res.instruments) },
+        { id: 2, name: 'Track 2 (Vocals / Lead)', buf: makeBuf(res.vocals) },
+        { id: 3, name: 'Track 3 (Bass)', buf: makeBuf(res.bass) },
+        { id: 4, name: 'Track 4 (Drums)', buf: makeBuf(res.drums) },
+      ];
+      const nextTracks: LoopTrack[] = stemDefs.map(s => ({
+        id: s.id,
+        name: s.name,
+        buffer: s.buf,
+        peaks: computePeaks(s.buf),
+        volume: 0.85,
+        muted: false,
+      }));
+      setTracks(nextTracks);
+    } catch {
+      setError('Could not separate audio file into stems. Try an MP3 or WAV file.');
+    } finally {
+      setStemImporting(null);
+      e.target.value = '';
+    }
+  };
+
   const hasAnyTrack = tracks.some(t => t.buffer !== null);
 
   return (
@@ -242,6 +283,18 @@ export const LooperView: React.FC = () => {
             {isPlaying ? 'Stop All' : 'Play All'}
           </button>
 
+          <label className="px-3.5 py-2 rounded-xl border border-fuchsia-400/45 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-fuchsia-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition">
+            <Layers className="w-3.5 h-3.5" />
+            {stemImporting ? 'Splitting...' : 'Split Song → 4 Stems'}
+            <input
+              type="file"
+              accept="audio/*"
+              disabled={Boolean(stemImporting)}
+              onChange={e => void handleImportSongStems(e)}
+              className="hidden"
+            />
+          </label>
+
           <button
             onClick={handleExportWav}
             disabled={!hasAnyTrack}
@@ -251,6 +304,15 @@ export const LooperView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {stemImporting && (
+        <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-4 py-3 text-xs text-cyan-200 flex items-center gap-2 font-mono">
+          <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
+          <span>{stemImporting}</span>
+        </div>
+      )}
+
+      <NeuralAudioPackBar mode="stems" compact />
 
       {error && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-center gap-2">

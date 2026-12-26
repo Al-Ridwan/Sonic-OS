@@ -17,16 +17,6 @@ import {
 } from 'lucide-react';
 import { askNeuralCoach, analyzeStudioTelemetry } from '../../ai/coachEngine';
 import {
-  BASIC_PITCH_ONNX_URLS,
-  cacheLocalModelFile,
-  downloadAndCacheModelPack,
-  findCachedModelByKind,
-  formatBytes,
-  HTDEMUCS_VARIANTS,
-  removeCachedModel,
-  type DemucsVariantOption,
-} from '../../ai/modelCache';
-import {
   separateAudioBufferStems,
   transcribePolyphonicAudioBuffer,
 } from '../../ai/onnxWorkerClient';
@@ -48,6 +38,7 @@ import {
 import { playChordAudio } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
+import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
 import { showToast } from '../../components/studioDialogBus';
 import { Button, Panel } from '../../components/ui';
@@ -93,11 +84,6 @@ export const SongDeconstructorView: React.FC = () => {
   const [solo, setSolo] = useState<SoloDissection | null>(null);
   const [selectedChord, setSelectedChord] = useState<RomanChordItem | null>(null);
   const [soloEngineLabel, setSoloEngineLabel] = useState<string>('Monophonic Pitch DSP');
-  const [basicPitchPack, setBasicPitchPack] = useState(() => findCachedModelByKind('basic-pitch') ?? null);
-  const [stemsPack, setStemsPack] = useState(() => findCachedModelByKind('stems-onnx') ?? null);
-  const [installingPack, setInstallingPack] = useState(false);
-  const [selectedDemucsId, setSelectedDemucsId] = useState<DemucsVariantOption['id']>('6s-fp16');
-  const [demucsProgress, setDemucsProgress] = useState<string | null>(null);
   const [neuralBusy, setNeuralBusy] = useState<string | null>(null);
   const [stemsSeparated, setStemsSeparated] = useState(false);
 
@@ -329,62 +315,6 @@ export const SongDeconstructorView: React.FC = () => {
     setSolo(res);
     setSoloEngineLabel('Monophonic Pitch DSP');
     showToast(`Solo dissected (${a.toFixed(1)}s–${b.toFixed(1)}s): ${res.detectedScale}`, 'success');
-  };
-
-  const handleInstallBasicPitch = async () => {
-    setInstallingPack(true);
-    try {
-      const rec = await downloadAndCacheModelPack(BASIC_PITCH_ONNX_URLS, 'basic-pitch-nmp.onnx', 'basic-pitch');
-      setBasicPitchPack(rec);
-      showToast(`Basic Pitch ONNX (${formatBytes(rec.sizeBytes)}) cached offline!`, 'success');
-    } catch {
-      showToast('Download blocked or offline. You can also drop any .onnx file manually.', 'danger');
-    } finally {
-      setInstallingPack(false);
-    }
-  };
-
-  const handleInstallDemucs = async () => {
-    const variant = HTDEMUCS_VARIANTS.find(v => v.id === selectedDemucsId) ?? HTDEMUCS_VARIANTS[0];
-    setDemucsProgress(`Connecting ${variant.sizeHint}...`);
-    try {
-      const rec = await downloadAndCacheModelPack(
-        variant.urls,
-        variant.fileName,
-        'stems-onnx',
-        (pct, loaded) => {
-          setDemucsProgress(`Downloading ${variant.id} ${pct}% (${formatBytes(loaded)})...`);
-        }
-      );
-      setStemsPack(rec);
-      showToast(`${variant.fileName} (${formatBytes(rec.sizeBytes)}) cached offline!`, 'success');
-    } catch {
-      showToast('Could not download HTDemucs ONNX. Check storage space or load a local .onnx file.', 'danger');
-    } finally {
-      setDemucsProgress(null);
-    }
-  };
-
-  const handleRemovePack = async (kind: 'basic-pitch' | 'stems-onnx', cacheKey: string) => {
-    await removeCachedModel(cacheKey);
-    if (kind === 'basic-pitch') setBasicPitchPack(null);
-    if (kind === 'stems-onnx') setStemsPack(null);
-    showToast('Removed offline model pack and freed device storage.', 'info');
-  };
-
-  const handleDropCustomOnnx = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const rec = await cacheLocalModelFile(file);
-      if (rec.kind === 'basic-pitch') setBasicPitchPack(rec);
-      if (rec.kind === 'stems-onnx') setStemsPack(rec);
-      showToast(`Cached ${file.name} (${formatBytes(rec.sizeBytes)}) for offline inference!`, 'success');
-    } catch {
-      showToast('Could not cache ONNX model file.', 'danger');
-    } finally {
-      e.target.value = '';
-    }
   };
 
   const handleNeuralSoloDissect = async () => {
@@ -628,94 +558,29 @@ export const SongDeconstructorView: React.FC = () => {
         </Panel>
       )}
 
-      {/* NEURAL AUDIO ENGINE PACK BAR (OPT-IN ONNX) */}
-      <Panel className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-bold text-white flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 sonic-accent" />
-            Neural Audio Packs (On-Device ONNX):
-          </span>
-          {basicPitchPack ? (
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] inline-flex items-center gap-1.5">
-              Basic Pitch ONNX ({formatBytes(basicPitchPack.sizeBytes)})
-              <button
-                type="button"
-                title="Remove Basic Pitch pack to free storage"
-                onClick={() => void handleRemovePack('basic-pitch', basicPitchPack.cacheKey)}
-                className="text-emerald-200/70 hover:text-rose-300 cursor-pointer"
-              >
-                ×
-              </button>
-            </span>
-          ) : (
-            <Button
-              variant="neon"
-              onClick={() => void handleInstallBasicPitch()}
-              disabled={installingPack}
-              className="text-[11px] py-1 px-2.5"
-            >
-              {installingPack ? 'Downloading...' : 'Install Basic Pitch (~230 KB)'}
-            </Button>
-          )}
-          {stemsPack ? (
-            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-mono text-[10px] inline-flex items-center gap-1.5">
-              {stemsPack.name} ({formatBytes(stemsPack.sizeBytes)})
-              <button
-                type="button"
-                title="Remove Demucs pack to switch tiers or free storage"
-                onClick={() => void handleRemovePack('stems-onnx', stemsPack.cacheKey)}
-                className="text-cyan-200/70 hover:text-rose-300 cursor-pointer"
-              >
-                ×
-              </button>
-            </span>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="Choose HTDemucs ONNX Model Tier"
-                value={selectedDemucsId}
-                onChange={e => setSelectedDemucsId(e.target.value as DemucsVariantOption['id'])}
-                disabled={Boolean(demucsProgress)}
-                className="bg-[#060a14] border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-cyan-400"
-              >
-                {HTDEMUCS_VARIANTS.map(v => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
+      {/* NEURAL AUDIO ENGINE PACK BAR (SHARED STUDIO-WIDE ONNX PACKS) */}
+      <NeuralAudioPackBar
+        mode="both"
+        extraRight={
+          <>
+            {stemsSeparated && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 font-mono text-[10px]">
+                4-Stem Isolation Active
+              </span>
+            )}
+            {analysis && (
               <Button
-                onClick={() => void handleInstallDemucs()}
-                disabled={Boolean(demucsProgress)}
-                className="text-[11px] py-1 px-2.5"
+                onClick={() => void handleSeparateStemsAndReanalyze()}
+                disabled={Boolean(neuralBusy)}
+                className="text-[11px] py-1 px-2.5 flex items-center gap-1"
               >
-                {demucsProgress ?? 'Install Demucs'}
+                <Layers className="w-3.5 h-3.5 sonic-accent" />
+                Separate 4 Stems &amp; Clean Chords
               </Button>
-            </div>
-          )}
-          {stemsSeparated && (
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 font-mono text-[10px]">
-              4-Stem Isolation Active
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {analysis && (
-            <Button
-              onClick={() => void handleSeparateStemsAndReanalyze()}
-              disabled={Boolean(neuralBusy)}
-              className="text-[11px] py-1 px-2.5 flex items-center gap-1"
-            >
-              <Layers className="w-3.5 h-3.5 sonic-accent" />
-              Separate 4 Stems &amp; Clean Chords
-            </Button>
-          )}
-          <label className="px-2.5 py-1 rounded-xl border border-slate-700 bg-black/40 hover:border-cyan-400/50 text-[11px] text-slate-300 cursor-pointer transition">
-            Load Custom .ONNX
-            <input type="file" accept=".onnx" onChange={e => void handleDropCustomOnnx(e)} className="hidden" />
-          </label>
-        </div>
-      </Panel>
+            )}
+          </>
+        }
+      />
 
       {!analysis ? (
         <Panel className="p-8 text-center space-y-4">

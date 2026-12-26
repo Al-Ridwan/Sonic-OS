@@ -33,6 +33,7 @@ import {
 } from '../../ai/visionOcr';
 import { getAudioContext } from '../../audio/context';
 import { getChannelInput } from '../../audio/studioBus';
+import { NeuralAudioPackBar, PACKS_UPDATED_EVENT } from '../../components/NeuralAudioPackBar';
 import { useStudio } from '../../context/AppContext';
 
 interface ModularPack {
@@ -108,6 +109,12 @@ export const AiLabsView: React.FC = () => {
 
   // Local .nam / .onnx Modular Cache & Live NAM Amp Audition
   const [cachedModels, setCachedModels] = useState<CachedModelRecord[]>(() => listCachedModels());
+
+  useEffect(() => {
+    const sync = () => setCachedModels(listCachedModels());
+    window.addEventListener(PACKS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PACKS_UPDATED_EVENT, sync);
+  }, []);
   const [namProfile, setNamProfile] = useState<NamProfileSummary | null>(null);
   const [namLive, setNamLive] = useState(false);
   const [namMode, setNamMode] = useState<string | null>(null);
@@ -607,6 +614,8 @@ export const AiLabsView: React.FC = () => {
             )}
           </div>
         </div>
+
+        <NeuralAudioPackBar mode="both" compact />
 
         {namProfile && (
           <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
