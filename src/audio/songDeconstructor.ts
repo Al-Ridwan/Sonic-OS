@@ -191,13 +191,17 @@ function chordToRoman(
 function estimateBpm(samples: Float32Array, sampleRate: number): number {
   const frameSize = 1024;
   const hop = 512;
-  const numFrames = Math.min(4000, Math.floor((samples.length - frameSize) / hop));
-  if (numFrames < 32) return 100;
+  const totalFrames = Math.floor((samples.length - frameSize) / hop);
+  if (totalFrames < 32) return 100;
 
-  const energies = new Float32Array(numFrames);
-  for (let f = 0; f < numFrames; f++) {
+  // Analyze up to 45s from the musical body (starting 25% into long songs) so quiet beatless intros don't fool BPM!
+  const windowFrames = Math.min(4000, totalFrames);
+  const startFrame = totalFrames > 5000 ? Math.floor((totalFrames - windowFrames) * 0.35) : 0;
+
+  const energies = new Float32Array(windowFrames);
+  for (let f = 0; f < windowFrames; f++) {
     let sum = 0;
-    const base = f * hop;
+    const base = (startFrame + f) * hop;
     for (let i = 0; i < frameSize; i++) {
       const v = samples[base + i];
       sum += v * v;
@@ -206,21 +210,21 @@ function estimateBpm(samples: Float32Array, sampleRate: number): number {
   }
 
   // Half-wave rectified onset flux
-  const flux = new Float32Array(numFrames);
-  for (let f = 1; f < numFrames; f++) {
+  const flux = new Float32Array(windowFrames);
+  for (let f = 1; f < windowFrames; f++) {
     const diff = energies[f] - energies[f - 1];
     flux[f] = diff > 0 ? diff : 0;
   }
 
   const fps = sampleRate / hop;
   const minLag = Math.max(4, Math.floor((60 / 175) * fps));
-  const maxLag = Math.min(numFrames - 2, Math.ceil((60 / 65) * fps));
+  const maxLag = Math.min(windowFrames - 2, Math.ceil((60 / 65) * fps));
 
   let bestLag = Math.round((60 / 108) * fps);
   let bestScore = -1;
   for (let lag = minLag; lag <= maxLag; lag++) {
     let rawScore = 0;
-    for (let i = 0; i < numFrames - lag; i++) {
+    for (let i = 0; i < windowFrames - lag; i++) {
       rawScore += flux[i] * flux[i + lag];
     }
     // Ellis (2007) log-Gaussian tempo prior centered around 112 BPM to avoid octave (half/double-time) errors
@@ -856,8 +860,9 @@ export function dissectSoloPcm(
   const hop = Math.max(512, Math.floor(sampleRate * 0.045)); // ~45ms frames
   const frameBuf = new Float32Array(frameSize);
 
-  // Simple high-pass at ~180 Hz so kick/sub-bass doesn't confuse lead pitch detection
-  const hpAlpha = Math.exp((-2 * Math.PI * 180) / sampleRate);
+  // Bandpass filter (~240 Hz – 2600 Hz) strips kick/bass AND hi-hat/cymbal noise on dense real MP3 mixes
+  const hpAlpha = Math.exp((-2 * Math.PI * 240) / sampleRate);
+  const lpAlpha = 1 - Math.exp((-2 * Math.PI * 2600) / sampleRate);
 
   const rawPitches: Array<{ t: number; midi: number; exactMidi: number } | null> = [];
   let voicedFrames = 0;
@@ -866,13 +871,15 @@ export function dissectSoloPcm(
   for (let pos = s0; pos + frameSize < s1; pos += hop) {
     totalFrames++;
     let prevX = mono[pos] ?? 0;
-    let prevY = 0;
+    let prevHp = 0;
+    let prevLp = 0;
     for (let i = 0; i < frameSize; i++) {
       const x = mono[pos + i];
-      const y = hpAlpha * (prevY + x - prevX);
+      const hp = hpAlpha * (prevHp + x - prevX);
       prevX = x;
-      prevY = y;
-      frameBuf[i] = y;
+      prevHp = hp;
+      prevLp += lpAlpha * (hp - prevLp);
+      frameBuf[i] = prevLp;
     }
     const { freq: hz } = detectPitchFromBuffer(frameBuf, sampleRate);
     if (hz !== null && hz >= 140 && hz <= 1600) {

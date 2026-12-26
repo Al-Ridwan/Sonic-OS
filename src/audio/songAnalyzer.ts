@@ -33,12 +33,12 @@ const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.3
 const CHORD_TEMPLATES: { qualityId: string; suffix: string; intervals: number[]; penalty: number }[] = [
   { qualityId: 'Major', suffix: '', intervals: [0, 4, 7], penalty: 0 },
   { qualityId: 'Minor', suffix: 'm', intervals: [0, 3, 7], penalty: 0 },
-  { qualityId: '7', suffix: '7', intervals: [0, 4, 7, 10], penalty: 0.065 },
-  { qualityId: 'maj7', suffix: 'maj7', intervals: [0, 4, 7, 11], penalty: 0.08 },
-  { qualityId: 'm7', suffix: 'm7', intervals: [0, 3, 7, 10], penalty: 0.065 },
-  { qualityId: 'sus4', suffix: 'sus4', intervals: [0, 5, 7], penalty: 0.075 },
-  { qualityId: 'sus2', suffix: 'sus2', intervals: [0, 2, 7], penalty: 0.075 },
-  { qualityId: 'dim', suffix: 'dim', intervals: [0, 3, 6], penalty: 0.085 },
+  { qualityId: '7', suffix: '7', intervals: [0, 4, 7, 10], penalty: 0.085 },
+  { qualityId: 'maj7', suffix: 'maj7', intervals: [0, 4, 7, 11], penalty: 0.1 },
+  { qualityId: 'm7', suffix: 'm7', intervals: [0, 3, 7, 10], penalty: 0.085 },
+  { qualityId: 'sus4', suffix: 'sus4', intervals: [0, 5, 7], penalty: 0.11 },
+  { qualityId: 'sus2', suffix: 'sus2', intervals: [0, 2, 7], penalty: 0.11 },
+  { qualityId: 'dim', suffix: 'dim', intervals: [0, 3, 6], penalty: 0.13 },
 ];
 
 /**
@@ -179,11 +179,13 @@ function estimateTuningA4(mags: Float32Array, sampleRate: number, fftSize: numbe
 
   for (let i = minBin; i <= maxBin; i++) {
     const m = mags[i];
-    if (m > mags[i - 1] && m > mags[i + 1] && m > 0.05) {
+    if (m > mags[i - 1] && m > mags[i + 1] && m > 0.08) {
       const alpha = mags[i - 1];
       const beta = m;
       const gamma = mags[i + 1];
-      const p = (0.5 * (alpha - gamma)) / Math.max(1e-6, alpha - 2 * beta + gamma);
+      // Peak curvature denominator is strictly positive: 2*beta - alpha - gamma > 0
+      const denom = 2 * beta - alpha - gamma;
+      const p = denom > 1e-6 ? (0.5 * (gamma - alpha)) / denom : 0;
       const exactHz = (i + Math.max(-0.5, Math.min(0.5, p))) * binHz;
       const exactMidi = 69 + 12 * Math.log2(exactHz / 440);
       const dev = exactMidi - Math.round(exactMidi); // -0.5 .. +0.5 semitones
@@ -193,8 +195,10 @@ function estimateTuningA4(mags: Float32Array, sampleRate: number, fftSize: numbe
     }
   }
 
-  if (Math.hypot(sinSum, cosSum) < 0.01) return 440;
+  if (Math.hypot(sinSum, cosSum) < 0.05) return 440;
   const meanDevSemitones = Math.atan2(sinSum, cosSum) / (2 * Math.PI);
+  // Ignore tiny FFT bin bias (< 8 cents) and keep standard A=440Hz unless truly detuned
+  if (Math.abs(meanDevSemitones) < 0.08) return 440;
   const clamped = Math.max(-0.35, Math.min(0.35, meanDevSemitones));
   return 440 * Math.pow(2, clamped / 12);
 }
@@ -307,38 +311,54 @@ export function analyzePcmChords(
     };
   }
 
-  for (let i = 0; i < globalSpec.length; i++) globalSpec[i] /= windowSpectra.length;
+  const maxWindowRms = Math.max(...windowSpectra.map(w => w.rms), 1e-6);
+  const activeSilenceFloor = maxWindowRms * 0.06;
+
+  // Only accumulate global tuning & key profile from audible musical frames (ignore silent intros/fade-outs!)
+  globalSpec.fill(0);
+  let activeSpecCount = 0;
+  for (const ws of windowSpectra) {
+    if (ws.rms < activeSilenceFloor) continue;
+    activeSpecCount++;
+    for (let i = 1; i < ws.mags.length; i++) globalSpec[i] += ws.mags[i];
+  }
+  const specDiv = Math.max(1, activeSpecCount);
+  for (let i = 0; i < globalSpec.length; i++) globalSpec[i] /= specDiv;
   const calibratedA4 = estimateTuningA4(globalSpec, sampleRate, fftSize);
 
   const frames: AnalyzedFrameFeature[] = [];
   const bassChromas: number[][] = [];
   const meanChroma = new Array<number>(12).fill(0);
   const meanBass = new Array<number>(12).fill(0);
+  let audibleFrameCount = 0;
 
   for (const ws of windowSpectra) {
+    const isSilent = ws.rms < activeSilenceFloor;
     const chroma = new Array<number>(12).fill(0);
     const bass = new Array<number>(12).fill(0);
     const mags = ws.mags;
 
-    for (let i = 1; i < mags.length; i++) {
-      const m = mags[i];
-      if (m < 0.07) continue;
-      const hz = i * binHz;
-      if (hz < 45 || hz > 2200) continue;
+    if (!isSilent) {
+      for (let i = 1; i < mags.length; i++) {
+        const m = mags[i];
+        if (m < 0.07) continue;
+        const hz = i * binHz;
+        if (hz < 45 || hz > 2200) continue;
 
-      const exactMidi = 69 + 12 * Math.log2(hz / calibratedA4);
-      const nearestMidi = Math.round(exactMidi);
-      const dist = Math.abs(exactMidi - nearestMidi);
-      const pitchWeight = Math.max(0, Math.cos(dist * Math.PI));
-      // Power-weighted peak emphasis keeps real chord harmonics sharp over drums/reverb
-      const peakEnergy = Math.pow(m, 1.55) * pitchWeight;
-      const pc = mod12(nearestMidi);
+        const exactMidi = 69 + 12 * Math.log2(hz / calibratedA4);
+        const nearestMidi = Math.round(exactMidi);
+        const dist = Math.abs(exactMidi - nearestMidi);
+        const pitchWeight = Math.max(0, Math.cos(dist * Math.PI));
+        // Power-weighted peak emphasis keeps real chord harmonics sharp over drums/reverb
+        const peakEnergy = Math.pow(m, 1.55) * pitchWeight;
+        const pc = mod12(nearestMidi);
 
-      if (hz <= 215) {
-        bass[pc] += peakEnergy;
-      }
-      if (hz >= 95 && hz <= 2000) {
-        chroma[pc] += peakEnergy;
+        if (hz <= 215) {
+          bass[pc] += peakEnergy;
+        }
+        if (hz >= 95 && hz <= 2000) {
+          chroma[pc] += peakEnergy;
+        }
       }
     }
 
@@ -349,12 +369,15 @@ export function analyzePcmChords(
 
     const maxC = Math.max(...cleanedC, 1e-6);
     const maxB = Math.max(...bass, 1e-6);
-    const normC = cleanedC.map(v => v / maxC);
-    const normB = bass.map(v => v / maxB);
+    const normC = isSilent ? new Array<number>(12).fill(0) : cleanedC.map(v => v / maxC);
+    const normB = isSilent ? new Array<number>(12).fill(0) : bass.map(v => v / maxB);
 
-    for (let p = 0; p < 12; p++) {
-      meanChroma[p] += normC[p] / windowSpectra.length;
-      meanBass[p] += normB[p] / windowSpectra.length;
+    if (!isSilent) {
+      audibleFrameCount++;
+      for (let p = 0; p < 12; p++) {
+        meanChroma[p] += normC[p];
+        meanBass[p] += normB[p];
+      }
     }
 
     frames.push({
@@ -365,6 +388,12 @@ export function analyzePcmChords(
       leadRatio: ws.leadRatio,
     });
     bassChromas.push(normB);
+  }
+
+  const audibleDiv = Math.max(1, audibleFrameCount);
+  for (let p = 0; p < 12; p++) {
+    meanChroma[p] /= audibleDiv;
+    meanBass[p] /= audibleDiv;
   }
 
   const key = detectGlobalKeyKS(meanChroma, meanBass, preferFlats);

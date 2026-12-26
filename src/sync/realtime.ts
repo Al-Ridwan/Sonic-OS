@@ -16,7 +16,7 @@ export function subscribeUserChannel(
   const supabase = getRealtimeClient();
   if (!supabase) return null;
   return supabase
-    .channel(`sonic-user-${userId}`)
+    .channel(`sonic-user-${userId}-${Date.now()}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'projects', filter: `user_id=eq.${userId}` },

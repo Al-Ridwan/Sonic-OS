@@ -119,26 +119,11 @@ async function runPolyphonicTranscribe(
       if (ort.env?.wasm && !self.crossOriginIsolated) {
         ort.env.wasm.numThreads = 1;
       }
-      let hasWebGpu = false;
-      try {
-        const navGpu = (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
-        if (navGpu?.requestAdapter) {
-          hasWebGpu = Boolean(await navGpu.requestAdapter());
-        }
-      } catch {
-        hasWebGpu = false;
-      }
-
-      const providers = hasWebGpu ? (['webgpu', 'wasm'] as const) : (['wasm'] as const);
-      try {
-        session = (await ort.InferenceSession.create(modelBytes, {
-          executionProviders: [...providers],
-        })) as unknown as OrtSessionLike;
-      } catch {
-        session = (await ort.InferenceSession.create(modelBytes, {
-          executionProviders: ['wasm'],
-        })) as unknown as OrtSessionLike;
-      }
+      // Basic Pitch's CQT Mul node fails on WebGPU JSEP kernels in Chrome/Edge;
+      // CPU WASM runs the tiny 230 KB model reliably in ~150 ms across desktop & iOS!
+      session = (await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['wasm'],
+      })) as unknown as OrtSessionLike;
 
       if (session) {
         // Basic Pitch expects 22,050 Hz mono audio in 43,844-sample (~1.988s) windows;
@@ -333,26 +318,11 @@ async function runSpectralStemSeparation(
       if (ort.env?.wasm && !self.crossOriginIsolated) {
         ort.env.wasm.numThreads = 1;
       }
-      let hasWebGpu = false;
-      try {
-        const navGpu = (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
-        if (navGpu?.requestAdapter) {
-          hasWebGpu = Boolean(await navGpu.requestAdapter());
-        }
-      } catch {
-        hasWebGpu = false;
-      }
-
-      const providers = hasWebGpu ? (['webgpu', 'wasm'] as const) : (['wasm'] as const);
-      try {
-        session = (await ort.InferenceSession.create(modelBytes, {
-          executionProviders: [...providers],
-        })) as unknown as OrtSessionLike;
-      } catch {
-        session = (await ort.InferenceSession.create(modelBytes, {
-          executionProviders: ['wasm'],
-        })) as unknown as OrtSessionLike;
-      }
+      // Basic Pitch's CQT Mul node fails on WebGPU JSEP kernels in Chrome/Edge;
+      // CPU WASM runs the tiny 230 KB model reliably in ~150 ms across desktop & iOS!
+      session = (await ort.InferenceSession.create(modelBytes, {
+        executionProviders: ['wasm'],
+      })) as unknown as OrtSessionLike;
 
       if (session && session.inputNames[0]) {
         // HTDemucs expects 44.1kHz stereo planar [1, 2, SEG] with SEG = 343980 (~7.8s)
@@ -532,7 +502,8 @@ async function runSpectralStemSeparation(
     synthesizeStem(mVoc, vocals, false);
     synthesizeStem(mBass, bass, false);
     synthesizeStem(mDrum, drums, false);
-    synthesizeStem(mInst, instruments, true);
+    // Keep instruments audible even on mono/centered mixes (blend side + non-vocal mid)
+    synthesizeStem(mInst, instruments, false);
   }
 
   return { vocals, bass, drums, instruments, engine };

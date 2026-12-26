@@ -141,4 +141,29 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(res.segments.length).toBeGreaterThanOrEqual(4);
     expect(res.uniqueChords).toEqual(expect.arrayContaining(['Em', 'C', 'G', 'D']));
   });
+
+  it('accurately detects chords on the Bm -> A -> G -> Em -> D -> A -> C -> G ballad demo without half-semitone shift', () => {
+    const sr = 22050;
+    const parts = [
+      synthesizeChordSection([47, 54, 59, 62], sr, 2.0), // Bm
+      synthesizeChordSection([45, 52, 57, 61], sr, 2.0), // A
+      synthesizeChordSection([43, 50, 55, 59], sr, 2.0), // G
+      synthesizeChordSection([40, 47, 52, 55], sr, 2.0), // Em
+      synthesizeChordSection([50, 57, 62, 66], sr, 2.0), // D
+      synthesizeChordSection([45, 52, 57, 61], sr, 2.0), // A
+      synthesizeChordSection([48, 55, 60, 64], sr, 2.0), // C
+      synthesizeChordSection([43, 50, 55, 59], sr, 2.0), // G
+    ];
+    const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      full.set(p, off);
+      off += p.length;
+    }
+
+    const res = deconstructPcm(full, sr, false);
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['Bm', 'A', 'G', 'Em', 'D', 'C']));
+    expect(res.uniqueChords).not.toContain('A#dim');
+    expect(res.uniqueChords).not.toContain('Emaj7');
+  });
 });

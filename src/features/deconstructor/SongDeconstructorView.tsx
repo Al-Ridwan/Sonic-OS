@@ -162,7 +162,10 @@ export const SongDeconstructorView: React.FC = () => {
       const useLoop = opts?.loop ?? loopEnabled;
       const effA = opts?.a ?? loopA;
       const effB = opts?.b ?? loopB;
-      const separatedStemBuf = activeMode !== 'full' ? stemBuffersRef.current[activeMode] : undefined;
+      const candidateStem = activeMode !== 'full' ? stemBuffersRef.current[activeMode] : undefined;
+      // If a Demucs stem buffer only covers part of a long MP3 and user seeks past it, fall back smoothly to full MP3 + EQ filter!
+      const separatedStemBuf =
+        candidateStem && offsetSec < candidateStem.duration - 0.15 ? candidateStem : undefined;
       const buf = separatedStemBuf ?? bufferRef.current;
       if (!buf) return;
       stopPlayback();
@@ -401,36 +404,41 @@ export const SongDeconstructorView: React.FC = () => {
       };
       setStemsSeparated(true);
 
-      // Re-run chord & harmonic analysis on Instruments + Bass (drums & vocals stripped!)
-      const harmonicLen = Math.min(res.instruments.length, res.bass.length);
-      const cleanHarmonic = new Float32Array(harmonicLen);
-      for (let i = 0; i < harmonicLen; i++) {
-        cleanHarmonic[i] = 0.65 * res.instruments[i] + 0.35 * res.bass[i];
+      // Only replace chord timeline when true neural HTDemucs ONNX separated the stems;
+      // Spectral Mask EQ/Mid-Side stays strictly for live layer soloing so it never degrades chord accuracy!
+      if (res.engine === 'onnx-stems') {
+        const harmonicLen = Math.min(res.instruments.length, res.bass.length);
+        const cleanHarmonic = new Float32Array(harmonicLen);
+        for (let i = 0; i < harmonicLen; i++) {
+          cleanHarmonic[i] = 0.65 * res.instruments[i] + 0.35 * res.bass[i];
+        }
+        const cleaned = deconstructPcm(cleanHarmonic, res.sampleRate, preferFlats);
+        const stemDurSec = cleanHarmonic.length / res.sampleRate;
+        setAnalysis(prev => {
+          if (!prev) return cleaned;
+          const tailChords = prev.chordTimeline.filter(c => c.startSec >= stemDurSec);
+          const mergedTimeline = [...cleaned.chordTimeline, ...tailChords];
+          const mergedUnique = Array.from(new Set(mergedTimeline.map(c => c.symbol)));
+          return {
+            ...prev,
+            detectedKey: cleaned.detectedKey,
+            keyRootPc: cleaned.keyRootPc,
+            isMinorKey: cleaned.isMinorKey,
+            modulationHint: cleaned.modulationHint,
+            signatureMoments: cleaned.signatureMoments,
+            chordTimeline: mergedTimeline,
+            uniqueChords: mergedUnique,
+            progressionLine: mergedTimeline.map(c => c.symbol).join(' '),
+          };
+        });
+        setSelectedChord(cleaned.chordTimeline[0] ?? null);
+        showToast('HTDemucs ONNX separated 4 stems & re-analyzed chords without drums/vocals!', 'success');
+      } else {
+        showToast(
+          '4 Stems isolated (Spectral Mask) — click Vocals, Guitar, Bass, or Drums above to solo any layer!',
+          'success'
+        );
       }
-      const cleaned = deconstructPcm(cleanHarmonic, res.sampleRate, preferFlats);
-      const stemDurSec = cleanHarmonic.length / res.sampleRate;
-      setAnalysis(prev => {
-        if (!prev) return cleaned;
-        // Preserve chords after stemDurSec (45s stem cap) so long songs never lose Live Follow past 0:45!
-        const tailChords = prev.chordTimeline.filter(c => c.startSec >= stemDurSec);
-        const mergedTimeline = [...cleaned.chordTimeline, ...tailChords];
-        const mergedUnique = Array.from(new Set(mergedTimeline.map(c => c.symbol)));
-        return {
-          ...prev,
-          detectedKey: cleaned.detectedKey,
-          keyRootPc: cleaned.keyRootPc,
-          isMinorKey: cleaned.isMinorKey,
-          modulationHint: cleaned.modulationHint,
-          chordTimeline: mergedTimeline,
-          uniqueChords: mergedUnique,
-          progressionLine: mergedTimeline.map(c => c.symbol).join(' '),
-        };
-      });
-      setSelectedChord(cleaned.chordTimeline[0] ?? null);
-      showToast(
-        `4 Stems separated (${res.engine === 'onnx-stems' ? 'ONNX' : 'Spectral Mask'}) & chords re-analyzed without drums/vocals!`,
-        'success'
-      );
     } catch {
       showToast('Stem separation failed on this audio file.', 'danger');
     } finally {

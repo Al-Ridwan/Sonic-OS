@@ -96,8 +96,13 @@ export async function separateAudioBufferStems(
   buffer: AudioBuffer,
   onProgress?: (msg: string) => void
 ): Promise<SeparatedStemsResult> {
-  // Cap to first 32 seconds (~4 Demucs 7.8s chunks) so browser RAM stays safe even on mobile
-  const maxSamples = Math.min(buffer.length, Math.floor(buffer.sampleRate * 32));
+  const cached = findCachedModelByKind('stems-onnx');
+  const modelBytes = cached ? await getCachedModelBytes(cached.cacheKey) : null;
+
+  // Built-in STFT Spectral Mask handles full songs (up to 6 min) quickly without truncating MP3s at 32s!
+  // Heavy HTDemucs ONNX is capped to 32s (~4 chunks) to keep browser RAM safe.
+  const maxSec = modelBytes ? 32 : 360;
+  const maxSamples = Math.min(buffer.length, Math.floor(buffer.sampleRate * maxSec));
   const left = new Float32Array(maxSamples);
   const right = new Float32Array(maxSamples);
   left.set(buffer.getChannelData(0).subarray(0, maxSamples));
@@ -106,9 +111,6 @@ export async function separateAudioBufferStems(
   } else {
     right.set(left);
   }
-
-  const cached = findCachedModelByKind('stems-onnx');
-  const modelBytes = cached ? await getCachedModelBytes(cached.cacheKey) : null;
 
   const id = `st-${Date.now()}-${Math.random()}`;
   const worker = getWorker();
