@@ -22,13 +22,16 @@ import {
 } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
 import {
+  runDeconstructInWorker,
+  runDissectSoloInWorker,
+} from '../../audio/deconstructorWorkerClient';
+import {
   buildMusicologyReport,
   buildSyntheticDemoBuffer,
-  deconstructAudioBuffer,
   deconstructPcm,
   dissectSoloFromPolyphonicNotes,
-  dissectSoloPcm,
   mixDownToMono,
+  rekeySongDeconstruction,
   SECTION_COLORS,
   type RomanChordItem,
   type SoloDissection,
@@ -52,10 +55,10 @@ type StemSoloMode = 'full' | 'lead' | 'guitar' | 'bass' | 'air';
 
 const STEM_MODES: { id: StemSoloMode; label: string; desc: string }[] = [
   { id: 'full', label: 'Full Mix', desc: 'Unfiltered master mix' },
-  { id: 'lead', label: 'Vocals / Lead', desc: '900 Hz – 3.5 kHz presence band' },
-  { id: 'guitar', label: 'Guitar / Chords', desc: '250 Hz – 2.8 kHz harmonic mids' },
-  { id: 'bass', label: 'Bass Solo', desc: 'Sub & bass below 240 Hz' },
-  { id: 'air', label: 'Drums / Air', desc: 'Cymbals, transients & air > 3 kHz' },
+  { id: 'lead', label: 'Vocals / Lead', desc: '320 Hz – 4.2 kHz vocal & solo focus' },
+  { id: 'guitar', label: 'Guitar / Chords', desc: '160 Hz – 2.6 kHz harmonic chord body' },
+  { id: 'bass', label: 'Bass Solo', desc: 'Sub & bass guitar fundamentals < 230 Hz' },
+  { id: 'air', label: 'Drums / Air', desc: 'Snare crack, hi-hats & transients > 2.6 kHz' },
 ];
 
 const SECTION_LABEL_ORDER: SongSection['label'][] = [
@@ -66,6 +69,33 @@ const SECTION_LABEL_ORDER: SongSection['label'][] = [
   'Bridge',
   'Solo',
   'Outro',
+];
+
+const KEY_OPTIONS: Array<{ rootPc: number; isMinor: boolean; label: string }> = [
+  { rootPc: 0, isMinor: false, label: 'C Major' },
+  { rootPc: 9, isMinor: true, label: 'A Minor' },
+  { rootPc: 7, isMinor: false, label: 'G Major' },
+  { rootPc: 4, isMinor: true, label: 'E Minor' },
+  { rootPc: 2, isMinor: false, label: 'D Major' },
+  { rootPc: 11, isMinor: true, label: 'B Minor' },
+  { rootPc: 9, isMinor: false, label: 'A Major' },
+  { rootPc: 6, isMinor: true, label: 'F# Minor' },
+  { rootPc: 4, isMinor: false, label: 'E Major' },
+  { rootPc: 1, isMinor: true, label: 'C# Minor' },
+  { rootPc: 11, isMinor: false, label: 'B Major' },
+  { rootPc: 8, isMinor: true, label: 'G# Minor' },
+  { rootPc: 5, isMinor: false, label: 'F Major' },
+  { rootPc: 2, isMinor: true, label: 'D Minor' },
+  { rootPc: 10, isMinor: false, label: 'Bb Major' },
+  { rootPc: 7, isMinor: true, label: 'G Minor' },
+  { rootPc: 3, isMinor: false, label: 'Eb Major' },
+  { rootPc: 0, isMinor: true, label: 'C Minor' },
+  { rootPc: 8, isMinor: false, label: 'Ab Major' },
+  { rootPc: 5, isMinor: true, label: 'F Minor' },
+  { rootPc: 1, isMinor: false, label: 'Db Major' },
+  { rootPc: 10, isMinor: true, label: 'Bb Minor' },
+  { rootPc: 6, isMinor: false, label: 'Gb Major' },
+  { rootPc: 3, isMinor: true, label: 'Eb Minor' },
 ];
 
 function formatTime(sec: number): string {
@@ -83,7 +113,8 @@ export const SongDeconstructorView: React.FC = () => {
   const [analysis, setAnalysis] = useState<SongDeconstruction | null>(null);
   const [solo, setSolo] = useState<SoloDissection | null>(null);
   const [selectedChord, setSelectedChord] = useState<RomanChordItem | null>(null);
-  const [soloEngineLabel, setSoloEngineLabel] = useState<string>('Monophonic Pitch DSP');
+  const [showCapoShapes, setShowCapoShapes] = useState(false);
+  const [soloEngineLabel, setSoloEngineLabel] = useState<string>('Harmonic Salience DSP');
   const [neuralBusy, setNeuralBusy] = useState<string | null>(null);
   const [stemsSeparated, setStemsSeparated] = useState(false);
 
@@ -106,7 +137,8 @@ export const SongDeconstructorView: React.FC = () => {
   const stemBuffersRef = useRef<Partial<Record<StemSoloMode, AudioBuffer>>>({});
   const monoRef = useRef<Float32Array | null>(null);
   const srcRef = useRef<AudioBufferSourceNode | null>(null);
-  const filterRef = useRef<BiquadFilterNode | null>(null);
+  const filterStage1Ref = useRef<BiquadFilterNode | null>(null);
+  const filterStage2Ref = useRef<BiquadFilterNode | null>(null);
   const startCtxTimeRef = useRef(0);
   const startOffsetRef = useRef(0);
   const speedRef = useRef(1);
@@ -122,37 +154,58 @@ export const SongDeconstructorView: React.FC = () => {
       // already stopped
     }
     srcRef.current?.disconnect();
-    filterRef.current?.disconnect();
+    filterStage1Ref.current?.disconnect();
+    filterStage2Ref.current?.disconnect();
     srcRef.current = null;
-    filterRef.current = null;
+    filterStage1Ref.current = null;
+    filterStage2Ref.current = null;
     setPlaying(false);
   }, []);
 
   useEffect(() => () => stopPlayback(), [stopPlayback]);
 
-  const applyFilterMode = useCallback((filter: BiquadFilterNode, mode: StemSoloMode) => {
-    if (mode === 'full') {
-      filter.type = 'allpass';
-      filter.frequency.value = 1000;
-      filter.Q.value = 0.7;
-    } else if (mode === 'bass') {
-      filter.type = 'lowpass';
-      filter.frequency.value = 240;
-      filter.Q.value = 1.1;
-    } else if (mode === 'guitar') {
-      filter.type = 'bandpass';
-      filter.frequency.value = 1050;
-      filter.Q.value = 0.65;
-    } else if (mode === 'lead') {
-      filter.type = 'bandpass';
-      filter.frequency.value = 1950;
-      filter.Q.value = 0.85;
-    } else if (mode === 'air') {
-      filter.type = 'highpass';
-      filter.frequency.value = 3000;
-      filter.Q.value = 0.8;
-    }
-  }, []);
+  // 2-stage natural studio crossover EQ for instant 0 MB stem soloing (avoiding boxy telephone bandpass!)
+  const applyFilterChainMode = useCallback(
+    (f1: BiquadFilterNode, f2: BiquadFilterNode, mode: StemSoloMode) => {
+      if (mode === 'full') {
+        f1.type = 'allpass';
+        f1.frequency.value = 1000;
+        f1.Q.value = 0.707;
+        f2.type = 'allpass';
+        f2.frequency.value = 1000;
+        f2.Q.value = 0.707;
+      } else if (mode === 'bass') {
+        f1.type = 'lowpass';
+        f1.frequency.value = 230;
+        f1.Q.value = 0.85;
+        f2.type = 'lowpass';
+        f2.frequency.value = 250;
+        f2.Q.value = 0.707;
+      } else if (mode === 'guitar') {
+        f1.type = 'highpass';
+        f1.frequency.value = 155;
+        f1.Q.value = 0.75;
+        f2.type = 'lowpass';
+        f2.frequency.value = 2650;
+        f2.Q.value = 0.75;
+      } else if (mode === 'lead') {
+        f1.type = 'highpass';
+        f1.frequency.value = 310;
+        f1.Q.value = 0.75;
+        f2.type = 'lowpass';
+        f2.frequency.value = 4400;
+        f2.Q.value = 0.8;
+      } else if (mode === 'air') {
+        f1.type = 'highpass';
+        f1.frequency.value = 2600;
+        f1.Q.value = 0.8;
+        f2.type = 'highpass';
+        f2.frequency.value = 2800;
+        f2.Q.value = 0.707;
+      }
+    },
+    []
+  );
 
   const startPlaybackAt = useCallback(
     async (
@@ -164,7 +217,6 @@ export const SongDeconstructorView: React.FC = () => {
       const effA = opts?.a ?? loopA;
       const effB = opts?.b ?? loopB;
       const candidateStem = activeMode !== 'full' ? stemBuffersRef.current[activeMode] : undefined;
-      // If a Demucs stem buffer only covers part of a long MP3 and user seeks past it, fall back smoothly to full MP3 + EQ filter!
       const separatedStemBuf =
         candidateStem && offsetSec < candidateStem.duration - 0.15 ? candidateStem : undefined;
       const buf = separatedStemBuf ?? bufferRef.current;
@@ -188,17 +240,19 @@ export const SongDeconstructorView: React.FC = () => {
         src.loopEnd = Math.min(buf.duration, effB);
       }
 
-      const filter = ctx.createBiquadFilter();
-      // If playing a true worker-separated stem AudioBuffer, keep filter flat (allpass)
-      applyFilterMode(filter, separatedStemBuf ? 'full' : activeMode);
+      const f1 = ctx.createBiquadFilter();
+      const f2 = ctx.createBiquadFilter();
+      applyFilterChainMode(f1, f2, separatedStemBuf ? 'full' : activeMode);
 
-      src.connect(filter);
-      filter.connect(ctx.destination);
+      src.connect(f1);
+      f1.connect(f2);
+      f2.connect(ctx.destination);
 
       const safeOffset = Math.max(0, Math.min(buf.duration - 0.05, offsetSec));
       src.start(0, safeOffset);
       srcRef.current = src;
-      filterRef.current = filter;
+      filterStage1Ref.current = f1;
+      filterStage2Ref.current = f2;
       startCtxTimeRef.current = ctx.currentTime;
       startOffsetRef.current = safeOffset;
       setPlayheadSec(safeOffset);
@@ -228,7 +282,7 @@ export const SongDeconstructorView: React.FC = () => {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [applyFilterMode, loopA, loopB, loopEnabled, stemMode, stopPlayback]
+    [applyFilterChainMode, loopA, loopB, loopEnabled, stemMode, stopPlayback]
   );
 
   // Live-update stem filter or swap to separated stem buffer while playing
@@ -237,8 +291,8 @@ export const SongDeconstructorView: React.FC = () => {
       void startPlaybackAt(playheadSec, { mode: stemMode });
       return;
     }
-    if (filterRef.current) {
-      applyFilterMode(filterRef.current, stemMode);
+    if (filterStage1Ref.current && filterStage2Ref.current) {
+      applyFilterChainMode(filterStage1Ref.current, filterStage2Ref.current, stemMode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stemMode]);
@@ -247,7 +301,6 @@ export const SongDeconstructorView: React.FC = () => {
     speedRef.current = speed;
     if (srcRef.current) {
       const ctx = getAudioContext();
-      // Re-anchor playhead clock so changing speed never causes a playhead jump
       startOffsetRef.current = playheadSec;
       startCtxTimeRef.current = ctx.currentTime;
       srcRef.current.playbackRate.value = speed;
@@ -255,7 +308,6 @@ export const SongDeconstructorView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speed]);
 
-  // Live-update A-B loop state directly on the active AudioBufferSourceNode without hiccups
   useEffect(() => {
     const src = srcRef.current;
     if (!playing || !src || !src.buffer) return;
@@ -273,16 +325,23 @@ export const SongDeconstructorView: React.FC = () => {
   }, [loopEnabled, loopA, loopB]);
 
   const runAnalysisOnBuffer = useCallback(
-    (buf: AudioBuffer, title: string) => {
+    async (buf: AudioBuffer, title: string) => {
       stopPlayback();
       bufferRef.current = buf;
       stemBuffersRef.current = {};
       setStemsSeparated(false);
-      setSoloEngineLabel('Monophonic Pitch DSP');
+      setShowCapoShapes(false);
+      setSoloEngineLabel('Harmonic Salience DSP');
       const mono = mixDownToMono(buf);
       monoRef.current = mono;
 
-      const res = deconstructAudioBuffer(buf, preferFlats);
+      const { analysis: res, autoSolo } = await runDeconstructInWorker(
+        mono,
+        buf.sampleRate,
+        preferFlats,
+        msg => setBusyMsg(msg)
+      );
+
       setSongTitle(title);
       setAnalysis(res);
       setPlayheadSec(0);
@@ -290,20 +349,11 @@ export const SongDeconstructorView: React.FC = () => {
       setLoopB(res.suggestedSoloRegion.endSec);
       setSelectedChord(res.chordTimeline[0] ?? null);
       setQaHistory([]);
-
-      // Auto-dissect the suggested Solo region right away!
-      const autoSolo = dissectSoloPcm(
-        mono,
-        buf.sampleRate,
-        res.suggestedSoloRegion.startSec,
-        res.suggestedSoloRegion.endSec,
-        res.keyRootPc,
-        res.isMinorKey,
-        res.chordTimeline,
-        res.bpm
-      );
       setSolo(autoSolo);
-      showToast(`Deconstructed "${title}" — ${res.detectedKey} @ ${res.bpm} BPM`, 'success');
+      showToast(
+        `Deconstructed "${title}" — ${res.detectedKey} @ ${res.bpm} BPM (${res.uniqueChords.length} chords)`,
+        'success'
+      );
     },
     [preferFlats, stopPlayback]
   );
@@ -311,13 +361,13 @@ export const SongDeconstructorView: React.FC = () => {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setBusyMsg(`Decoding & analyzing "${file.name}" offline...`);
+    setBusyMsg(`Decoding "${file.name}" audio stream...`);
     try {
       const ctx = getAudioContext();
       const arr = await file.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arr);
       const cleanName = file.name.replace(/\.[^.]+$/, '');
-      runAnalysisOnBuffer(decoded, cleanName);
+      await runAnalysisOnBuffer(decoded, cleanName);
     } catch {
       showToast('Could not decode audio file. Try MP3, WAV, M4A, or OGG.', 'danger');
     } finally {
@@ -326,39 +376,42 @@ export const SongDeconstructorView: React.FC = () => {
     }
   };
 
-  const handleLoadDemo = () => {
+  const handleLoadDemo = async () => {
     setBusyMsg('Synthesizing B Minor → D Major Ballad + Guitar Solo demo...');
-    window.setTimeout(() => {
-      try {
-        const ctx = getAudioContext();
-        const demoBuf = buildSyntheticDemoBuffer(ctx);
-        setUserNotes(
-          'Demo inspired by classic progressive rock ballads: dark B Minor verse lifting to bright relative D Major chorus, followed by a soaring B Minor pentatonic guitar solo with expressive bends.'
-        );
-        runAnalysisOnBuffer(demoBuf, 'Progressive Ballad Demo (Bm → D)');
-      } finally {
-        setBusyMsg(null);
-      }
-    }, 30);
+    try {
+      const ctx = getAudioContext();
+      const demoBuf = buildSyntheticDemoBuffer(ctx);
+      setUserNotes(
+        'Demo inspired by classic progressive rock ballads: dark B Minor verse lifting to bright relative D Major chorus, followed by a soaring B Minor pentatonic guitar solo with expressive bends.'
+      );
+      await runAnalysisOnBuffer(demoBuf, 'Progressive Ballad Demo (Bm → D)');
+    } finally {
+      setBusyMsg(null);
+    }
   };
 
-  const handleDissectCustomSolo = () => {
+  const handleDissectCustomSolo = async () => {
     if (!analysis || !monoRef.current) return;
     const a = Math.max(0, Math.min(analysis.durationSec - 0.5, loopA));
     const b = Math.max(a + 0.5, Math.min(analysis.durationSec, loopB));
-    const res = dissectSoloPcm(
-      monoRef.current,
-      analysis.sampleRate,
-      a,
-      b,
-      analysis.keyRootPc,
-      analysis.isMinorKey,
-      analysis.chordTimeline,
-      analysis.bpm
-    );
-    setSolo(res);
-    setSoloEngineLabel('Monophonic Pitch DSP');
-    showToast(`Solo dissected (${a.toFixed(1)}s–${b.toFixed(1)}s): ${res.detectedScale}`, 'success');
+    setNeuralBusy(`Extracting predominant lead melody (${a.toFixed(1)}s–${b.toFixed(1)}s)...`);
+    try {
+      const res = await runDissectSoloInWorker(
+        monoRef.current,
+        analysis.sampleRate,
+        a,
+        b,
+        analysis.keyRootPc,
+        analysis.isMinorKey,
+        analysis.chordTimeline,
+        analysis.bpm
+      );
+      setSolo(res);
+      setSoloEngineLabel('Harmonic Salience DSP');
+      showToast(`Solo dissected (${a.toFixed(1)}s–${b.toFixed(1)}s): ${res.detectedScale}`, 'success');
+    } finally {
+      setNeuralBusy(null);
+    }
   };
 
   const handleNeuralSoloDissect = async () => {
@@ -396,7 +449,7 @@ export const SongDeconstructorView: React.FC = () => {
       setSoloEngineLabel(engLabel);
       showToast(`${engLabel}: ${dissected.noteCount} notes • ${dissected.detectedScale}`, 'success');
     } catch {
-      showToast('Neural solo transcription fell back — try DSP Dissect Solo.', 'danger');
+      showToast('Neural solo transcription fell back — try DSP Dissect.', 'danger');
     } finally {
       setNeuralBusy(null);
     }
@@ -422,8 +475,6 @@ export const SongDeconstructorView: React.FC = () => {
       };
       setStemsSeparated(true);
 
-      // Only replace chord timeline when true neural HTDemucs ONNX separated the stems;
-      // Spectral Mask EQ/Mid-Side stays strictly for live layer soloing so it never degrades chord accuracy!
       if (res.engine === 'onnx-stems') {
         const harmonicLen = Math.min(res.instruments.length, res.bass.length);
         const cleanHarmonic = new Float32Array(harmonicLen);
@@ -447,13 +498,14 @@ export const SongDeconstructorView: React.FC = () => {
             chordTimeline: mergedTimeline,
             uniqueChords: mergedUnique,
             progressionLine: mergedTimeline.map(c => c.symbol).join(' '),
+            capoSuggestion: cleaned.capoSuggestion,
           };
         });
         setSelectedChord(cleaned.chordTimeline[0] ?? null);
-        showToast('HTDemucs ONNX separated 4 stems & re-analyzed chords without drums/vocals!', 'success');
+        showToast('HTDemucs ONNX separated 4 stems & re-analyzed drum-free chords!', 'success');
       } else {
         showToast(
-          '4 Stems isolated (Spectral Mask) — click Vocals, Guitar, Bass, or Drums above to solo any layer!',
+          '4 Stems isolated (Spectral Mask) — click Vocals, Guitar, Bass, or Drums below to solo any layer!',
           'success'
         );
       }
@@ -464,6 +516,18 @@ export const SongDeconstructorView: React.FC = () => {
     }
   };
 
+  const handleKeyOverrideChange = (val: string) => {
+    if (!analysis) return;
+    const [rootStr, minStr] = val.split(':');
+    const nextRoot = Number(rootStr);
+    const nextMinor = minStr === '1';
+    if (Number.isNaN(nextRoot)) return;
+    const updated = rekeySongDeconstruction(analysis, nextRoot, nextMinor, preferFlats);
+    setAnalysis(updated);
+    setSelectedChord(updated.chordTimeline[0] ?? null);
+    showToast(`Key updated to ${updated.detectedKey} — Roman numerals refreshed`, 'info');
+  };
+
   const handleExportSoloMidi = () => {
     if (!solo || solo.midiSteps.length === 0 || !analysis) return;
     downloadMidiFile(solo.midiSteps, analysis.bpm, `${songTitle.replace(/\s+/g, '-').toLowerCase()}-solo.mid`);
@@ -472,20 +536,27 @@ export const SongDeconstructorView: React.FC = () => {
 
   const handleSendToSongbook = () => {
     if (!analysis) return;
-    const chartLines = analysis.sections
-      .map(
-        sec =>
-          `[${sec.label.toUpperCase()} — ${formatTime(sec.startSec)}]\n` +
-          (sec.dominantChords.length ? sec.dominantChords.map(c => `[${c}]`).join('   ') : analysis.progressionLine)
-      )
-      .join('\n\n');
+    const capoHeader = analysis.capoSuggestion
+      ? `# Guitar Capo ${analysis.capoSuggestion.capoFret} (${analysis.capoSuggestion.shapeKeyLabel} shapes: ${analysis.capoSuggestion.mappedChords.map(m => `${m.concert}=${m.shape}`).join(', ')})\n\n`
+      : '';
+    const chartLines =
+      capoHeader +
+      analysis.sections
+        .map(sec => {
+          const seq = sec.progressionSeq?.length ? sec.progressionSeq : sec.dominantChords;
+          return (
+            `[${sec.label.toUpperCase()} — ${formatTime(sec.startSec)}]\n` +
+            (seq.length ? seq.map(c => `[${c}]`).join('   ') : analysis.progressionLine)
+          );
+        })
+        .join('\n\n');
     saveSong({
       id: `decon-${Date.now()}`,
       title: `${songTitle} (Analyzed)`,
       artist: 'Song Deconstructor',
       key: analysis.detectedKey,
       bpm: analysis.bpm,
-      capo: 0,
+      capo: analysis.capoSuggestion?.capoFret ?? 0,
       content: chartLines,
       updatedAt: Date.now(),
     });
@@ -515,6 +586,26 @@ export const SongDeconstructorView: React.FC = () => {
 
   const displayedChord = followPlayhead && activePlayheadChord ? activePlayheadChord : selectedChord;
 
+  // Core Chord Palette with duration percentage share (gives an instant clean summary of the song's chords!)
+  const coreChordSummary = useMemo(() => {
+    if (!analysis || analysis.chordTimeline.length === 0) return [];
+    const totals = new Map<string, { item: RomanChordItem; dur: number }>();
+    let totalDur = 0;
+    for (const c of analysis.chordTimeline) {
+      const d = Math.max(0.1, c.endSec - c.startSec);
+      totalDur += d;
+      const cur = totals.get(c.symbol);
+      if (cur) cur.dur += d;
+      else totals.set(c.symbol, { item: c, dur: d });
+    }
+    return Array.from(totals.values())
+      .sort((a, b) => b.dur - a.dur)
+      .map(entry => ({
+        ...entry.item,
+        pct: Math.max(1, Math.round((entry.dur / Math.max(0.1, totalDur)) * 100)),
+      }));
+  }, [analysis]);
+
   // Scroll ONLY inside the chord pill container (never hijack window/page scroll!)
   useEffect(() => {
     if (!followPlayhead || !playing) return;
@@ -525,15 +616,22 @@ export const SongDeconstructorView: React.FC = () => {
     container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, [activePlayheadChordIdx, followPlayhead, playing]);
 
+  const capoFretActive = showCapoShapes && analysis?.capoSuggestion ? analysis.capoSuggestion.capoFret : 0;
+
   const selectedChordData = useMemo(() => {
     if (!displayedChord) return null;
     return getChordData(displayedChord.rootPc, displayedChord.qualityId, preferFlats);
   }, [displayedChord, preferFlats]);
 
+  const effectiveGuitarRootPc = useMemo(() => {
+    if (!displayedChord) return 0;
+    return mod12(displayedChord.rootPc - capoFretActive);
+  }, [displayedChord, capoFretActive]);
+
   const selectedGuitarVoicing = useMemo(() => {
     if (!displayedChord) return null;
-    return getGuitarVoicings(displayedChord.rootPc, displayedChord.qualityId)[0] ?? null;
-  }, [displayedChord]);
+    return getGuitarVoicings(effectiveGuitarRootPc, displayedChord.qualityId)[0] ?? null;
+  }, [displayedChord, effectiveGuitarRootPc]);
 
   const soloFretPositions = useMemo<FretPosition[]>(() => {
     if (!solo || !analysis || solo.activePitchClasses.length === 0) return [];
@@ -573,7 +671,9 @@ export const SongDeconstructorView: React.FC = () => {
       `Song "${songTitle}" in ${analysis.detectedKey} at ${analysis.bpm} BPM (${analysis.grooveFeel}).`,
       `Chords: ${analysis.uniqueChords.slice(0, 8).join(', ')}.`,
       analysis.modulationHint ? `Modulation: ${analysis.modulationHint}` : '',
-      solo ? `Solo (${solo.startSec}s–${solo.endSec}s): ${solo.detectedScale}, ${solo.chordToneHitPct}% chord tones, ${solo.bendsDetected} bends, climax ${solo.climaxNote}.` : '',
+      solo
+        ? `Solo (${solo.startSec}s–${solo.endSec}s): ${solo.detectedScale}, ${solo.chordToneHitPct}% chord tones, ${solo.bendsDetected} bends, climax ${solo.climaxNote}.`
+        : '',
       userNotes.trim() ? `Background notes: ${userNotes.trim()}` : '',
       `Question: ${q}`,
     ]
@@ -585,15 +685,19 @@ export const SongDeconstructorView: React.FC = () => {
       const reply = await askNeuralCoach(factPrompt, telemetry, analysis.uniqueChords);
       setQaHistory(prev => [...prev, { q, a: reply }]);
     } catch {
-      // Deterministic grounded fallback when local LLM isn't loaded
       const lower = q.toLowerCase();
       let fallback = `Based on the extracted audio math: "${songTitle}" is in ${analysis.detectedKey} at ${analysis.bpm} BPM using ${analysis.uniqueChords.slice(0, 6).join(', ')}.`;
       if (lower.includes('solo') && solo) {
         fallback = `The solo (${solo.startSec}s–${solo.endSec}s) centers on ${solo.detectedScale} (${solo.scaleConfidencePct}% fit), hitting chord tones ${solo.chordToneHitPct}% of the time with ${solo.bendsDetected} bends and peaking at ${solo.climaxNote}.`;
       } else if (lower.includes('chorus') || lower.includes('modulat') || lower.includes('key')) {
-        fallback = analysis.modulationHint || `The harmony stays rooted in ${analysis.detectedKey}, relying on dynamic lift (${analysis.mixProfile.dynamicRangeDb} dB crest) to make the chorus hit hard.`;
+        fallback =
+          analysis.modulationHint ||
+          `The harmony stays rooted in ${analysis.detectedKey}, relying on dynamic lift (${analysis.mixProfile.dynamicRangeDb} dB crest) to make the chorus hit hard.`;
       }
-      setQaHistory(prev => [...prev, { q, a: `${fallback} (Tip: Enable Qwen 2.5 in AI Coach for deeper free-form Q&A.)` }]);
+      setQaHistory(prev => [
+        ...prev,
+        { q, a: `${fallback} (Tip: Enable Qwen 2.5 in AI Coach for deeper free-form Q&A.)` },
+      ]);
     } finally {
       setQaBusy(false);
     }
@@ -609,7 +713,7 @@ export const SongDeconstructorView: React.FC = () => {
             Song Deconstructor — &ldquo;What Makes This Song Great?&rdquo;
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Upload any MP3/WAV to dissect structure, chords &amp; Roman numerals, live stem isolation, guitar/vocal solos, and mix architecture offline.
+            Upload any MP3/WAV to dissect structure, HPSS beat-synced chords &amp; Roman numerals, live stem isolation, lead solos, and mix DNA offline.
           </p>
         </div>
 
@@ -619,7 +723,7 @@ export const SongDeconstructorView: React.FC = () => {
             Upload MP3 / WAV
             <input type="file" accept="audio/*" onChange={e => void handleFileUpload(e)} className="hidden" />
           </label>
-          <Button onClick={handleLoadDemo} className="text-xs flex items-center gap-1.5">
+          <Button onClick={() => void handleLoadDemo()} className="text-xs flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 sonic-accent" />
             Load Demo Track
           </Button>
@@ -628,12 +732,12 @@ export const SongDeconstructorView: React.FC = () => {
 
       {(busyMsg || neuralBusy) && (
         <Panel className="p-4 flex items-center gap-3 text-xs font-mono text-cyan-200">
-          <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping" />
-          {busyMsg || neuralBusy}
+          <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
+          <span>{busyMsg || neuralBusy}</span>
         </Panel>
       )}
 
-      {/* NEURAL AUDIO ENGINE PACK BAR (SHARED STUDIO-WIDE ONNX PACKS) */}
+      {/* NEURAL AUDIO ENGINE PACK BAR */}
       <NeuralAudioPackBar
         mode="both"
         extraRight={
@@ -665,8 +769,8 @@ export const SongDeconstructorView: React.FC = () => {
           <div className="max-w-lg mx-auto space-y-1.5">
             <h2 className="text-base font-bold text-white">Drop Any Song to Dissect How It Was Built</h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              100% private on-device DSP analysis: auto-detects BPM, Key, Modulations, Sections (Intro/Verse/Chorus/Solo),
-              live Stem Soloing, playable Guitar &amp; Piano chord voicings, and Solo Scale + Bend DNA.
+              100% private on-device MIR analysis: HPSS drum suppression, high-resolution bass-root &amp; overtone chord decoding,
+              beat-aligned sections, live Stem Soloing, Capo voicings, and Predominant-Lead Solo DNA.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2.5 pt-2">
@@ -675,7 +779,7 @@ export const SongDeconstructorView: React.FC = () => {
               Choose Audio File (MP3 / WAV / M4A)
               <input type="file" accept="audio/*" onChange={e => void handleFileUpload(e)} className="hidden" />
             </label>
-            <Button onClick={handleLoadDemo} className="text-xs px-4 py-2.5 flex items-center gap-2">
+            <Button onClick={() => void handleLoadDemo()} className="text-xs px-4 py-2.5 flex items-center gap-2">
               <Sparkles className="w-4 h-4 sonic-accent" />
               Try Instant Demo (Bm → D + Solo)
             </Button>
@@ -685,9 +789,24 @@ export const SongDeconstructorView: React.FC = () => {
         <>
           {/* TOP SUMMARY STRIP */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-            <Panel className="p-3">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Detected Key</div>
-              <div className="text-lg font-black font-mono sonic-accent mt-0.5">{analysis.detectedKey}</div>
+            <Panel className="p-3 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400">Detected Key</span>
+                <select
+                  aria-label="Override Key"
+                  value={`${analysis.keyRootPc}:${analysis.isMinorKey ? 1 : 0}`}
+                  onChange={e => handleKeyOverrideChange(e.target.value)}
+                  className="bg-black/60 border border-white/15 rounded px-1 py-0.5 text-[10px] font-mono text-slate-300 outline-none cursor-pointer"
+                  title="Switch relative major/minor or re-key Roman numerals"
+                >
+                  {KEY_OPTIONS.map(k => (
+                    <option key={`${k.rootPc}:${k.isMinor ? 1 : 0}`} value={`${k.rootPc}:${k.isMinor ? 1 : 0}`}>
+                      {k.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="text-lg font-black font-mono sonic-accent">{analysis.detectedKey}</div>
             </Panel>
             <button
               type="button"
@@ -731,10 +850,10 @@ export const SongDeconstructorView: React.FC = () => {
           {/* 1. INTERACTIVE SECTION-COLORED WAVEFORM + BEATO STEM SOLO CONSOLE */}
           <Panel className="p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant="neon"
-                  onClick={() => (playing ? stopPlayback() : startPlaybackAt(playheadSec))}
+                  onClick={() => (playing ? stopPlayback() : void startPlaybackAt(playheadSec))}
                   className="flex items-center gap-1.5 text-xs font-bold"
                 >
                   {playing ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
@@ -828,7 +947,7 @@ export const SongDeconstructorView: React.FC = () => {
             {/* Section Pills (Click to Loop Section, Click Tag Icon to Relabel) */}
             <div className="space-y-1">
               <div className="text-[10px] font-mono text-slate-400">
-                Detected Sections (MIR Novelty + Self-Similarity) — click section to loop, or click ↻ to refine any label
+                Detected Sections (Bar-Aligned MIR Novelty + Fullness Clustering) — click section to loop, or click ↻ to refine label
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {analysis.sections.map(sec => (
@@ -916,10 +1035,9 @@ export const SongDeconstructorView: React.FC = () => {
                 const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                 const targetSec = frac * analysis.durationSec;
                 setPlayheadSec(targetSec);
-                if (playing) startPlaybackAt(targetSec);
+                if (playing) void startPlaybackAt(targetSec);
               }}
             >
-              {/* A-B Loop Highlight Region */}
               <div
                 className="absolute top-0 bottom-0 bg-cyan-400/12 border-x border-cyan-400/60 pointer-events-none"
                 style={{
@@ -927,7 +1045,6 @@ export const SongDeconstructorView: React.FC = () => {
                   width: `${Math.max(1, ((loopB - loopA) / Math.max(0.1, analysis.durationSec)) * 100)}%`,
                 }}
               />
-              {/* Signature Moment Pins */}
               {analysis.signatureMoments.map(m => (
                 <div
                   key={m.id}
@@ -945,7 +1062,6 @@ export const SongDeconstructorView: React.FC = () => {
                   />
                 </div>
               ))}
-              {/* Playhead Needle */}
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_#fff] pointer-events-none z-10"
                 style={{ left: `${(playheadSec / Math.max(0.1, analysis.durationSec)) * 100}%` }}
@@ -969,7 +1085,7 @@ export const SongDeconstructorView: React.FC = () => {
               })}
             </div>
 
-            {/* Beato / Barracuda Signature Moments (Click to Jump & Hear) */}
+            {/* Signature Moments */}
             {analysis.signatureMoments.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
@@ -1024,7 +1140,7 @@ export const SongDeconstructorView: React.FC = () => {
             </div>
           </Panel>
 
-          {/* 2. INTERACTIVE HARMONIC TIMELINE + PLAYABLE GUITAR & PIANO VOICINGS */}
+          {/* 2. INTERACTIVE HARMONIC TIMELINE + CORE CHORD PALETTE + CAPO VOICINGS */}
           <Panel className="p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1033,7 +1149,9 @@ export const SongDeconstructorView: React.FC = () => {
                   Interactive Harmonic Timeline &amp; Roman Numerals
                 </h2>
                 <p className="text-[11px] text-slate-400">
-                  Click any chord to audition it aloud and inspect its Guitar &amp; Piano voicings.
+                  {playing
+                    ? 'Click any chord pill to jump playback to that bar, or toggle Live Follow.'
+                    : 'Click any chord pill to audition it aloud and inspect Guitar & Piano voicings.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1058,8 +1176,57 @@ export const SongDeconstructorView: React.FC = () => {
               </div>
             </div>
 
-            <div ref={chordListRef} className="relative flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
-              {analysis.chordTimeline.slice(0, 160).map((c, idx) => {
+            {/* Core Chord Vocabulary Strip */}
+            {coreChordSummary.length > 0 && (
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    Core Song Chords ({coreChordSummary.length} detected) — sorted by harmonic weight
+                  </span>
+                  {analysis.capoSuggestion && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCapoShapes(v => !v)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono cursor-pointer transition ${
+                        showCapoShapes
+                          ? 'pill-active'
+                          : 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                      }`}
+                    >
+                      Guitar Capo {analysis.capoSuggestion.capoFret}:{' '}
+                      {analysis.capoSuggestion.mappedChords
+                        .slice(0, 4)
+                        .map(m => m.shape)
+                        .join(' – ')}{' '}
+                      ({showCapoShapes ? 'Capo Diagrams ON' : 'Show Open Shapes'})
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {coreChordSummary.map(item => (
+                    <button
+                      key={item.symbol}
+                      type="button"
+                      onClick={() => {
+                        setFollowPlayhead(false);
+                        setSelectedChord(item);
+                        const data = getChordData(item.rootPc, item.qualityId, preferFlats);
+                        playChordAudio(data.midiNotes, instrument);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-white/15 bg-black/50 hover:border-cyan-400/60 text-xs font-mono flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <span className="font-black text-white">{item.symbol}</span>
+                      <span className="text-cyan-300 text-[10px]">({item.roman})</span>
+                      <span className="text-slate-400 text-[10px]">{item.pct}%</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Time-Aligned Chord Timeline */}
+            <div ref={chordListRef} className="relative flex flex-wrap gap-1.5 max-h-48 overflow-y-auto pr-1">
+              {analysis.chordTimeline.slice(0, 180).map((c, idx) => {
                 const isSelected = displayedChord?.startSec === c.startSec && displayedChord?.symbol === c.symbol;
                 return (
                   <button
@@ -1067,11 +1234,15 @@ export const SongDeconstructorView: React.FC = () => {
                     ref={isSelected ? activeChordBtnRef : null}
                     type="button"
                     onClick={() => {
-                      setFollowPlayhead(false);
                       setSelectedChord(c);
                       setPlayheadSec(c.startSec);
-                      const data = getChordData(c.rootPc, c.qualityId, preferFlats);
-                      playChordAudio(data.midiNotes, instrument);
+                      if (playing) {
+                        void startPlaybackAt(c.startSec);
+                      } else {
+                        setFollowPlayhead(false);
+                        const data = getChordData(c.rootPc, c.qualityId, preferFlats);
+                        playChordAudio(data.midiNotes, instrument);
+                      }
                     }}
                     className={`px-2.5 py-1.5 rounded-xl border text-left transition cursor-pointer ${
                       isSelected
@@ -1104,20 +1275,44 @@ export const SongDeconstructorView: React.FC = () => {
                     {displayedChord.symbol}{' '}
                     <span className="text-base sonic-accent">({displayedChord.roman})</span>
                   </div>
+                  {capoFretActive > 0 && (
+                    <div className="text-xs font-mono text-emerald-300">
+                      Capo Fret {capoFretActive} Shape:{' '}
+                      <span className="font-bold">
+                        {pitchClassToName(effectiveGuitarRootPc, false)}
+                        {displayedChord.qualityId === 'Major'
+                          ? ''
+                          : displayedChord.qualityId === 'Minor'
+                            ? 'm'
+                            : displayedChord.qualityId}
+                      </span>
+                    </div>
+                  )}
                   <p className="text-xs text-slate-300">
                     Notes: <span className="font-mono text-white">{selectedChordData.noteNames.join(' – ')}</span>
                   </p>
-                  <Button
-                    variant="neon"
-                    onClick={() => playChordAudio(selectedChordData.midiNotes, instrument)}
-                    className="text-xs"
-                  >
-                    Audition Chord
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="neon"
+                      onClick={() => playChordAudio(selectedChordData.midiNotes, instrument)}
+                      className="text-xs"
+                    >
+                      Audition Chord
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        setLoopEnabled(false);
+                        void startPlaybackAt(displayedChord.startSec, { loop: false });
+                      }}
+                      className="text-xs"
+                    >
+                      Play From {formatTime(displayedChord.startSec)}
+                    </Button>
+                  </div>
                 </div>
                 <div className="md:col-span-3 flex justify-center">
                   {selectedGuitarVoicing && (
-                    <GuitarChordSVG voicing={selectedGuitarVoicing} rootPc={displayedChord.rootPc} />
+                    <GuitarChordSVG voicing={selectedGuitarVoicing} rootPc={effectiveGuitarRootPc} />
                   )}
                 </div>
                 <div className="md:col-span-5">
@@ -1132,7 +1327,7 @@ export const SongDeconstructorView: React.FC = () => {
             )}
           </Panel>
 
-          {/* 3. SOLO DISSECTOR ("WHY THIS SOLO HITS SO HARD") */}
+          {/* 3. SOLO DISSECTOR */}
           <Panel className="p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1171,7 +1366,7 @@ export const SongDeconstructorView: React.FC = () => {
                   />
                   s
                 </label>
-                <Button onClick={handleDissectCustomSolo} className="text-xs">
+                <Button onClick={() => void handleDissectCustomSolo()} disabled={Boolean(neuralBusy)} className="text-xs">
                   DSP Dissect
                 </Button>
                 <Button
@@ -1242,7 +1437,7 @@ export const SongDeconstructorView: React.FC = () => {
             )}
           </Panel>
 
-          {/* 4. "WHAT MAKES THIS SONG GREAT?" MUSICOLOGY ESSAY + HISTORY NOTES + AI Q&A */}
+          {/* 4. MUSICOLOGY ESSAY + HISTORY NOTES + AI Q&A */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-7 space-y-3">
               <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">
@@ -1267,7 +1462,6 @@ export const SongDeconstructorView: React.FC = () => {
             </div>
 
             <div className="lg:col-span-5 space-y-4">
-              {/* Song History & Context Notes */}
               <Panel className="p-4 space-y-2.5">
                 <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 sonic-accent" />
@@ -1282,7 +1476,6 @@ export const SongDeconstructorView: React.FC = () => {
                 />
               </Panel>
 
-              {/* Grounded Offline AI Q&A */}
               <Panel className="p-4 space-y-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
                   <Mic className="w-4 h-4 sonic-accent" />

@@ -82,7 +82,6 @@ function freqToMidi(freq: number): number {
 
 function resampleMono(pcm: Float32Array, fromRate: number, toRate: number): Float32Array {
   if (fromRate === toRate || fromRate <= 0) return pcm;
-  // Anti-aliasing 2-pole lowpass pre-filter when downsampling (prevents >11kHz foldback aliasing in Basic Pitch!)
   let src = pcm;
   if (toRate < fromRate) {
     const filtered = new Float32Array(pcm.length);
@@ -111,16 +110,21 @@ function resampleMono(pcm: Float32Array, fromRate: number, toRate: number): Floa
   return out;
 }
 
+interface OrtTensorOut {
+  data: unknown;
+  dims: readonly number[];
+}
+
 interface OrtSessionLike {
   inputNames: readonly string[];
   outputNames: readonly string[];
-  run: (feeds: Record<string, unknown>) => Promise<Record<string, { data: unknown; dims: readonly number[] }>>;
+  run: (feeds: Record<string, unknown>) => Promise<Record<string, OrtTensorOut>>;
   release?: () => Promise<void>;
 }
 
 /**
- * Polyphonic multi-pitch transcription via Harmonic Product Spectrum (HPS)
- * with optional ONNX Runtime Web acceleration when a Basic Pitch .onnx model is supplied.
+ * Polyphonic multi-pitch transcription via Spotify Basic Pitch ONNX (nmp.onnx)
+ * with clean fallback to built-in Harmonic Product Spectrum (HPS).
  */
 async function runPolyphonicTranscribe(
   pcm: Float32Array,
@@ -131,18 +135,16 @@ async function runPolyphonicTranscribe(
     let session: OrtSessionLike | null = null;
     try {
       const ort = await import('onnxruntime-web');
-      if (ort.env?.wasm && !self.crossOriginIsolated) {
+      if (ort.env?.wasm) {
+        // Force single-thread in-worker WASM: avoids nested pthread sub-worker spawn failures under COOP/COEP
         ort.env.wasm.numThreads = 1;
+        ort.env.wasm.proxy = false;
       }
-      // Basic Pitch's CQT Mul node fails on WebGPU JSEP kernels in Chrome/Edge;
-      // CPU WASM runs the tiny 230 KB model reliably in ~150 ms across desktop & iOS!
       session = (await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
       })) as unknown as OrtSessionLike;
 
       if (session) {
-        // Basic Pitch expects 22,050 Hz mono audio in 43,844-sample (~1.988s) windows;
-        // run sliding windows across up to 24 seconds of audio so full solos transcribe cleanly.
         const WIN = 43844;
         const HOP = 43844;
         const resampled = resampleMono(pcm, sampleRate, 22050);
@@ -159,33 +161,70 @@ async function runPolyphonicTranscribe(
 
             const tensor = new ort.Tensor('float32', padded, [1, WIN, 1]);
             const outputs = await session.run({ [inputName]: tensor });
-            const noteOutName =
-              session.outputNames.find(n => n.toLowerCase().includes('note')) ?? session.outputNames[0];
-            const firstOut = outputs[noteOutName];
-            if (firstOut && firstOut.data instanceof Float32Array && firstOut.dims.length >= 2) {
-              const frames = firstOut.dims[1] ?? 0;
-              const bins = firstOut.dims[2] ?? 88;
+
+            // Spotify nmp.onnx outputs 3 tensors: contours [1, T, 264], notes [1, T, 88], onsets [1, T, 88]
+            // (often named StatefulPartitionedCall:0..2). Pick the 88-bin note activation tensor (highest mean)
+            // and optional 88-bin onset tensor (lower mean) instead of accidentally grabbing 264-bin contours!
+            const pitch88Tensors: Array<{ data: Float32Array; frames: number; bins: number; mean: number }> = [];
+            for (const name of session.outputNames) {
+              const out = outputs[name];
+              if (out && out.data instanceof Float32Array && out.dims.length >= 2) {
+                const bins = out.dims[out.dims.length - 1] ?? 0;
+                const frames = out.dims[out.dims.length - 2] ?? 0;
+                if (bins === 88 && frames > 0) {
+                  let sum = 0;
+                  for (let i = 0; i < out.data.length; i++) sum += out.data[i];
+                  pitch88Tensors.push({
+                    data: out.data,
+                    frames,
+                    bins,
+                    mean: sum / Math.max(1, out.data.length),
+                  });
+                }
+              }
+            }
+
+            pitch88Tensors.sort((a, b) => b.mean - a.mean);
+            const noteOut = pitch88Tensors[0];
+            const onsetOut = pitch88Tensors.length >= 2 ? pitch88Tensors[1] : null;
+
+            if (noteOut) {
+              const frames = noteOut.frames;
+              const bins = 88;
               const winDurSec = WIN / 22050;
               const frameSec = winDurSec / Math.max(1, frames);
               const baseTimeSec = offset / 22050;
 
-              // Track active notes across frames in this window to merge contiguous detections
               const activeStart = new Map<number, { start: number; maxProb: number }>();
               for (let f = 0; f < frames; f++) {
                 const t = baseTimeSec + f * frameSec;
-                for (let b = 0; b < Math.min(88, bins); b++) {
+                for (let b = 0; b < bins; b++) {
                   const midi = 21 + b;
-                  const prob = firstOut.data[f * bins + b];
+                  const prob = noteOut.data[f * bins + b];
+                  const onsetProb = onsetOut ? onsetOut.data[f * bins + b] : 0;
                   const cur = activeStart.get(midi);
-                  if (prob > 0.54) {
+
+                  // Re-articulate repeated notes when a sharp onset spike hits while already active
+                  if (cur && onsetProb > 0.52 && t - cur.start >= 0.08) {
+                    rawEvents.push({
+                      midi,
+                      timeSec: Number(cur.start.toFixed(3)),
+                      durationSec: Number((t - cur.start).toFixed(3)),
+                      confidence: Number(cur.maxProb.toFixed(2)),
+                    });
+                    activeStart.set(midi, { start: t, maxProb: Math.max(prob, onsetProb) });
+                    continue;
+                  }
+
+                  if (prob > 0.36 || onsetProb > 0.5) {
                     if (!cur) {
-                      activeStart.set(midi, { start: t, maxProb: prob });
+                      activeStart.set(midi, { start: t, maxProb: Math.max(prob, onsetProb) });
                     } else if (prob > cur.maxProb) {
                       cur.maxProb = prob;
                     }
                   } else if (cur) {
                     const dur = t - cur.start;
-                    if (dur >= 0.06) {
+                    if (dur >= 0.06 && cur.maxProb >= 0.42) {
                       rawEvents.push({
                         midi,
                         timeSec: Number(cur.start.toFixed(3)),
@@ -200,7 +239,7 @@ async function runPolyphonicTranscribe(
               const winEndTime = baseTimeSec + winDurSec;
               activeStart.forEach((val, midi) => {
                 const dur = winEndTime - val.start;
-                if (dur >= 0.06) {
+                if (dur >= 0.06 && val.maxProb >= 0.42) {
                   rawEvents.push({
                     midi,
                     timeSec: Number(val.start.toFixed(3)),
@@ -214,7 +253,7 @@ async function runPolyphonicTranscribe(
 
           if (rawEvents.length > 0) {
             rawEvents.sort((a, b) => a.timeSec - b.timeSec || b.confidence - a.confidence);
-            return { notes: rawEvents.slice(0, 240), engine: 'onnx-basic-pitch' };
+            return { notes: rawEvents.slice(0, 260), engine: 'onnx-basic-pitch' };
           }
         }
       }
@@ -262,7 +301,6 @@ async function runPolyphonicTranscribe(
       if (m > maxMag) maxMag = m;
     }
 
-    // 3-harmonic product spectrum for polyphonic fundamental salience
     const maxBin = Math.floor(half / 3);
     let maxHps = 1e-9;
     for (let i = 2; i < maxBin; i++) {
@@ -330,17 +368,15 @@ async function runSpectralStemSeparation(
     let session: OrtSessionLike | null = null;
     try {
       const ort = await import('onnxruntime-web');
-      if (ort.env?.wasm && !self.crossOriginIsolated) {
+      if (ort.env?.wasm) {
         ort.env.wasm.numThreads = 1;
+        ort.env.wasm.proxy = false;
       }
-      // Basic Pitch's CQT Mul node fails on WebGPU JSEP kernels in Chrome/Edge;
-      // CPU WASM runs the tiny 230 KB model reliably in ~150 ms across desktop & iOS!
       session = (await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
       })) as unknown as OrtSessionLike;
 
       if (session && session.inputNames[0]) {
-        // HTDemucs expects 44.1kHz stereo planar [1, 2, SEG] with SEG = 343980 (~7.8s)
         const DEMUCS_SR = 44100;
         const SEG = 343980;
         const left44 = resampleMono(left.subarray(0, len), sampleRate, DEMUCS_SR);
@@ -354,7 +390,6 @@ async function runSpectralStemSeparation(
 
         const inputName = session.inputNames[0];
         const planar = new Float32Array(2 * SEG);
-        // 10% overlap-add linear crossfade between 7.8s Demucs chunks eliminates seam clicks!
         const OVERLAP = Math.floor(SEG * 0.1);
         const STEP = SEG - OVERLAP;
         const totalChunks = Math.max(1, Math.ceil(Math.max(1, total44 - OVERLAP) / STEP));
@@ -398,7 +433,6 @@ async function runSpectralStemSeparation(
               }
             };
 
-            // Standard HTDemucs order: 0=drums, 1=bass, 2=other, 3=vocals [, 4=guitar, 5=piano]
             readStemMono(0, outDrums44);
             readStemMono(1, outBass44);
             readStemMono(2, outInst44);
@@ -455,7 +489,7 @@ async function runSpectralStemSeparation(
   const vocalLow = Math.floor(190 / binHz);
   const vocalHigh = Math.floor(4600 / binHz);
 
-  const norm = 2 / 3; // 75% overlap Hann window normalization
+  const norm = 2 / 3;
 
   for (let pos = 0; pos + fftSize <= len; pos += hop) {
     for (let i = 0; i < fftSize; i++) {
@@ -526,7 +560,6 @@ async function runSpectralStemSeparation(
     synthesizeStem(mVoc, vocals, false);
     synthesizeStem(mBass, bass, false);
     synthesizeStem(mDrum, drums, false);
-    // Keep instruments audible even on mono/centered mixes (blend side + non-vocal mid)
     synthesizeStem(mInst, instruments, false);
   }
 

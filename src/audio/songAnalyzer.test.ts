@@ -19,6 +19,117 @@ function synthesizeChordSection(
   return out;
 }
 
+/**
+ * Synthesizes a realistic acoustic/electric instrument chord with strong natural overtones (1f..6f),
+ * heavy sub-bass root, kick/snare/hi-hat drum kit transients, optional vocal melody, and mastering compression.
+ */
+function synthesizeRealisticBandBar(opts: {
+  bassMidi: number;
+  chordMidis: number[];
+  vocalMidis?: number[];
+  sampleRate: number;
+  bpm: number;
+  bars: number;
+  drumsGain: number;
+  bandGain: number;
+  masterDrive?: number;
+}): Float32Array {
+  const {
+    bassMidi,
+    chordMidis,
+    vocalMidis = [],
+    sampleRate,
+    bpm,
+    bars,
+    drumsGain,
+    bandGain,
+    masterDrive = 1.3,
+  } = opts;
+  const beatSec = 60 / bpm;
+  const totalBeats = bars * 4;
+  const durSec = totalBeats * beatSec;
+  const len = Math.floor(sampleRate * durSec);
+  const out = new Float32Array(len);
+
+  const bassFreq = midiToFreq(bassMidi);
+  const chordFreqs = chordMidis.map(m => midiToFreq(m));
+  // Rich overtones: 3rd harmonic (+19 st = 5th!) and 5th harmonic (+28 st = Major 3rd!) test overtone deconvolution!
+  const overtoneAmps = [1.0, 0.62, 0.45, 0.28, 0.22, 0.14];
+
+  let seed = (bassMidi * 7919 + chordMidis[0] * 104729) >>> 0;
+  let kickPhase = 0;
+  let lastBeat = -1;
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sampleRate;
+    let sig = 0;
+
+    // 1. Bass guitar with strong 2nd & 3rd harmonics
+    sig +=
+      bandGain *
+      0.34 *
+      (Math.sin(2 * Math.PI * bassFreq * t) +
+        0.55 * Math.sin(4 * Math.PI * bassFreq * t) +
+        0.35 * Math.sin(6 * Math.PI * bassFreq * t));
+
+    // 2. Multi-harmonic piano / guitar chord voicings (1f..6f)
+    const chordScale = (bandGain * 0.42) / Math.max(1, chordFreqs.length);
+    for (let c = 0; c < chordFreqs.length; c++) {
+      const f0 = chordFreqs[c];
+      let noteSample = 0;
+      for (let h = 1; h <= overtoneAmps.length; h++) {
+        const fh = f0 * h;
+        if (fh < sampleRate * 0.45) {
+          noteSample += overtoneAmps[h - 1] * Math.sin(2 * Math.PI * fh * t);
+        }
+      }
+      sig += chordScale * noteSample;
+    }
+
+    // 3. Lead vocal melody moving across passing tones
+    if (vocalMidis.length > 0) {
+      const vIdx = Math.min(vocalMidis.length - 1, Math.floor((t / durSec) * vocalMidis.length));
+      const vf = midiToFreq(vocalMidis[vIdx]);
+      sig +=
+        bandGain *
+        0.22 *
+        (Math.sin(2 * Math.PI * vf * t) + 0.4 * Math.sin(4 * Math.PI * vf * t));
+    }
+
+    // 4. Kick (beats 1 & 3), Tonal + Noise Snare (beats 2 & 4), and 8th-note Hi-Hats
+    if (drumsGain > 0) {
+      const beatFloat = t / beatSec;
+      const beatIdx = Math.floor(beatFloat);
+      const beatPos = beatFloat - beatIdx;
+      if (beatIdx !== lastBeat) {
+        lastBeat = beatIdx;
+        kickPhase = 0;
+      }
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const noise = (seed / 0xffffffff) * 2 - 1;
+
+      if (beatIdx % 2 === 0 && beatPos < 0.18) {
+        const kf = 130 * Math.exp(-beatPos * 24) + 52;
+        kickPhase += (2 * Math.PI * kf) / sampleRate;
+        sig += drumsGain * 0.55 * Math.sin(kickPhase) * Math.exp(-beatPos * 16);
+      } else if (beatIdx % 2 === 1 && beatPos < 0.2) {
+        // Snare drum: 195 Hz body thump + broadband snare wire crack
+        const snareEnv = Math.exp(-beatPos * 20);
+        sig += drumsGain * (0.35 * Math.sin(2 * Math.PI * 195 * t) + 0.48 * noise) * snareEnv;
+      }
+
+      const eighthPos = (beatFloat * 2) % 1;
+      if (eighthPos < 0.08) {
+        sig += drumsGain * 0.16 * noise * Math.exp(-eighthPos * 35);
+      }
+    }
+
+    // Brickwall mastering saturation
+    out[i] = Math.tanh(sig * masterDrive);
+  }
+  return out;
+}
+
 describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
   it('extracts a 4-chord progression (C -> G -> Am -> F) and detects C Major key offline', () => {
     const sr = 22050;
@@ -62,7 +173,6 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(deconstructed.structuralArchetype.length).toBeGreaterThan(3);
     expect(deconstructed.dynamicContrastPct).toBeGreaterThanOrEqual(0);
 
-    // Synthesize a clean solo sine melody (C5 -> E5 -> G5) for solo dissector test
     const soloPcm = new Float32Array(sr * 3);
     const soloNotes = [72, 76, 79];
     for (let n = 0; n < soloNotes.length; n++) {
@@ -87,15 +197,14 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
       for (let i = 0; i < buf.length; i++) buf[i] *= gain;
       return buf;
     };
-    // Verse 1 (quiet-moderate, Am -> F) -> Chorus 1 (loud, C -> G) -> Verse 2 -> Chorus 2
-    const v1a = makeBlock([45, 52, 57, 60], 3.0, 0.78); // Am at 78% (would have tripped old 0.72 Chorus bug!)
-    const v1b = makeBlock([41, 48, 53, 57], 3.0, 0.78); // F
-    const c1a = makeBlock([48, 55, 60, 64], 3.0, 1.0); // C loud
-    const c1b = makeBlock([43, 50, 55, 59], 3.0, 1.0); // G loud
-    const v2a = makeBlock([45, 52, 57, 60], 3.0, 0.78); // Am
-    const v2b = makeBlock([41, 48, 53, 57], 3.0, 0.78); // F
-    const c2a = makeBlock([48, 55, 60, 64], 3.0, 1.0); // C loud
-    const c2b = makeBlock([43, 50, 55, 59], 3.0, 1.0); // G loud
+    const v1a = makeBlock([45, 52, 57, 60], 3.0, 0.78);
+    const v1b = makeBlock([41, 48, 53, 57], 3.0, 0.78);
+    const c1a = makeBlock([48, 55, 60, 64], 3.0, 1.0);
+    const c1b = makeBlock([43, 50, 55, 59], 3.0, 1.0);
+    const v2a = makeBlock([45, 52, 57, 60], 3.0, 0.78);
+    const v2b = makeBlock([41, 48, 53, 57], 3.0, 0.78);
+    const c2a = makeBlock([48, 55, 60, 64], 3.0, 1.0);
+    const c2b = makeBlock([43, 50, 55, 59], 3.0, 1.0);
 
     const parts = [v1a, v1b, c1a, c1b, v2a, v2b, c2a, c2b];
     const totalLen = parts.reduce((s, p) => s + p.length, 0);
@@ -107,11 +216,8 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     }
 
     const res = deconstructPcm(full, sr, false);
-    // Opening compressed verse must NOT be labeled Chorus!
     expect(res.sections[0]?.label).not.toBe('Chorus');
-    // At least one section must be labeled Chorus
     expect(res.sections.some(s => s.label === 'Chorus')).toBe(true);
-    // All 4 chords (Am, F, C, G) should be accurately detected with bass weighting
     expect(res.uniqueChords).toEqual(expect.arrayContaining(['Am', 'F', 'C', 'G']));
   });
 
@@ -167,28 +273,79 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(res.uniqueChords).not.toContain('Emaj7');
   });
 
-  it('prunes vocal/drum outlier chords on a long 4-chord pop song (Demons Eb-Bb-Cm-Ab) to <= 8 unique chords', () => {
-    const sr = 22050;
-    const makeBarWithVocalAndNoise = (chordMidis: number[], vocalMidi: number, dur: number) => {
-      const buf = synthesizeChordSection(chordMidis, sr, dur);
-      const vFreq = midiToFreq(vocalMidi);
-      let seed = chordMidis[0] * 1337 + vocalMidi;
-      for (let i = 0; i < buf.length; i++) {
-        seed = (seed * 1664525 + 1013904223) >>> 0;
-        const rnd = (seed / 0xffffffff) * 2 - 1;
-        // Loud passing vocal note + drum/reverb broadband noise
-        buf[i] += 0.22 * Math.sin((2 * Math.PI * vFreq * i) / sr) + rnd * 0.12;
-      }
-      return buf;
-    };
+  it('decodes a 48 kHz realistic full-band Demons mix (overtones 1f..6f + low bass + drums + vocals + same-chord Verse/Chorus)', () => {
+    const sr = 48000;
+    const bpm = 90;
+    const prog: Array<{ bass: number; midis: number[]; vocals: number[] }> = [
+      { bass: 39, midis: [51, 55, 58], vocals: [67, 65] }, // Eb (Eb2 bass = 77.78 Hz!)
+      { bass: 34, midis: [46, 50, 53, 58], vocals: [67, 62] }, // Bb (Bb1 bass = 58.27 Hz!)
+      { bass: 36, midis: [48, 51, 55, 60], vocals: [63, 62] }, // Cm (C2 bass = 65.41 Hz + 5f E4 overtone!)
+      { bass: 32, midis: [44, 48, 51, 56], vocals: [65, 63] }, // Ab (Ab1 bass = 51.91 Hz!)
+    ];
 
-    // 4 cycles of Eb -> Bb -> Cm -> Ab (32 seconds, 20+ windows — triggers Pass-2 Core Vocabulary Pruning!)
     const parts: Float32Array[] = [];
-    for (let cycle = 0; cycle < 4; cycle++) {
-      parts.push(makeBarWithVocalAndNoise([39, 51, 55, 58], 65, 2.0)); // Eb + F vocal passing note
-      parts.push(makeBarWithVocalAndNoise([46, 53, 58, 62], 67, 2.0)); // Bb + G vocal passing note
-      parts.push(makeBarWithVocalAndNoise([48, 55, 60, 63], 62, 2.0)); // Cm + D vocal passing note
-      parts.push(makeBarWithVocalAndNoise([44, 51, 56, 60], 65, 2.0)); // Ab + F vocal passing note
+    // Verse (piano + soft bass, light drums, 4 bars @ 90 BPM = 10.67s)
+    for (const bar of prog) {
+      parts.push(
+        synthesizeRealisticBandBar({
+          bassMidi: bar.bass,
+          chordMidis: bar.midis,
+          vocalMidis: bar.vocals,
+          sampleRate: sr,
+          bpm,
+          bars: 1,
+          drumsGain: 0.15,
+          bandGain: 0.52,
+          masterDrive: 1.15,
+        })
+      );
+    }
+    // Chorus (SAME Eb-Bb-Cm-Ab chords, full drums + loud compressed master, 4 bars = 10.67s)
+    for (const bar of prog) {
+      parts.push(
+        synthesizeRealisticBandBar({
+          bassMidi: bar.bass,
+          chordMidis: bar.midis,
+          vocalMidis: bar.vocals,
+          sampleRate: sr,
+          bpm,
+          bars: 1,
+          drumsGain: 0.85,
+          bandGain: 0.95,
+          masterDrive: 1.65,
+        })
+      );
+    }
+    // Verse 2 (quiet drop back down) + Chorus 2 (loud payoff)
+    for (const bar of prog) {
+      parts.push(
+        synthesizeRealisticBandBar({
+          bassMidi: bar.bass,
+          chordMidis: bar.midis,
+          vocalMidis: bar.vocals,
+          sampleRate: sr,
+          bpm,
+          bars: 1,
+          drumsGain: 0.15,
+          bandGain: 0.52,
+          masterDrive: 1.15,
+        })
+      );
+    }
+    for (const bar of prog) {
+      parts.push(
+        synthesizeRealisticBandBar({
+          bassMidi: bar.bass,
+          chordMidis: bar.midis,
+          vocalMidis: bar.vocals,
+          sampleRate: sr,
+          bpm,
+          bars: 1,
+          drumsGain: 0.85,
+          bandGain: 0.95,
+          masterDrive: 1.65,
+        })
+      );
     }
 
     const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
@@ -200,7 +357,99 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
 
     const res = deconstructPcm(full, sr, false);
     expect(res.detectedKey).toBe('Eb Major');
-    expect(res.uniqueChords.length).toBeLessThanOrEqual(8);
+    expect(res.bpm).toBeGreaterThanOrEqual(87);
+    expect(res.bpm).toBeLessThanOrEqual(93);
     expect(res.uniqueChords).toEqual(expect.arrayContaining(['Eb', 'Bb', 'Cm', 'Ab']));
+    expect(res.uniqueChords.length).toBeLessThanOrEqual(6);
+    // Must NOT misclassify Cm as C Major due to C2's 5th harmonic!
+    expect(res.uniqueChords).not.toContain('C');
+    // Same-chord quiet Verse -> loud Chorus must segment properly!
+    expect(res.sections[0]?.label).not.toBe('Chorus');
+    expect(res.sections.some(s => s.label === 'Chorus')).toBe(true);
+    // Capo 3 (C Major open shapes) should be automatically suggested for Eb Major!
+    expect(res.capoSuggestion?.capoFret).toBe(3);
+  });
+
+  it('prevents 3rd & 5th acoustic guitar overtones and snare drums from turning minor chords (Am -> Dm -> G -> C) into major at 44.1 kHz', () => {
+    const sr = 44100;
+    const bpm = 100;
+    const bars = [
+      { bass: 33, midis: [45, 52, 57, 60, 64] }, // Am (A1 = 55 Hz)
+      { bass: 38, midis: [50, 57, 62, 65] }, // Dm (D2 = 73.4 Hz)
+      { bass: 31, midis: [43, 47, 50, 55, 59] }, // G (G1 = 49.0 Hz)
+      { bass: 36, midis: [48, 52, 55, 60, 64] }, // C (C2 = 65.4 Hz)
+    ];
+
+    const parts = bars.map(b =>
+      synthesizeRealisticBandBar({
+        bassMidi: b.bass,
+        chordMidis: b.midis,
+        sampleRate: sr,
+        bpm,
+        bars: 1,
+        drumsGain: 0.7,
+        bandGain: 0.85,
+      })
+    );
+    const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      full.set(p, off);
+      off += p.length;
+    }
+
+    const beatBarSec = (60 / bpm) * 4;
+    const res = analyzePcmChords(full, sr, beatBarSec, false);
+    expect(res.segments.map(s => s.symbol)).toEqual(['Am', 'Dm', 'G', 'C']);
+  });
+
+  it('extracts lead guitar solo notes and bends over full backing chords & drums at 44.1 kHz', () => {
+    const sr = 44100;
+    const backing = synthesizeRealisticBandBar({
+      bassMidi: 35, // B1
+      chordMidis: [47, 54, 59, 62], // Bm
+      sampleRate: sr,
+      bpm: 120,
+      bars: 2, // 4 seconds
+      drumsGain: 0.55,
+      bandGain: 0.55,
+      masterDrive: 1.1,
+    });
+
+    // Layer an overdriven B Minor Pentatonic solo (B4 -> D5->E5 bend -> F#5 -> D5) over the backing band!
+    const soloPhrases = [
+      { s: 0.1, e: 0.9, m0: 71, m1: 71 }, // B4
+      { s: 1.0, e: 1.9, m0: 74, m1: 76 }, // D5 -> E5 whole-step bend!
+      { s: 2.0, e: 2.9, m0: 78, m1: 78 }, // F#5 climax
+      { s: 3.0, e: 3.8, m0: 74, m1: 74 }, // D5
+    ];
+    let phase = 0;
+    for (let i = 0; i < backing.length; i++) {
+      const t = i / sr;
+      const ph = soloPhrases.find(p => t >= p.s && t < p.e);
+      if (ph) {
+        const frac = (t - ph.s) / (ph.e - ph.s);
+        const curM = ph.m0 + (ph.m1 - ph.m0) * Math.min(1, frac * 1.3);
+        const f = midiToFreq(curM);
+        phase += (2 * Math.PI * f) / sr;
+        const lead = Math.tanh((Math.sin(phase) + 0.5 * Math.sin(2 * phase)) * 1.7) * 0.42;
+        backing[i] = Math.max(-0.98, Math.min(0.98, backing[i] * 0.65 + lead));
+      }
+    }
+
+    const solo = dissectSoloPcm(
+      backing,
+      sr,
+      0,
+      4,
+      11, // B
+      true,
+      [{ startSec: 0, endSec: 4, rootPc: 11, qualityId: 'Minor' }],
+      120
+    );
+    expect(solo.noteCount).toBeGreaterThanOrEqual(3);
+    expect(solo.bendsDetected).toBeGreaterThanOrEqual(1);
+    expect(solo.detectedScale).toContain('B ');
+    expect(solo.scaleConfidencePct).toBeGreaterThanOrEqual(80);
   });
 });

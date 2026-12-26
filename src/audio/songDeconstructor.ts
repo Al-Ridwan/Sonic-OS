@@ -1,4 +1,3 @@
-import { detectPitchFromBuffer } from './pitch';
 import {
   analyzePcmChords,
   type AnalyzedChordSegment,
@@ -15,6 +14,7 @@ export interface SongSection {
   avgEnergy: number; // 0..1
   avgBrightness: number; // 0..1
   dominantChords: string[];
+  progressionSeq?: string[];
   color: string;
   reason?: string;
 }
@@ -45,6 +45,7 @@ export interface RomanChordItem {
   rootPc: number;
   qualityId: string;
   isBorrowed: boolean;
+  confidence?: number;
 }
 
 export interface SoloNoteEvent {
@@ -92,10 +93,17 @@ export interface MusicologyCard {
   bullets: string[];
 }
 
+export interface GuitarCapoSuggestion {
+  capoFret: number;
+  shapeKeyLabel: string;
+  mappedChords: Array<{ concert: string; shape: string }>;
+}
+
 export interface SongDeconstruction {
   durationSec: number;
   sampleRate: number;
   bpm: number;
+  beatOffsetSec?: number;
   grooveFeel: 'Laid-Back Ballad' | 'Mid-Tempo Pocket' | 'Driving Rock/Pop' | 'Up-Tempo Energy';
   detectedKey: string;
   keyRootPc: number;
@@ -113,6 +121,7 @@ export interface SongDeconstruction {
   progressionLine: string;
   mixProfile: MixBandProfile;
   suggestedSoloRegion: { startSec: number; endSec: number };
+  capoSuggestion?: GuitarCapoSuggestion | null;
 }
 
 function midiToLabel(midi: number): string {
@@ -129,7 +138,7 @@ function parseKeyLabel(keyLabel: string): { rootPc: number; isMinor: boolean } {
   return { rootPc: map[rootToken] ?? 0, isMinor };
 }
 
-function chordToRoman(
+export function chordToRoman(
   rootPc: number,
   qualityId: string,
   keyRootPc: number,
@@ -179,74 +188,248 @@ function chordToRoman(
   else if (qualityId === '7') roman += '7';
   else if (qualityId === 'maj7') roman += 'maj7';
   else if (qualityId === 'm7') roman += '7';
+  else if (qualityId === 'sus4') roman += 'sus4';
 
   const isBorrowed =
-    !entry.diatonic || (entry.expectedMinor !== isChordMinor && !(isMinorKey && interval === 7 && !isChordMinor));
+    qualityId !== 'sus4' &&
+    (!entry.diatonic ||
+      (entry.expectedMinor !== isChordMinor && !(isMinorKey && interval === 7 && !isChordMinor)));
   return { roman, isBorrowed };
 }
 
 /**
- * Estimates BPM using onset energy flux + autocorrelation across 65..175 BPM.
+ * Recommends an easy open-chord Guitar Capo position when a song sits in a flat/barre key
+ * (e.g., Eb Major "Demons" -> Capo 3 playing C – G – Am – F shapes!).
  */
-function estimateBpm(samples: Float32Array, sampleRate: number): number {
-  const frameSize = 1024;
-  const hop = 512;
-  const totalFrames = Math.floor((samples.length - frameSize) / hop);
-  if (totalFrames < 32) return 100;
+export function suggestGuitarCapo(
+  keyRootPc: number,
+  isMinorKey: boolean,
+  chordTimeline: RomanChordItem[]
+): GuitarCapoSuggestion | null {
+  const EASY_MAJOR_SHAPES = new Set([0, 7, 2, 9, 4]); // C, G, D, A, E
+  const EASY_MINOR_SHAPES = new Set([9, 4, 2]); // Am, Em, Dm
+  const alreadyEasy = isMinorKey ? EASY_MINOR_SHAPES.has(keyRootPc) : EASY_MAJOR_SHAPES.has(keyRootPc);
+  if (alreadyEasy) return null;
 
-  // Analyze up to 45s from the musical body (starting 25% into long songs) so quiet beatless intros don't fool BPM!
-  const windowFrames = Math.min(4000, totalFrames);
-  const startFrame = totalFrames > 5000 ? Math.floor((totalFrames - windowFrames) * 0.35) : 0;
+  const usageBySymbol = new Map<string, { item: RomanChordItem; weight: number }>();
+  let totalDur = 0;
+  for (const c of chordTimeline) {
+    const dur = Math.max(0.1, c.endSec - c.startSec);
+    totalDur += dur;
+    const prev = usageBySymbol.get(c.symbol);
+    if (prev) prev.weight += dur;
+    else usageBySymbol.set(c.symbol, { item: c, weight: dur });
+  }
+  const uniqueEntries = Array.from(usageBySymbol.values()).sort((a, b) => b.weight - a.weight);
+  if (uniqueEntries.length === 0) return null;
 
-  const energies = new Float32Array(windowFrames);
-  for (let f = 0; f < windowFrames; f++) {
-    let sum = 0;
-    const base = (startFrame + f) * hop;
-    for (let i = 0; i < frameSize; i++) {
-      const v = samples[base + i];
-      sum += v * v;
+  const OPEN_CHORD_SCORE: Record<string, number> = {
+    C: 3.2, G: 3.2, D: 3.0, A: 3.0, E: 3.0, Am: 3.2, Em: 3.2, Dm: 2.8,
+    F: 2.1, Cadd9: 2.5, Dsus4: 2.4, Asus4: 2.4, Esus4: 2.4,
+    A7: 2.6, E7: 2.6, D7: 2.6, G7: 2.6, C7: 2.5, Am7: 2.9, Em7: 2.9, Dm7: 2.6, Cmaj7: 2.9, Fmaj7: 2.6,
+    Bm: -1.8, 'F#m': -1.8, 'C#m': -1.8, 'G#m': -2.2, Bb: -2.2, Eb: -2.4, Ab: -2.4, Db: -2.4, Gb: -2.4, 'F#': -2.2, B: -2.0,
+  };
+
+  let bestFret = 0;
+  let bestScore = -999;
+  for (let fret = 1; fret <= 6; fret++) {
+    const shapeKeyRoot = mod12(keyRootPc - fret);
+    const keyFit = isMinorKey
+      ? EASY_MINOR_SHAPES.has(shapeKeyRoot)
+        ? 4
+        : 0
+      : EASY_MAJOR_SHAPES.has(shapeKeyRoot)
+        ? 4
+        : 0;
+    if (keyFit === 0) continue;
+
+    let score = keyFit - fret * 0.08;
+    for (const { item, weight } of uniqueEntries) {
+      const share = weight / Math.max(0.1, totalDur);
+      const sr = mod12(item.rootPc - fret);
+      const suffix =
+        item.qualityId === 'Major'
+          ? ''
+          : item.qualityId === 'Minor'
+            ? 'm'
+            : item.qualityId;
+      const shapeSym = pitchClassToName(sr, false) + suffix;
+      score += (OPEN_CHORD_SCORE[shapeSym] ?? -0.8) * (0.4 + 2.6 * share);
     }
-    energies[f] = Math.sqrt(sum / frameSize);
+    if (score > bestScore) {
+      bestScore = score;
+      bestFret = fret;
+    }
   }
 
-  // Half-wave rectified onset flux (mean-centered for compressed tracks)
-  const flux = new Float32Array(windowFrames);
-  let fluxSum = 0;
-  for (let f = 1; f < windowFrames; f++) {
-    const diff = energies[f] - energies[f - 1];
-    flux[f] = diff > 0 ? diff : 0;
-    fluxSum += flux[f];
+  if (bestFret <= 0) return null;
+  const shapeRoot = mod12(keyRootPc - bestFret);
+  const shapeKeyLabel = `${pitchClassToName(shapeRoot, false)} ${isMinorKey ? 'Minor' : 'Major'}`;
+  const mappedChords = uniqueEntries.slice(0, 8).map(({ item }) => {
+    const sr = mod12(item.rootPc - bestFret);
+    const suffix =
+      item.qualityId === 'Major'
+        ? ''
+        : item.qualityId === 'Minor'
+          ? 'm'
+          : item.qualityId;
+    return {
+      concert: item.symbol,
+      shape: pitchClassToName(sr, false) + suffix,
+    };
+  });
+
+  return {
+    capoFret: bestFret,
+    shapeKeyLabel,
+    mappedChords,
+  };
+}
+
+/**
+ * Recomputes Roman numerals, borrowed flags, key metadata, and Guitar Capo suggestions
+ * when the user manually switches the key interpretation (e.g. Eb Major <-> C Minor).
+ */
+export function rekeySongDeconstruction(
+  prev: SongDeconstruction,
+  newKeyRootPc: number,
+  newIsMinorKey: boolean,
+  preferFlats = false
+): SongDeconstruction {
+  const FLAT_MAJOR = new Set([1, 3, 5, 6, 8, 10]);
+  const FLAT_MINOR = new Set([0, 2, 3, 5, 7, 10]);
+  const useFlats =
+    preferFlats || (newIsMinorKey ? FLAT_MINOR.has(newKeyRootPc) : FLAT_MAJOR.has(newKeyRootPc));
+  const detectedKey = `${pitchClassToName(newKeyRootPc, useFlats)} ${newIsMinorKey ? 'Minor' : 'Major'}`;
+
+  const chordTimeline: RomanChordItem[] = prev.chordTimeline.map(c => {
+    const suffix =
+      c.qualityId === 'Major'
+        ? ''
+        : c.qualityId === 'Minor'
+          ? 'm'
+          : c.qualityId;
+    const symbol = pitchClassToName(c.rootPc, useFlats) + suffix;
+    const { roman, isBorrowed } = chordToRoman(c.rootPc, c.qualityId, newKeyRootPc, newIsMinorKey);
+    return { ...c, symbol, roman, isBorrowed };
+  });
+
+  const uniqueChords = Array.from(new Set(chordTimeline.map(c => c.symbol)));
+  const progressionLine = chordTimeline.map(c => c.symbol).join(' ');
+  const capoSuggestion = suggestGuitarCapo(newKeyRootPc, newIsMinorKey, chordTimeline);
+
+  return {
+    ...prev,
+    detectedKey,
+    keyRootPc: newKeyRootPc,
+    isMinorKey: newIsMinorKey,
+    chordTimeline,
+    uniqueChords,
+    progressionLine,
+    capoSuggestion,
+  };
+}
+
+/**
+ * Multi-Band Log-Energy Onset Flux Tempo & Beat-Phase Estimator (65..175 BPM).
+ * Tracks Low Kick (<165 Hz), Mid Snare/Chord Attack (165..2200 Hz), and High Hi-Hat (>2200 Hz)
+ * independently so brickwall-mastered pop/rock tracks lock onto exact quarter-note pulse & downbeat phase.
+ */
+function estimateTempoAndPhase(
+  samples: Float32Array,
+  sampleRate: number
+): { bpm: number; beatOffsetSec: number } {
+  const hop = Math.max(128, Math.round(sampleRate * 0.0116)); // ~86 fps at any sampleRate
+  const frameSize = hop * 2;
+  const totalFrames = Math.floor((samples.length - frameSize) / hop);
+  if (totalFrames < 32) return { bpm: 100, beatOffsetSec: 0 };
+
+  // Sample up to ~46s from the active body of the song (avoiding quiet beatless intros)
+  const windowFrames = Math.min(4000, totalFrames);
+  const startFrame = totalFrames > 4600 ? Math.floor((totalFrames - windowFrames) * 0.3) : 0;
+
+  const alphaLow = 1 - Math.exp((-2 * Math.PI * 165) / sampleRate);
+  const alphaHi = 1 - Math.exp((-2 * Math.PI * 2200) / sampleRate);
+  let lpL = 0;
+  let lpH = 0;
+
+  const eLow = new Float32Array(windowFrames);
+  const eMid = new Float32Array(windowFrames);
+  const eHi = new Float32Array(windowFrames);
+
+  for (let f = 0; f < windowFrames; f++) {
+    const base = (startFrame + f) * hop;
+    let sL = 0, sM = 0, sH = 0;
+    for (let i = 0; i < frameSize; i++) {
+      const x = samples[base + i];
+      lpL += alphaLow * (x - lpL);
+      lpH += alphaHi * (x - lpH);
+      const low = lpL;
+      const mid = lpH - lpL;
+      const hi = x - lpH;
+      sL += low * low;
+      sM += mid * mid;
+      sH += hi * hi;
+    }
+    eLow[f] = Math.log1p(28 * Math.sqrt(sL / frameSize));
+    eMid[f] = Math.log1p(28 * Math.sqrt(sM / frameSize));
+    eHi[f] = Math.log1p(40 * Math.sqrt(sH / frameSize));
   }
-  const fluxMean = fluxSum / Math.max(1, windowFrames);
-  for (let f = 0; f < windowFrames; f++) flux[f] = Math.max(0, flux[f] - fluxMean * 0.5);
+
+  // Half-wave rectified 3-band onset flux with local adaptive threshold
+  const rawFlux = new Float32Array(windowFrames);
+  for (let f = 1; f < windowFrames; f++) {
+    const dL = Math.max(0, eLow[f] - eLow[f - 1]);
+    const dM = Math.max(0, eMid[f] - eMid[f - 1]);
+    const dH = Math.max(0, eHi[f] - eHi[f - 1]);
+    rawFlux[f] = 1.25 * dL + 1.0 * dM + 0.85 * dH;
+  }
+
+  const flux = new Float32Array(windowFrames);
+  const rad = 12;
+  for (let f = 0; f < windowFrames; f++) {
+    let sum = 0, cnt = 0;
+    for (let k = Math.max(0, f - rad); k <= Math.min(windowFrames - 1, f + rad); k++) {
+      sum += rawFlux[k];
+      cnt++;
+    }
+    flux[f] = Math.max(0, rawFlux[f] - (sum / Math.max(1, cnt)) * 1.05);
+  }
 
   const fps = sampleRate / hop;
   const minLag = Math.max(4, Math.floor((60 / 175) * fps));
   const maxLag = Math.min(windowFrames - 2, Math.ceil((60 / 65) * fps));
 
+  const rawAuto = new Float32Array(maxLag * 2 + 4);
+  const maxSearchLag = Math.min(windowFrames - 2, maxLag * 2 + 1);
+  for (let lag = minLag; lag <= maxSearchLag; lag++) {
+    let acc = 0;
+    const pairs = Math.max(1, windowFrames - lag);
+    for (let i = 0; i < pairs; i++) {
+      acc += flux[i] * flux[i + lag];
+    }
+    rawAuto[lag] = acc / pairs;
+  }
+
   const lagScores = new Float32Array(maxLag + 2);
   let bestLag = Math.round((60 / 108) * fps);
   let bestScore = -1;
+
   for (let lag = minLag; lag <= maxLag; lag++) {
-    let rawScore = 0;
-    const pairs = Math.max(1, windowFrames - lag);
-    for (let i = 0; i < pairs; i++) {
-      rawScore += flux[i] * flux[i + lag];
-    }
-    const normScore = rawScore / pairs;
-    // Ellis (2007) log-Gaussian tempo prior centered around 112 BPM to avoid octave (half/double-time) errors
+    // Combine fundamental beat lag with 2x two-beat / bar lag to lock true quarter-note pulse
+    const twoBeatScore = lag * 2 <= maxSearchLag ? rawAuto[lag * 2] : 0;
+    const combScore = rawAuto[lag] + 0.35 * twoBeatScore;
     const candidateBpm = (60 * fps) / lag;
-    const octDist = Math.log2(candidateBpm / 112);
-    const prior = Math.exp(-0.5 * (octDist / 0.55) * (octDist / 0.55));
-    const weightedScore = normScore * (0.4 + 0.6 * prior);
-    lagScores[lag] = weightedScore;
-    if (weightedScore > bestScore) {
-      bestScore = weightedScore;
+    const octDist = Math.log2(candidateBpm / 108);
+    const prior = Math.exp(-0.5 * (octDist / 0.56) * (octDist / 0.56));
+    const weighted = combScore * (0.42 + 0.58 * prior);
+    lagScores[lag] = weighted;
+    if (weighted > bestScore) {
+      bestScore = weighted;
       bestLag = lag;
     }
   }
 
-  // Parabolic interpolation around bestLag for sub-frame BPM accuracy
   let refinedLag = bestLag;
   if (bestLag > minLag && bestLag < maxLag) {
     const a = lagScores[bestLag - 1];
@@ -258,8 +441,31 @@ function estimateBpm(samples: Float32Array, sampleRate: number): number {
     }
   }
 
-  const rawBpm = Math.round((60 * fps) / Math.max(1, refinedLag));
-  return Math.max(65, Math.min(175, rawBpm));
+  const bpm = Math.max(65, Math.min(175, Math.round((60 * fps) / Math.max(1, refinedLag))));
+  const beatSec = 60 / bpm;
+  const beatFrames = (beatSec * sampleRate) / hop;
+
+  // Estimate beat phase offset by aligning a beat comb to the onset flux
+  const intPeriod = Math.max(2, Math.round(beatFrames));
+  let bestPhase = 0;
+  let bestPhaseEnergy = -1;
+  for (let ph = 0; ph < intPeriod; ph++) {
+    let e = 0;
+    for (let k = 0; ; k++) {
+      const idx = Math.round(ph + k * beatFrames);
+      if (idx >= windowFrames) break;
+      e += flux[idx] + 0.45 * (flux[Math.max(0, idx - 1)] + flux[Math.min(windowFrames - 1, idx + 1)]);
+    }
+    if (e > bestPhaseEnergy) {
+      bestPhaseEnergy = e;
+      bestPhase = ph;
+    }
+  }
+
+  const absBeatTime = ((startFrame + bestPhase) * hop) / sampleRate;
+  const beatOffsetSec = Number((((absBeatTime % beatSec) + beatSec) % beatSec).toFixed(3));
+
+  return { bpm, beatOffsetSec };
 }
 
 function meanChroma(frames: AnalyzedFrameFeature[], from: number, to: number): number[] {
@@ -287,17 +493,22 @@ function cosineSim12(a: number[], b: number[]): number {
 }
 
 /**
- * MIR Section Segmenter: uses Foote-style harmonic + dynamic + timbral novelty peaks
- * to detect real musical boundaries, then clusters segments by self-similarity and
- * song-relative energy (eliminating false Chorus labels on compressed verses).
+ * MIR Section Segmenter v2:
+ * - Detects boundaries from EITHER harmonic shifts OR dynamic/bass/air arrangement lifts
+ *   (so 4-chord pop hits like "Demons" where Verse & Chorus share I-V-vi-IV segment cleanly!)
+ * - Snaps boundaries to musical 2-bar / 4-bar phrase downbeats using detected BPM
+ * - Separates quiet piano/guitar Verses from full-band Choruses via song-relative fullness & energy
  */
 function segmentSongMir(
   frames: AnalyzedFrameFeature[],
   durationSec: number,
-  chordTimeline: RomanChordItem[]
+  chordTimeline: RomanChordItem[],
+  bpm: number,
+  beatOffsetSec = 0
 ): SongSection[] {
   const n = frames.length;
   if (n < 4) {
+    const seq = chordTimeline.map(c => c.symbol).slice(0, 8);
     return [
       {
         id: 'sec-0',
@@ -306,7 +517,8 @@ function segmentSongMir(
         endSec: Number(durationSec.toFixed(1)),
         avgEnergy: 0.6,
         avgBrightness: 0.5,
-        dominantChords: Array.from(new Set(chordTimeline.map(c => c.symbol))).slice(0, 4),
+        dominantChords: Array.from(new Set(seq)).slice(0, 4),
+        progressionSeq: seq,
         color: SECTION_COLORS.Verse,
         reason: 'Short clip — single continuous section',
       },
@@ -315,65 +527,103 @@ function segmentSongMir(
 
   const maxRms = Math.max(...frames.map(f => f.rms), 1e-6);
   const maxLead = Math.max(...frames.map(f => f.leadRatio), 1e-6);
+  const maxSub = Math.max(...frames.map(f => f.subRatio ?? 0), 1e-6);
+  const maxAir = Math.max(...frames.map(f => f.airRatio ?? 0), 1e-6);
 
-  // Adaptive kernel radius (~6s for full songs, ~3s for short clips)
-  const frameDur = Math.max(0.5, durationSec / n);
-  const kernel = Math.max(2, Math.min(5, Math.round((durationSec < 40 ? 3 : 6) / frameDur)));
-  const minSectionFrames = Math.max(
-    2,
-    Math.round((durationSec < 32 ? 5 : durationSec < 85 ? 10 : 15) / frameDur)
+  const frameDur = Math.max(0.35, durationSec / n);
+  const barSec = (60 / Math.max(60, bpm)) * 4;
+  const kernel = Math.max(
+    1,
+    Math.min(Math.floor((n - 1) / 2), Math.min(6, Math.round((durationSec < 40 ? 2.8 : 5.5) / frameDur)))
   );
+  const minSectionSec =
+    durationSec < 20
+      ? 2.0
+      : durationSec < 45
+        ? Math.min(6.0, barSec * 1.8)
+        : durationSec < 100
+          ? Math.min(7.5, barSec * 2.2)
+          : Math.min(12.0, barSec * 3.2);
+  const minSectionFrames = Math.max(1, Math.round(minSectionSec / frameDur));
   const maxSections = durationSec < 32 ? 4 : durationSec < 95 ? 7 : 10;
 
-  // 1. Compute Foote-style local novelty curve across harmonic chroma + RMS + lead presence
+  // 1. Multi-modal novelty: max(harmonyShift, dynamicSurge) + arrangement fullness shift (sub-bass + air + lead)
   const novelty = new Float32Array(n);
   for (let t = kernel; t < n - kernel; t++) {
     const leftC = meanChroma(frames, t - kernel, t);
     const rightC = meanChroma(frames, t, t + kernel);
     const harmNov = 1 - cosineSim12(leftC, rightC);
 
-    let leftE = 0;
-    let rightE = 0;
-    let leftL = 0;
-    let rightL = 0;
+    let leftE = 0, rightE = 0;
+    let leftL = 0, rightL = 0;
+    let leftS = 0, rightS = 0;
+    let leftA = 0, rightA = 0;
     for (let k = 0; k < kernel; k++) {
-      leftE += frames[t - kernel + k].rms;
-      rightE += frames[t + k].rms;
-      leftL += frames[t - kernel + k].leadRatio;
-      rightL += frames[t + k].leadRatio;
+      const fl = frames[t - kernel + k];
+      const fr = frames[t + k];
+      leftE += fl.rms;
+      rightE += fr.rms;
+      leftL += fl.leadRatio;
+      rightL += fr.leadRatio;
+      leftS += fl.subRatio ?? 0;
+      rightS += fr.subRatio ?? 0;
+      leftA += fl.airRatio ?? 0;
+      rightA += fr.airRatio ?? 0;
     }
     const dynNov = Math.abs(rightE - leftE) / (kernel * maxRms);
     const leadNov = Math.abs(rightL - leftL) / (kernel * maxLead);
+    const subNov = Math.abs(rightS - leftS) / (kernel * maxSub);
+    const airNov = Math.abs(rightA - leftA) / (kernel * maxAir);
+    const timbreNov = 0.45 * subNov + 0.3 * leadNov + 0.25 * airNov;
 
-    novelty[t] = 0.5 * harmNov + 0.35 * dynNov + 0.15 * leadNov;
+    // Crucial fix for I-V-vi-IV pop songs: even when harmNov === 0, a dynamic + bass/drum lift triggers a clear peak!
+    novelty[t] = Math.max(harmNov * 0.85, dynNov * 1.35) + 0.35 * timbreNov;
   }
 
-  // 2. Pick strongest local novelty peaks respecting minimum section spacing
   const candidates: Array<{ idx: number; score: number }> = [];
   let sumNov = 0;
   let countNov = 0;
   for (let t = kernel; t < n - kernel; t++) {
     sumNov += novelty[t];
     countNov++;
-    if (novelty[t] >= novelty[t - 1] && novelty[t] >= novelty[t + 1] && novelty[t] > 0.08) {
+    if (novelty[t] >= novelty[t - 1] && novelty[t] >= novelty[t + 1] && novelty[t] > 0.075) {
       candidates.push({ idx: t, score: novelty[t] });
     }
   }
   const meanNov = sumNov / Math.max(1, countNov);
-  const strongThreshold = Math.max(0.12, meanNov * 1.15);
+  const strongThreshold = Math.max(0.11, meanNov * 1.12);
+
+  // Snap candidate indices to nearest 2-bar (or 1-bar on <45s clips) musical downbeat if within ±1.0s
+  const phraseSec = durationSec < 45 ? barSec : barSec * 2;
+  const snapFrameIdx = (rawIdx: number): number => {
+    const rawSec = frames[rawIdx]?.startSec ?? rawIdx * frameDur;
+    const nearestPhraseSec =
+      beatOffsetSec + Math.round((rawSec - beatOffsetSec) / phraseSec) * phraseSec;
+    if (Math.abs(nearestPhraseSec - rawSec) > 1.0) return rawIdx;
+    let bestIdx = rawIdx;
+    let bestDist = Math.abs(rawSec - nearestPhraseSec);
+    for (let j = Math.max(1, rawIdx - 2); j <= Math.min(n - 1, rawIdx + 2); j++) {
+      const d = Math.abs(frames[j].startSec - nearestPhraseSec);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = j;
+      }
+    }
+    return bestIdx;
+  };
 
   candidates.sort((a, b) => b.score - a.score);
   const boundaries: number[] = [0, n];
   for (const c of candidates) {
     if (boundaries.length - 1 >= maxSections) break;
     if (c.score < strongThreshold && boundaries.length >= 4) break;
-    const tooClose = boundaries.some(b => Math.abs(b - c.idx) < minSectionFrames);
-    if (!tooClose) boundaries.push(c.idx);
+    const snapped = snapFrameIdx(c.idx);
+    const tooClose = boundaries.some(b => Math.abs(b - snapped) < minSectionFrames);
+    if (!tooClose) boundaries.push(snapped);
   }
   boundaries.sort((a, b) => a - b);
 
-  // Fallback if a very uniform track had < 3 sections
-  if (boundaries.length < 4 && n >= 6) {
+  if (boundaries.length < 4 && n >= 4) {
     const fallbackCount = durationSec < 35 ? 3 : 4;
     boundaries.length = 0;
     for (let i = 0; i <= fallbackCount; i++) {
@@ -381,12 +631,12 @@ function segmentSongMir(
     }
   }
 
-  // 3. Build raw segments with harmonic chroma, relative energy, and lead presence
   interface RawSeg {
     startSec: number;
     endSec: number;
     avgEnergy: number;
     avgBrightness: number;
+    fullness: number;
     chroma: number[];
     clusterId: number;
   }
@@ -396,32 +646,43 @@ function segmentSongMir(
     const f0 = boundaries[i];
     const f1 = boundaries[i + 1];
     if (f1 <= f0) continue;
-    let eSum = 0;
-    let lSum = 0;
+    let eSum = 0, lSum = 0, sSum = 0, aSum = 0;
     for (let f = f0; f < f1; f++) {
       eSum += frames[f].rms / maxRms;
       lSum += frames[f].leadRatio / maxLead;
+      sSum += (frames[f].subRatio ?? 0) / maxSub;
+      aSum += (frames[f].airRatio ?? 0) / maxAir;
     }
     const cnt = f1 - f0;
+    const avgE = eSum / cnt;
+    const avgB = lSum / cnt;
+    const full = 0.55 * avgE + 0.25 * (sSum / cnt) + 0.20 * (aSum / cnt);
     rawSegs.push({
       startSec: Number((frames[f0]?.startSec ?? 0).toFixed(1)),
       endSec: Number((frames[f1 - 1]?.endSec ?? durationSec).toFixed(1)),
-      avgEnergy: Number((eSum / cnt).toFixed(2)),
-      avgBrightness: Number((lSum / cnt).toFixed(2)),
+      avgEnergy: Number(avgE.toFixed(2)),
+      avgBrightness: Number(avgB.toFixed(2)),
+      fullness: Number(full.toFixed(2)),
       chroma: meanChroma(frames, f0, f1),
       clusterId: -1,
     });
   }
 
-  // 4. Self-Similarity Clustering (group repeated Verse / Chorus progressions)
-  const clusterCentroids: Array<{ chroma: number[]; avgEnergy: number; indices: number[] }> = [];
+  // Self-similarity clustering requiring BOTH harmonic similarity AND close dynamic/fullness level
+  const clusterCentroids: Array<{
+    chroma: number[];
+    avgEnergy: number;
+    fullness: number;
+    indices: number[];
+  }> = [];
   rawSegs.forEach((seg, idx) => {
     let bestCluster = -1;
     let bestSim = 0.84;
     for (let c = 0; c < clusterCentroids.length; c++) {
       const sim = cosineSim12(seg.chroma, clusterCentroids[c].chroma);
       const eDiff = Math.abs(seg.avgEnergy - clusterCentroids[c].avgEnergy);
-      if (sim >= bestSim && eDiff <= 0.22) {
+      const fDiff = Math.abs(seg.fullness - clusterCentroids[c].fullness);
+      if (sim >= bestSim && eDiff <= 0.14 && fDiff <= 0.16) {
         bestSim = sim;
         bestCluster = c;
       }
@@ -432,36 +693,35 @@ function segmentSongMir(
       const len = clusterCentroids[bestCluster].indices.length;
       clusterCentroids[bestCluster].avgEnergy =
         (clusterCentroids[bestCluster].avgEnergy * (len - 1) + seg.avgEnergy) / len;
+      clusterCentroids[bestCluster].fullness =
+        (clusterCentroids[bestCluster].fullness * (len - 1) + seg.fullness) / len;
     } else {
       seg.clusterId = clusterCentroids.length;
       clusterCentroids.push({
         chroma: seg.chroma,
         avgEnergy: seg.avgEnergy,
+        fullness: seg.fullness,
         indices: [idx],
       });
     }
   });
 
-  // 5. Song-relative energy stats (median & range) — fixes compressed-verse mislabeling!
   const sortedE = rawSegs.map(s => s.avgEnergy).sort((a, b) => a - b);
   const medianE = sortedE[Math.floor(sortedE.length / 2)] ?? 0.5;
   const maxSegE = sortedE[sortedE.length - 1] ?? 1;
   const minSegE = sortedE[0] ?? 0;
   const energySpread = Math.max(0.05, maxSegE - minSegE);
 
-  // Identify Chorus cluster: highest-energy repeating cluster (or highest-energy non-intro/outro cluster)
   const repeatingClusters = clusterCentroids
     .map((cl, id) => ({ id, ...cl }))
     .filter(cl => cl.indices.length >= 2);
   let chorusClusterId = -1;
   if (repeatingClusters.length > 0) {
-    repeatingClusters.sort((a, b) => b.avgEnergy - a.avgEnergy);
-    // Only call it Chorus if it's genuinely louder than or equal to the song's median
+    repeatingClusters.sort((a, b) => b.fullness * 0.6 + b.avgEnergy * 0.4 - (a.fullness * 0.6 + a.avgEnergy * 0.4));
     if (repeatingClusters[0].avgEnergy >= medianE - 0.02) {
       chorusClusterId = repeatingClusters[0].id;
     }
   } else {
-    // No repeating cluster detected (e.g., short demo): pick highest-energy middle section as Chorus
     let bestE = -1;
     for (let i = 1; i < rawSegs.length; i++) {
       if (rawSegs[i].avgEnergy > bestE) {
@@ -471,23 +731,25 @@ function segmentSongMir(
     }
   }
 
-  // Identify Solo candidate: second-half non-chorus (or highest lead-brightness) section
   let soloIdx = -1;
   let bestSoloScore = -1;
   const halfIdx = Math.max(1, Math.floor(rawSegs.length / 2));
   for (let i = halfIdx; i < rawSegs.length; i++) {
+    // Don't hijack a repeating Chorus hook as a Solo unless it's a unique contrasting section
+    if (rawSegs[i].clusterId === chorusClusterId && clusterCentroids[chorusClusterId]?.indices.length >= 2) {
+      continue;
+    }
     const isNonRepeating = clusterCentroids[rawSegs[i].clusterId].indices.length === 1;
     const score =
       rawSegs[i].avgBrightness * 0.65 +
       rawSegs[i].avgEnergy * 0.25 +
-      (isNonRepeating ? 0.15 : 0);
+      (isNonRepeating ? 0.18 : 0);
     if (score > bestSoloScore) {
       bestSoloScore = score;
       soloIdx = i;
     }
   }
 
-  // Assign musical labels using relative energy + repetition + song position
   const labels: Array<{ label: SongSection['label']; reason: string }> = rawSegs.map((seg, idx) => {
     const relPct = Math.round(((seg.avgEnergy - medianE) / Math.max(0.08, medianE)) * 100);
     const relSign = relPct >= 0 ? `+${relPct}%` : `${relPct}%`;
@@ -508,7 +770,14 @@ function segmentSongMir(
         reason: `Peak upper-mid lead presence (${Math.round(seg.avgBrightness * 100)}% lead brightness)`,
       };
     }
-    if (seg.clusterId === chorusClusterId && (seg.avgEnergy >= medianE || energySpread < 0.12)) {
+    // Never mislabel the very first section as Chorus unless it drops sharply (>18%) into a quiet Verse 1 right after
+    const isOpeningChorusHook =
+      !isFirst || (rawSegs[1] !== undefined && seg.avgEnergy > rawSegs[1].avgEnergy + 0.18);
+    if (
+      isOpeningChorusHook &&
+      seg.clusterId === chorusClusterId &&
+      (seg.avgEnergy >= medianE || energySpread < 0.1)
+    ) {
       return {
         label: 'Chorus',
         reason: isRepeating
@@ -516,7 +785,6 @@ function segmentSongMir(
           : `Peak energy chorus lift (${relSign} vs median)`,
       };
     }
-    // Pre-Chorus check: ramps energy upward right before a Chorus
     const nextSeg = rawSegs[idx + 1];
     const prevSeg = rawSegs[idx - 1];
     if (
@@ -528,7 +796,6 @@ function segmentSongMir(
     ) {
       return { label: 'Pre-Chorus', reason: `Energy ramp leading into Chorus (${relSign} vs median)` };
     }
-    // Bridge check: unique contrasting harmony in second half
     if (!isRepeating && idx >= 2 && idx < rawSegs.length - 1) {
       return { label: 'Bridge', reason: `Unique harmonic contrast section (${relSign} vs median)` };
     }
@@ -541,13 +808,12 @@ function segmentSongMir(
   });
 
   return rawSegs.map((rs, idx) => {
-    const domChords = Array.from(
-      new Set(
-        chordTimeline
-          .filter(c => c.startSec < rs.endSec && c.endSec > rs.startSec)
-          .map(c => c.symbol)
-      )
-    ).slice(0, 4);
+    const overlapping = chordTimeline.filter(c => c.startSec < rs.endSec && c.endSec > rs.startSec);
+    const seq: string[] = [];
+    for (const c of overlapping) {
+      if (seq[seq.length - 1] !== c.symbol) seq.push(c.symbol);
+    }
+    const domChords = Array.from(new Set(seq)).slice(0, 4);
 
     return {
       id: `sec-${idx}`,
@@ -557,6 +823,7 @@ function segmentSongMir(
       avgEnergy: rs.avgEnergy,
       avgBrightness: rs.avgBrightness,
       dominantChords: domChords,
+      progressionSeq: seq.slice(0, 12),
       color: SECTION_COLORS[labels[idx].label],
       reason: labels[idx].reason,
     };
@@ -564,7 +831,6 @@ function segmentSongMir(
 }
 
 function estimateMixBands(samples: Float32Array, sampleRate: number): MixBandProfile {
-  // Use simple 1-pole crossover filters on up to 20s of audio to measure 4-band energy distribution
   const maxSamples = Math.min(samples.length, Math.floor(sampleRate * 20));
   const start = Math.max(0, Math.floor((samples.length - maxSamples) / 2));
 
@@ -572,15 +838,9 @@ function estimateMixBands(samples: Float32Array, sampleRate: number): MixBandPro
   const alphaMid = 1 - Math.exp((-2 * Math.PI * 900) / sampleRate);
   const alphaHi = 1 - Math.exp((-2 * Math.PI * 3500) / sampleRate);
 
-  let lpLow = 0;
-  let lpMid = 0;
-  let lpHi = 0;
-  let eSub = 0;
-  let eChords = 0;
-  let eLead = 0;
-  let eAir = 0;
-  let peak = 0;
-  let rmsSum = 0;
+  let lpLow = 0, lpMid = 0, lpHi = 0;
+  let eSub = 0, eChords = 0, eLead = 0, eAir = 0;
+  let peak = 0, rmsSum = 0;
 
   for (let i = 0; i < maxSamples; i++) {
     const x = samples[start + i];
@@ -632,10 +892,15 @@ export function mixDownToMono(buffer: AudioBuffer): Float32Array {
 export function deconstructPcm(
   mono: Float32Array,
   sampleRate: number,
-  preferFlats = false
+  preferFlats = false,
+  options?: {
+    keyOverride?: { rootPc: number; isMinor: boolean };
+    onProgress?: (msg: string) => void;
+  }
 ): SongDeconstruction {
   const durationSec = mono.length / sampleRate;
-  const bpm = estimateBpm(mono, sampleRate);
+  options?.onProgress?.('Stage 1/3: Tracking multi-band drum/onset tempo & beat phase...');
+  const { bpm, beatOffsetSec } = estimateTempoAndPhase(mono, sampleRate);
   const grooveFeel: SongDeconstruction['grooveFeel'] =
     bpm < 82
       ? 'Laid-Back Ballad'
@@ -645,7 +910,16 @@ export function deconstructPcm(
           ? 'Driving Rock/Pop'
           : 'Up-Tempo Energy';
 
-  const chordRes = analyzePcmChords(mono, sampleRate, 1.5, preferFlats);
+  options?.onProgress?.('Stage 2/3: Running HPSS drum removal & beat-synced overtone chord decoding...');
+  const beatWinSec =
+    durationSec < 16
+      ? Math.min(1.0, 60 / bpm)
+      : (60 / bpm) * (bpm >= 150 ? 4 : 2);
+  const chordRes = analyzePcmChords(mono, sampleRate, beatWinSec, preferFlats, {
+    bpm,
+    beatOffsetSec,
+    keyOverride: options?.keyOverride,
+  });
   const { rootPc: keyRootPc, isMinor: isMinorKey } = parseKeyLabel(chordRes.detectedKey);
 
   const chordTimeline: RomanChordItem[] = chordRes.segments.map(seg => {
@@ -658,10 +932,11 @@ export function deconstructPcm(
       rootPc: seg.rootPc,
       qualityId: seg.qualityId,
       isBorrowed,
+      confidence: seg.confidence,
     };
   });
 
-  // 120-bin waveform peaks, RMS energy, and zero-crossing brightness curve
+  options?.onProgress?.('Stage 3/3: Mapping bar-aligned arrangement sections & signature moments...');
   const bins = 120;
   const binLen = Math.max(1, Math.floor(mono.length / bins));
   const waveformPeaks: number[] = [];
@@ -700,14 +975,13 @@ export function deconstructPcm(
     brightnessCurve[b] = Number((brightnessCurve[b] / maxZcr).toFixed(3));
   }
 
-  // MIR Novelty + Self-Similarity Section Segmentation (replaces naive equal slicing)
-  const sections = segmentSongMir(chordRes.frames, durationSec, chordTimeline);
+  const sections = segmentSongMir(chordRes.frames, durationSec, chordTimeline, bpm, beatOffsetSec);
   const soloSec =
     sections.find(s => s.label === 'Solo') ??
+    sections.find(s => s.label === 'Chorus') ??
     sections[Math.max(0, sections.length - 2)] ??
     sections[sections.length - 1];
 
-  // Detect potential relative major/minor or key lift between calm verses and high-energy choruses
   let modulationHint: string | null = null;
   const relMajorPc = mod12(keyRootPc + 3);
   const relMinorPc = mod12(keyRootPc + 9);
@@ -725,14 +999,14 @@ export function deconstructPcm(
   }
 
   const mixProfile = estimateMixBands(mono, sampleRate);
+  const capoSuggestion = suggestGuitarCapo(keyRootPc, isMinorKey, chordTimeline);
 
-  // Barracuda / Beato-style structural pattern & signature moment detection
   const energies = sections.map(s => s.avgEnergy);
   const minEnergy = Math.min(...energies, 0.01);
   const maxEnergy = Math.max(...energies, 0.01);
   const dynamicContrastPct = Math.max(0, Math.round(((maxEnergy - minEnergy) / maxEnergy) * 100));
 
-  const isHypnoticLoop = chordRes.uniqueChords.length <= 4 && chordTimeline.length >= 6;
+  const isHypnoticLoop = chordRes.uniqueChords.length <= 4 && chordTimeline.length >= 4;
   const structuralArchetype =
     dynamicContrastPct >= 45
       ? 'Quiet-to-Loud Dynamic Surge'
@@ -746,7 +1020,6 @@ export function deconstructPcm(
 
   const signatureMoments: SignatureMoment[] = [];
 
-  // 1. Biggest Quiet -> Loud transition across sections (Smells Like Teen Spirit / Black style)
   let bestJump = 0;
   let jumpSec: SongSection | null = null;
   for (let i = 1; i < sections.length; i++) {
@@ -756,7 +1029,7 @@ export function deconstructPcm(
       jumpSec = sections[i];
     }
   }
-  if (jumpSec && bestJump >= 0.14) {
+  if (jumpSec && bestJump >= 0.12) {
     signatureMoments.push({
       id: 'sig-dynamic-lift',
       timeSec: jumpSec.startSec,
@@ -767,7 +1040,6 @@ export function deconstructPcm(
     });
   }
 
-  // 2. Relative Major / Minor pivot moment (Comfortably Numb Bm -> D style)
   const relChord = chordTimeline.find(
     c => c.rootPc === (isMinorKey ? relMajorPc : relMinorPc) && c.qualityId === (isMinorKey ? 'Major' : 'Minor')
   );
@@ -782,7 +1054,6 @@ export function deconstructPcm(
     });
   }
 
-  // 3. First Borrowed / Modal Color chord (Wicked Game / Classic Rock modal interchange)
   const borrowedFirst = chordTimeline.find(c => c.isBorrowed);
   if (borrowedFirst) {
     signatureMoments.push({
@@ -795,7 +1066,6 @@ export function deconstructPcm(
     });
   }
 
-  // 4. Hypnotic Ostinato / Pedal Loop anchor (Wicked Game / 1979 style)
   if (isHypnoticLoop) {
     signatureMoments.push({
       id: 'sig-ostinato',
@@ -807,7 +1077,6 @@ export function deconstructPcm(
     });
   }
 
-  // 5. Featured Solo / Lead Spotlight entry
   if (soloSec) {
     signatureMoments.push({
       id: 'sig-solo-entry',
@@ -825,6 +1094,7 @@ export function deconstructPcm(
     durationSec,
     sampleRate,
     bpm,
+    beatOffsetSec,
     grooveFeel,
     detectedKey: chordRes.detectedKey,
     keyRootPc,
@@ -845,6 +1115,7 @@ export function deconstructPcm(
       startSec: soloSec?.startSec ?? 0,
       endSec: soloSec?.endSec ?? Math.min(durationSec, 12),
     },
+    capoSuggestion,
   };
 }
 
@@ -862,6 +1133,52 @@ const SCALE_TEMPLATES: { name: string; intervals: number[] }[] = [
   { name: 'Mixolydian Mode', intervals: [0, 2, 4, 5, 7, 9, 10] },
 ];
 
+function fftSoloInPlace(re: Float32Array, im: Float32Array): void {
+  const n = re.length;
+  let j = 0;
+  for (let i = 1; i < n; i++) {
+    let bit = n >> 1;
+    while (j & bit) {
+      j ^= bit;
+      bit >>= 1;
+    }
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i]; re[i] = re[j]; re[j] = tr;
+      const ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const ang = (-2 * Math.PI) / len;
+    const wReStep = Math.cos(ang);
+    const wImStep = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wRe = 1;
+      let wIm = 0;
+      for (let k = 0; k < half; k++) {
+        const uRe = re[i + k];
+        const uIm = im[i + k];
+        const vRe = re[i + k + half] * wRe - im[i + k + half] * wIm;
+        const vIm = re[i + k + half] * wIm + im[i + k + half] * wRe;
+        re[i + k] = uRe + vRe;
+        im[i + k] = uIm + vIm;
+        re[i + k + half] = uRe - vRe;
+        im[i + k + half] = uIm - vIm;
+        const nextWRe = wRe * wReStep - wIm * wImStep;
+        wIm = wRe * wImStep + wIm * wReStep;
+        wRe = nextWRe;
+      }
+    }
+  }
+}
+
+/**
+ * Predominant-Melody Harmonic Salience Solo Dissector:
+ * Replaces fragile monophonic YIN (which drops out whenever backing chords clash with a vocal/guitar lead)
+ * with whitened STFT harmonic summation (1f..4f at 25-cent resolution across E3..G6) + continuity tracking.
+ * Works accurately on BOTH isolated monophonic solos AND dense full-band polyphonic MP3 mixes!
+ */
 export function dissectSoloPcm(
   mono: Float32Array,
   sampleRate: number,
@@ -873,45 +1190,153 @@ export function dissectSoloPcm(
   bpm = 100
 ): SoloDissection {
   const s0 = Math.max(0, Math.floor(startSec * sampleRate));
-  const s1 = Math.min(mono.length, Math.floor(endSec * sampleRate));
+  const s1 = Math.min(mono.length, Math.min(s0 + Math.floor(sampleRate * 36), Math.floor(endSec * sampleRate)));
   const regionDur = Math.max(0.5, (s1 - s0) / sampleRate);
 
-  const frameSize = 2048;
-  const hop = Math.max(512, Math.floor(sampleRate * 0.045)); // ~45ms frames
-  const frameBuf = new Float32Array(frameSize);
+  const fftSize = sampleRate >= 32000 ? 4096 : 2048;
+  const hop = Math.max(512, Math.floor(sampleRate * 0.044)); // ~44ms hop
+  const binHz = sampleRate / fftSize;
+  const maxHarmBin = Math.min(fftSize / 2 - 1, Math.ceil(6400 / binHz));
 
-  // Bandpass filter (~240 Hz – 2600 Hz) strips kick/bass AND hi-hat/cymbal noise on dense real MP3 mixes
-  const hpAlpha = Math.exp((-2 * Math.PI * 240) / sampleRate);
-  const lpAlpha = 1 - Math.exp((-2 * Math.PI * 2600) / sampleRate);
+  const hann = new Float32Array(fftSize);
+  for (let i = 0; i < fftSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+  }
 
+  // Candidate pitch grid: MIDI 52.00 (E3, 164.8 Hz) .. MIDI 91.00 (G6, 1568 Hz) in 0.25-semitone (25c) steps
+  const MIN_MIDI = 52;
+  const MAX_MIDI = 91;
+  const STEP_MIDI = 0.25;
+  const numPitchBins = Math.floor((MAX_MIDI - MIN_MIDI) / STEP_MIDI) + 1;
+  const candFreqs = new Float32Array(numPitchBins);
+  const leadRegWeight = new Float32Array(numPitchBins);
+  for (let b = 0; b < numPitchBins; b++) {
+    const m = MIN_MIDI + b * STEP_MIDI;
+    const hz = 440 * Math.pow(2, (m - 69) / 12);
+    candFreqs[b] = hz;
+    // Gently favor vocal / guitar-solo lead register (C4..E6) over low rhythm-chord fundamentals
+    leadRegWeight[b] = hz < 245 ? 0.72 : hz <= 1350 ? 1.0 : 0.85;
+  }
+
+  const re = new Float32Array(fftSize);
+  const im = new Float32Array(fftSize);
+  const mag = new Float32Array(maxHarmBin + 1);
+  const white = new Float32Array(maxHarmBin + 1);
+
+  const frameSaliences: Float32Array[] = [];
+  const frameTimes: number[] = [];
+  const frameRms: number[] = [];
+  let maxRms = 1e-6;
+  let globalPeakSal = 1e-6;
+
+  const harmWeights = [1.0, 0.72, 0.5, 0.34];
+
+  for (let pos = s0; pos + fftSize <= s1; pos += hop) {
+    let sumSq = 0;
+    for (let i = 0; i < fftSize; i++) {
+      const x = mono[pos + i];
+      sumSq += x * x;
+      re[i] = x * hann[i];
+      im[i] = 0;
+    }
+    const rms = Math.sqrt(sumSq / fftSize);
+    if (rms > maxRms) maxRms = rms;
+    frameRms.push(rms);
+    frameTimes.push(pos / sampleRate);
+
+    fftSoloInPlace(re, im);
+    for (let k = 1; k <= maxHarmBin; k++) {
+      mag[k] = Math.hypot(re[k], im[k]);
+    }
+
+    // Spectral whitening: subtract local ±10-bin moving mean to suppress drum wash & broadband formants
+    const rad = 10;
+    let runSum = 0;
+    let runCnt = 0;
+    for (let k = 1; k <= Math.min(maxHarmBin, 1 + rad); k++) {
+      runSum += mag[k];
+      runCnt++;
+    }
+    for (let k = 1; k <= maxHarmBin; k++) {
+      const mean = runSum / Math.max(1, runCnt);
+      white[k] = Math.max(0, mag[k] - mean * 1.1);
+      if (k - rad >= 1) {
+        runSum -= mag[k - rad];
+        runCnt--;
+      }
+      if (k + rad + 1 <= maxHarmBin) {
+        runSum += mag[k + rad + 1];
+        runCnt++;
+      }
+    }
+
+    const sal = new Float32Array(numPitchBins);
+    for (let b = 0; b < numPitchBins; b++) {
+      const f0 = candFreqs[b];
+      let acc = 0;
+      for (let h = 1; h <= 4; h++) {
+        const fh = f0 * h;
+        const binF = fh / binHz;
+        const k0 = Math.floor(binF);
+        if (k0 >= maxHarmBin) break;
+        const frac = binF - k0;
+        const interp = white[k0] * (1 - frac) + white[k0 + 1] * frac;
+        acc += interp * harmWeights[h - 1];
+      }
+      const val = acc * leadRegWeight[b];
+      sal[b] = val;
+      if (val > globalPeakSal) globalPeakSal = val;
+    }
+    frameSaliences.push(sal);
+  }
+
+  const totalFrames = frameSaliences.length;
   const rawPitches: Array<{ t: number; midi: number; exactMidi: number } | null> = [];
   let voicedFrames = 0;
-  let totalFrames = 0;
+  let prevExactMidi: number | null = null;
 
-  for (let pos = s0; pos + frameSize < s1; pos += hop) {
-    totalFrames++;
-    let prevX = mono[pos] ?? 0;
-    let prevHp = 0;
-    let prevLp = 0;
-    for (let i = 0; i < frameSize; i++) {
-      const x = mono[pos + i];
-      const hp = hpAlpha * (prevHp + x - prevX);
-      prevX = x;
-      prevHp = hp;
-      prevLp += lpAlpha * (hp - prevLp);
-      frameBuf[i] = prevLp;
+  for (let f = 0; f < totalFrames; f++) {
+    if (frameRms[f] < maxRms * 0.08) {
+      rawPitches.push(null);
+      prevExactMidi = null;
+      continue;
     }
-    const { freq: hz } = detectPitchFromBuffer(frameBuf, sampleRate);
-    if (hz !== null && hz >= 140 && hz <= 1600) {
+    const sal = frameSaliences[f];
+    let bestBin = -1;
+    let bestScore = -1;
+    let rawPeakAtBest = 0;
+
+    for (let b = 0; b < numPitchBins; b++) {
+      let sc = sal[b];
+      if (prevExactMidi !== null) {
+        const candMidi = MIN_MIDI + b * STEP_MIDI;
+        const jump = Math.abs(candMidi - prevExactMidi);
+        // Mild pitch-continuity prior suppresses 1-frame backing-chord octave flickers while allowing real leaps
+        if (jump <= 2.5) sc *= 1.12;
+        else if (jump > 9) sc *= 0.84;
+      }
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestBin = b;
+        rawPeakAtBest = sal[b];
+      }
+    }
+
+    if (bestBin >= 0 && rawPeakAtBest >= globalPeakSal * 0.14) {
       voicedFrames++;
-      const exactMidi = 69 + 12 * Math.log2(hz / 440);
-      rawPitches.push({ t: pos / sampleRate, midi: Math.round(exactMidi), exactMidi });
+      const exactMidi = MIN_MIDI + bestBin * STEP_MIDI;
+      prevExactMidi = exactMidi;
+      rawPitches.push({
+        t: frameTimes[f],
+        midi: Math.round(exactMidi),
+        exactMidi,
+      });
     } else {
       rawPitches.push(null);
+      prevExactMidi = null;
     }
   }
 
-  // Group contiguous frames into note events and detect pitch bends (> 0.55 semitone continuous glide)
   const events: SoloNoteEvent[] = [];
   let bendsDetected = 0;
   let idx = 0;
@@ -939,7 +1364,7 @@ export function dissectSoloPcm(
       if (activeChord) {
         const q = activeChord.qualityId;
         const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
-        const third = isMin ? 3 : 4;
+        const third = isMin ? 3 : q === 'sus4' ? 5 : 4;
         const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
         isChordTone = chordPcs.includes(mod12(cur.midi));
       }
@@ -955,12 +1380,13 @@ export function dissectSoloPcm(
     idx = j;
   }
 
-  // Score best-matching scale rooted on the song's key
   const pcCounts = new Array<number>(12).fill(0);
   for (const ev of events) pcCounts[mod12(ev.midi)]++;
   const totalNotes = Math.max(1, events.length);
 
-  let bestScaleName = isMinorKey ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic` : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
+  let bestScaleName = isMinorKey
+    ? `${SHARP_NOTES[keyRootPc]} Minor Pentatonic`
+    : `${SHARP_NOTES[keyRootPc]} Major Pentatonic`;
   let bestScalePct = 0;
   let bestScaleScore = -1;
   for (const tpl of SCALE_TEMPLATES) {
@@ -970,7 +1396,6 @@ export function dissectSoloPcm(
       if (set.has(pc)) hits += pcCounts[pc];
     }
     const pct = Math.round((hits / totalNotes) * 100);
-    // Prefer tighter scales (5-note pentatonic > 6-note blues > 7-note diatonic) on equal fit
     const tightnessBonus = tpl.intervals.length <= 5 ? 3 : tpl.intervals.length === 6 ? 1.5 : 0;
     const score = pct + tightnessBonus;
     if (score > bestScaleScore) {
@@ -983,7 +1408,8 @@ export function dissectSoloPcm(
   const chordToneHits = events.filter(e => e.isChordTone).length;
   const chordToneHitPct = events.length > 0 ? Math.round((chordToneHits / events.length) * 100) : 0;
   const notesPerSec = Number((events.length / regionDur).toFixed(1));
-  const spacePct = totalFrames > 0 ? Math.max(0, Math.min(100, Math.round((1 - voicedFrames / totalFrames) * 100))) : 0;
+  const spacePct =
+    totalFrames > 0 ? Math.max(0, Math.min(100, Math.round((1 - voicedFrames / totalFrames) * 100))) : 0;
 
   let lowest = events[0]?.midi ?? 60;
   let highest = events[0]?.midi ?? 60;
@@ -1036,7 +1462,6 @@ export function dissectSoloFromPolyphonicNotes(
   bpm = 100
 ): SoloDissection {
   const regionDur = Math.max(0.5, endSec - startSec);
-  // Focus on lead/melody register (MIDI 50..92) to avoid bass bleed
   const leadNotes = notes.filter(n => n.midi >= 50 && n.midi <= 92);
   const usedNotes = leadNotes.length >= 3 ? leadNotes : notes;
 
@@ -1047,7 +1472,7 @@ export function dissectSoloFromPolyphonicNotes(
     if (activeChord) {
       const q = activeChord.qualityId;
       const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
-      const third = isMin ? 3 : 4;
+      const third = isMin ? 3 : q === 'sus4' ? 5 : 4;
       const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
       isChordTone = chordPcs.includes(mod12(n.midi));
     }
@@ -1136,7 +1561,9 @@ export function buildMusicologyReport(
   songTitle: string,
   userNotes = ''
 ): MusicologyCard[] {
-  const borrowedChords = Array.from(new Set(analysis.chordTimeline.filter(c => c.isBorrowed).map(c => `${c.symbol} (${c.roman})`)));
+  const borrowedChords = Array.from(
+    new Set(analysis.chordTimeline.filter(c => c.isBorrowed).map(c => `${c.symbol} (${c.roman})`))
+  );
   const romanSeq = analysis.chordTimeline.slice(0, 8).map(c => c.roman).join(' → ');
   const highSection = [...analysis.sections].sort((a, b) => b.avgEnergy - a.avgEnergy)[0];
   const lowSection = [...analysis.sections].sort((a, b) => a.avgEnergy - b.avgEnergy)[0];
@@ -1150,13 +1577,15 @@ export function buildMusicologyReport(
         `"${songTitle}" sits in ${analysis.detectedKey} at ${analysis.bpm} BPM (${analysis.grooveFeel}). ` +
         (analysis.modulationHint
           ? analysis.modulationHint
-          : `Its core harmonic gravity revolves around ${analysis.uniqueChords.slice(0, 4).join(', ')}.`),
+          : `Its core harmonic gravity revolves around ${analysis.uniqueChords.slice(0, 5).join(', ')}.`),
       bullets: [
         `Opening Roman-numeral movement: ${romanSeq || 'Static pedal drone'}`,
         borrowedChords.length > 0
           ? `Color / borrowed chords creating tension: ${borrowedChords.slice(0, 4).join(', ')}`
           : 'Pure diatonic harmony — emotional lift relies heavily on dynamics, melody, and vocal delivery.',
-        'Click any chord pill in the timeline above to audition it and inspect its Guitar & Piano voicings.',
+        analysis.capoSuggestion
+          ? `Guitar Playability Tip: Put Capo on Fret ${analysis.capoSuggestion.capoFret} (${analysis.capoSuggestion.shapeKeyLabel} shapes: ${analysis.capoSuggestion.mappedChords.slice(0, 4).map(m => m.shape).join(' – ')}).`
+          : 'Click any chord pill in the timeline above to jump playback or inspect Guitar & Piano voicings.',
       ],
     },
     {
@@ -1219,7 +1648,7 @@ export function buildMusicologyReport(
 }
 
 /**
- * Generates an instant synthetic demo track (inspired by a dramatic B Minor → D Major ballad + soaring lead solo)
+ * Generates an instant synthetic demo track (B Minor → D Major ballad + soaring lead solo)
  * so users can test the full Song Deconstructor immediately with 1 click.
  */
 export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
@@ -1230,9 +1659,6 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
 
-  // 0..8s: Dark B Minor Verse (Bm -> A -> G -> Em)
-  // 8..16s: Bright D Major Chorus Lift (D -> A -> C -> G)
-  // 16..24s: Soaring B Minor Guitar Solo over Bm -> A -> G -> Em
   const chordProg: Array<{ start: number; end: number; midis: number[]; amp: number }> = [
     { start: 0, end: 2, midis: [47, 54, 59, 62], amp: 0.22 }, // Bm
     { start: 2, end: 4, midis: [45, 52, 57, 61], amp: 0.22 }, // A
@@ -1248,7 +1674,6 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
     { start: 22, end: 24, midis: [40, 47, 52, 55], amp: 0.32 }, // Em
   ];
 
-  // Expressive B Minor pentatonic solo phrase with pitch bend in 16..24s
   const soloNotes: Array<{ start: number; end: number; fromMidi: number; toMidi: number }> = [
     { start: 16.2, end: 17.3, fromMidi: 71, toMidi: 71 }, // B4
     { start: 17.5, end: 18.4, fromMidi: 74, toMidi: 76 }, // D5 -> E5 bend!
@@ -1269,7 +1694,6 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
     const t = i / sampleRate;
     let sig = 0;
 
-    // Warm chord pad
     const ch = chordProg.find(c => t >= c.start && t < c.end);
     if (ch) {
       const localT = t - ch.start;
@@ -1280,7 +1704,6 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
       }
     }
 
-    // Kick pulse on beats 1 & 3 using proper phase accumulation (no chirp distortion!)
     const beatIdx = Math.floor(t / beatDur);
     if (beatIdx !== lastBeatIdx) {
       lastBeatIdx = beatIdx;
@@ -1294,7 +1717,6 @@ export function buildSyntheticDemoBuffer(ctx: AudioContext): AudioBuffer {
       sig += Math.sin(kickPhase) * Math.exp(-beatPos * 18) * 0.24;
     }
 
-    // Lead guitar solo in 16..24s using proper phase accumulation for clean expressive bends
     const sn = soloNotes.find(n => t >= n.start && t < n.end) ?? null;
     if (sn !== lastSoloRef) {
       lastSoloRef = sn;
