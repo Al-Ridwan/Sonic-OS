@@ -1,10 +1,60 @@
-import { defineConfig, loadEnv } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const CONFIG_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function readSonicNavGroups(): { groups: { title: string; labels: string[] }[]; totalTools: number } {
+  const appSrc = fs.readFileSync(path.resolve(CONFIG_DIR, 'src/App.tsx'), 'utf-8');
+  const blockMatch = appSrc.match(/const NAV_GROUPS[\s\S]*?=\s*\[([\s\S]*?)\r?\n\];/);
+  if (!blockMatch) return { groups: [], totalTools: 0 };
+
+  const groups: { title: string; labels: string[] }[] = [];
+  const groupRegex = /title:\s*'([^']+)'[\s\S]*?items:\s*\[([\s\S]*?)\]/g;
+
+  for (const gm of blockMatch[1].matchAll(groupRegex)) {
+    const title = gm[1];
+    const labels = [...gm[2].matchAll(/label:\s*'([^']+)'/g)].map(m => m[1]);
+    if (labels.length > 0) groups.push({ title, labels });
+  }
+
+  const totalTools = groups.reduce((sum, g) => sum + g.labels.length, 0);
+  return { groups, totalTools };
+}
+
+function syncSonicIndexHtml(): Plugin {
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  return {
+    name: 'sync-sonic-index-html',
+    transformIndexHtml(html) {
+      const { groups, totalTools } = readSonicNavGroups();
+      if (groups.length === 0) return html;
+
+      const sectionsHtml = groups
+        .map(
+          (g, idx) =>
+            `<section style="margin-top: ${idx === 0 ? 24 : 16}px;">\n          <h2>${esc(g.title)}</h2>\n          <ul>\n${g.labels
+              .map(l => `            <li>${esc(l)}</li>`)
+              .join('\n')}\n          </ul>\n        </section>`
+        )
+        .join('\n\n        ');
+
+      return html
+        .replace(/__TOOL_COUNT__/g, String(totalTools))
+        .replace('<!-- SONIC_FALLBACK_SECTIONS -->', sectionsHtml);
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const { totalTools } = readSonicNavGroups();
   // Support both explicit VITE_* vars and Vercel Supabase Marketplace integration vars (public keys only)
   const supabaseUrl =
     env.VITE_SUPABASE_URL ||
@@ -90,7 +140,7 @@ export default defineConfig(({ mode }) => {
       manifest: {
         name: 'SONIC.OS — Offline Musician Toolkit',
         short_name: 'SONIC.OS',
-        description: 'Offline cross-platform musician studio with 35 tools: Song Deconstructor, Music Academy, tuner, kalimba, piano, chords, looper, drums, synth, AI coach, session recorder, and more.',
+        description: `Offline cross-platform musician studio with ${totalTools} tools: Song Deconstructor, Music Academy, tuner, kalimba, piano, chords, looper, drums, synth, AI coach, session recorder, and more.`,
         theme_color: '#060912',
         background_color: '#060912',
         display: 'standalone',
@@ -104,6 +154,7 @@ export default defineConfig(({ mode }) => {
         ],
       },
     }),
+    syncSonicIndexHtml(),
   ],
   };
 });

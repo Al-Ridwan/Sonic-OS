@@ -578,7 +578,7 @@ const AppShell: React.FC = () => {
                   SONIC<span className="neon-violet">.OS</span>
                 </div>
                 <div className="text-[10px] uppercase tracking-widest text-slate-400">
-                  34 Pro Studio Tools
+                  {ALL_NAV_ITEMS.length} Pro Studio Tools
                 </div>
               </>
             )}
