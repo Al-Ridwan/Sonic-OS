@@ -22,9 +22,9 @@ html[data-theme="cyber"] {
   --sonic-border: rgba(0, 240, 255, 0.24);
   --sonic-radius: 1rem;
   --sonic-glow: 10px;
-  --sonic-font-display: 'Space Grotesk', system-ui, sans-serif;
+  --sonic-font-display: 'Outfit', 'Inter', system-ui, sans-serif;
   --sonic-font-body: 'Inter', system-ui, sans-serif;
-  --sonic-heading-tracking: -0.02em;
+  --sonic-heading-tracking: -0.025em;
   --sonic-heading-transform: none;
   --sonic-meter-low: #00f0ff;
   --sonic-meter-mid: #818cf8;
@@ -126,8 +126,8 @@ html[data-theme="oled"] {
   --sonic-border: rgba(255, 255, 255, 0.18);
   --sonic-radius: 0.75rem;
   --sonic-glow: 4px;
-  --sonic-font-display: 'Space Grotesk', system-ui, sans-serif;
-  --sonic-font-body: 'Inter', system-ui, sans-serif;
+  --sonic-font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --sonic-font-body: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   --sonic-heading-tracking: -0.02em;
   --sonic-heading-transform: none;
   --sonic-meter-low: #ffffff;
