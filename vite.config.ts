@@ -81,7 +81,7 @@ export default defineConfig(({ mode }) => {
             handler: 'CacheFirst',
             options: {
               cacheName: 'sonic-os-ai-models-cdn-v1',
-              cacheableResponse: { statuses: [0, 200] },
+              cacheableResponse: { statuses: [200] },
               expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 60 },
             },
           },

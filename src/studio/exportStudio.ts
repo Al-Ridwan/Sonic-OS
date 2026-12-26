@@ -5,7 +5,7 @@ import { downloadMidiFile } from '../theory/midiExport';
 import type { AppStore } from '../storage/store';
 import { buildCurrentToolMidi } from './currentMidi';
 import { getSessionEvents } from './sessionRecorder';
-import { captureSnapshot, encodeSharePayload } from './snapshots';
+import { captureShareableSnapshot, encodeSharePayload } from './snapshots';
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -103,7 +103,7 @@ export function exportCurrentMidi(tab: string, bpm: number, store: AppStore, fil
 export function buildShareLink(tab: string): string {
   const payload = {
     tab,
-    snapshot: captureSnapshot('Shared studio'),
+    snapshot: captureShareableSnapshot('Shared studio'),
   };
   const url = new URL(window.location.href);
   url.hash = `#/${tab}?share=${encodeSharePayload(payload)}`;

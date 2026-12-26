@@ -14,7 +14,7 @@ create table if not exists public.users (
 
 create table if not exists public.settings (
   user_id uuid primary key references public.users (id) on delete cascade,
-  payload jsonb not null default '{}'::jsonb,
+  payload jsonb not null default '{}'::jsonb check (octet_length(payload::text) <= 2097152),
   updated_at timestamptz not null default now()
 );
 

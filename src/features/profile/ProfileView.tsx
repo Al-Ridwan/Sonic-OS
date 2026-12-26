@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, CloudOff, LogIn, UserPlus } from 'lucide-react';
+import { Cloud, CloudOff, LogIn, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Button, Notice, Panel } from '../../components/ui';
 import { isCloudConfigured } from '../../sync/client';
 import {
+  deleteCloudData,
   getCurrentUser,
   getSyncStatus,
   signInWithPassword,
@@ -26,15 +27,21 @@ export const ProfileView: React.FC = () => {
   useEffect(() => subscribeAuth(user => setUserEmail(user?.email ?? null)), []);
   useEffect(() => subscribeSyncStatus(setStatus), []);
 
-  const submit = async () => {
+  const minPasswordLen = mode === 'signup' ? 8 : 6;
+
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (busy || !email.trim() || password.length < minPasswordLen || !isCloudConfigured()) return;
     setBusy(true);
     setMessage(null);
     try {
       if (mode === 'signup') {
         await signUpWithPassword(email.trim(), password);
+        setPassword('');
         setMessage('Account created. If email confirmation is on, check your inbox, then sign in.');
       } else {
         await signInWithPassword(email.trim(), password);
+        setPassword('');
         setMessage('Signed in. Local studio data will sync to your account.');
       }
     } catch (err) {
@@ -42,6 +49,45 @@ export const ProfileView: React.FC = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSignOut = (clearLocalData: boolean) => {
+    if (
+      clearLocalData &&
+      !window.confirm(
+        'Sign out and wipe all locally cached songs, snapshots, and Academy progress from this browser? Your cloud backup stays safe.'
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    void signOutCloud({ clearLocalData })
+      .then(() => {
+        setMessage(
+          clearLocalData
+            ? 'Signed out and wiped all local studio data from this browser.'
+            : 'Signed out. Local studio cache remains on this device for offline use.'
+        );
+      })
+      .catch(err => setMessage(err instanceof Error ? err.message : 'Sign-out failed'))
+      .finally(() => setBusy(false));
+  };
+
+  const handleDeleteCloudData = () => {
+    if (
+      !window.confirm(
+        'Permanently delete all your synced projects and settings from Supabase cloud? Local files on this device will not be deleted.'
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    void deleteCloudData()
+      .then(() => setMessage('All synced cloud projects and settings have been deleted.'))
+      .catch(err => setMessage(err instanceof Error ? err.message : 'Could not delete cloud data.'))
+      .finally(() => setBusy(false));
   };
 
   return (
@@ -72,21 +118,31 @@ export const ProfileView: React.FC = () => {
 
       {userEmail ? (
         <Panel className="p-4 space-y-3">
-          <p className="text-xs text-slate-300">Signed in as {userEmail}. localStorage remains the offline cache.</p>
+          <p className="text-xs text-slate-300">
+            Signed in as <span className="font-mono text-cyan-300">{userEmail}</span>. On a shared device, use{' '}
+            <strong className="text-white">Sign out &amp; wipe local data</strong> so private songs and settings are not left behind.
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="neon" disabled={busy || !status.online} onClick={() => void syncNow()}>
               Sync now
             </Button>
+            <Button disabled={busy} onClick={() => handleSignOut(false)}>
+              Sign out (keep offline cache)
+            </Button>
             <Button
               disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void signOutCloud()
-                  .catch(err => setMessage(err instanceof Error ? err.message : 'Sign-out failed'))
-                  .finally(() => setBusy(false));
-              }}
+              className="border-amber-400/40 text-amber-200 hover:bg-amber-500/15"
+              onClick={() => handleSignOut(true)}
             >
-              Sign out
+              Sign out &amp; wipe local data
+            </Button>
+            <Button
+              disabled={busy || !status.online}
+              className="border-rose-500/40 text-rose-200 hover:bg-rose-500/15 flex items-center gap-1.5"
+              onClick={handleDeleteCloudData}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete cloud data
             </Button>
           </div>
         </Panel>
@@ -102,29 +158,55 @@ export const ProfileView: React.FC = () => {
               Sign up
             </Button>
           </div>
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            placeholder="Email"
-            className="w-full rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
-          />
-          <input
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            placeholder="Password"
-            className="w-full rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
-          />
-          <Button
-            variant="neon"
-            disabled={busy || !email.trim() || password.length < 6 || !isCloudConfigured()}
-            onClick={() => void submit()}
-          >
-            {mode === 'signup' ? 'Create account' : 'Sign in'}
-          </Button>
+          <form onSubmit={e => void submit(e)} className="space-y-2.5">
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="Email"
+              className="w-full rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+            <input
+              type="password"
+              name="password"
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              minLength={minPasswordLen}
+              required
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder={mode === 'signup' ? 'Password (min 8 characters)' : 'Password'}
+              className="w-full rounded-xl bg-[#060a14] border border-slate-700 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+            {mode === 'signup' && (
+              <p className="text-[11px] text-slate-400">
+                Use at least 8 characters. Your studio data is isolated by Row Level Security to your account only.
+              </p>
+            )}
+            <Button
+              type="submit"
+              variant="neon"
+              disabled={busy || !email.trim() || password.length < minPasswordLen || !isCloudConfigured()}
+            >
+              {mode === 'signup' ? 'Create account' : 'Sign in'}
+            </Button>
+          </form>
         </Panel>
       )}
+
+      <Panel className="p-4 space-y-1.5 border-emerald-500/25">
+        <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+          <ShieldCheck className="w-4 h-4" />
+          Privacy &amp; Data Handling
+        </div>
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Microphone audio, webcam frames, and MIDI input are processed strictly on your device and are never uploaded.
+          Optional AI packs (Qwen/SmolLM Coach &amp; MediaPipe Hand Tracking) download model weights directly to your browser
+          cache from Hugging Face, jsDelivr, or Google Storage only when you explicitly enable them.
+        </p>
+      </Panel>
     </div>
   );
 };

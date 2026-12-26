@@ -384,16 +384,50 @@ export async function signUpWithPassword(email: string, password: string): Promi
   if (error) throw error;
 }
 
-export async function signOutCloud(): Promise<void> {
+export async function signOutCloud(options?: { clearLocalData?: boolean }): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
+  applyingRemote = true;
+  try {
+    localStorage.removeItem('sonic-os-sync-meta-v1');
+    if (options?.clearLocalData) {
+      for (const doc of SYNC_DOCUMENTS) {
+        localStorage.removeItem(doc.key);
+      }
+      localStorage.removeItem('sonic-os-studio-snapshots-v1');
+    }
+  } catch {
+    // ignore storage errors
+  } finally {
+    applyingRemote = false;
+  }
+  if (options?.clearLocalData) {
+    emitSyncApplied();
+  }
+}
+
+export async function deleteCloudData(): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !currentUser) {
+    throw new Error('Sign in first to delete cloud data.');
+  }
+  const userId = currentUser.id;
+  const { error: projErr } = await supabase.from('projects').delete().eq('user_id', userId);
+  if (projErr) throw projErr;
+  const { error: setErr } = await supabase
+    .from('settings')
+    .update({ payload: {}, updated_at: new Date().toISOString() })
+    .eq('user_id', userId);
+  if (setErr) throw setErr;
   try {
     localStorage.removeItem('sonic-os-sync-meta-v1');
   } catch {
     // ignore
   }
+  lastSyncedAt = null;
+  emitStatus();
 }
 
 export function startSyncEngine(): void {

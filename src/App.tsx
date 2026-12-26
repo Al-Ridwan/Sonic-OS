@@ -45,7 +45,13 @@ import { ExportDock } from './components/ExportDock';
 import { OnboardingTour } from './components/OnboardingTour';
 import { MidiLearnHost } from './components/MidiLearnHost';
 import { SYNC_APPLIED_EVENT } from './sync/refresh';
-import { decodeSharePayload, loadSnapshots, recallSnapshot, type StudioSnapshot } from './studio/snapshots';
+import {
+  decodeSharePayload,
+  loadSnapshots,
+  recallSnapshot,
+  validateSharedSnapshot,
+  type StudioSnapshot,
+} from './studio/snapshots';
 import { AppProvider, useMidi, useStudio, type AppTab } from './context/AppContext';
 
 // Code-split all studio modules for fast initial load + offline PWA precaching
@@ -373,14 +379,15 @@ const AppShell: React.FC = () => {
     const ok = window.confirm('Restore the shared studio snapshot from this link?');
     if (!ok) return;
     const payload = decodeSharePayload<{ snapshot?: StudioSnapshot }>(raw);
-    if (!payload?.snapshot) return;
+    const validSnap = validateSharedSnapshot(payload?.snapshot);
+    if (!validSnap) return;
     try {
-      const existing = loadSnapshots().filter(s => s.id !== payload.snapshot!.id);
-      localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([payload.snapshot, ...existing]));
+      const existing = loadSnapshots().filter(s => s.id !== validSnap.id);
+      localStorage.setItem('sonic-os-studio-snapshots-v1', JSON.stringify([validSnap, ...existing]));
     } catch {
       // ignore quota overflow
     }
-    recallSnapshot(payload.snapshot.id);
+    recallSnapshot(validSnap.id);
     window.location.reload();
   }, []);
 

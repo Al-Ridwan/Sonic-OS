@@ -79,12 +79,16 @@ export const BandSyncView: React.FC = () => {
     dc.onclose = () => setPeerConnected(false);
     dc.onmessage = e => {
       try {
-        const pkt = JSON.parse(String(e.data)) as SyncPacket;
-        if (pkt.type === 'bpm' && typeof pkt.bpm === 'number') {
-          setBpm(pkt.bpm);
-          setCueLog(prev => [`Master synced BPM -> ${pkt.bpm}`, ...prev.slice(0, 7)]);
-        } else if (pkt.type === 'cue' && pkt.message) {
-          setCueLog(prev => [`Stage Cue: ${pkt.message}`, ...prev.slice(0, 7)]);
+        const raw = String(e.data);
+        if (raw.length > 512) return;
+        const pkt = JSON.parse(raw) as SyncPacket;
+        if (pkt.type === 'bpm' && typeof pkt.bpm === 'number' && Number.isFinite(pkt.bpm)) {
+          const safeBpm = Math.max(20, Math.min(300, Math.round(pkt.bpm)));
+          setBpm(safeBpm);
+          setCueLog(prev => [`Master synced BPM -> ${safeBpm}`, ...prev.slice(0, 7)]);
+        } else if (pkt.type === 'cue' && typeof pkt.message === 'string' && pkt.message.trim()) {
+          const safeCue = pkt.message.trim().slice(0, 140);
+          setCueLog(prev => [`Stage Cue: ${safeCue}`, ...prev.slice(0, 7)]);
         }
       } catch {
         // ignore malformed packets
@@ -197,13 +201,26 @@ export const BandSyncView: React.FC = () => {
       setHwMsg('Select a connected MIDI hardware output first.');
       return;
     }
-    const bytes = hex
-      .trim()
-      .split(/\s+/)
-      .map(h => parseInt(h, 16))
-      .filter(n => Number.isFinite(n) && n >= 0 && n <= 255);
-    if (bytes.length < 2 || bytes[0] !== 0xf0 || bytes[bytes.length - 1] !== 0xf7) {
+    const tokens = hex.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length < 2 || tokens.length > 4096 || !tokens.every(t => /^[0-9a-fA-F]{1,2}$/.test(t))) {
+      setHwMsg('Invalid SysEx hex format (use space-separated 2-digit hex bytes, max 4096 bytes).');
+      return;
+    }
+    const bytes = tokens.map(h => parseInt(h, 16));
+    if (bytes[0] !== 0xf0 || bytes[bytes.length - 1] !== 0xf7) {
       setHwMsg('SysEx must start with F0 and end with F7 (hex bytes separated by spaces).');
+      return;
+    }
+    const interior = bytes.slice(1, -1);
+    if (interior.some(b => b > 0x7f)) {
+      setHwMsg('All SysEx data bytes between F0 and F7 must be 7-bit (00–7F).');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Send ${bytes.length}-byte raw SysEx message to "${out.name || 'MIDI device'}"? Raw SysEx can modify or reset hardware patches.`
+      )
+    ) {
       return;
     }
     out.send(bytes);

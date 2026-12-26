@@ -30,7 +30,7 @@ const HAND_CONNECTIONS: [number, number][] = [
 export async function createHandTracker(): Promise<HandTrackerSession> {
   const vision = await import('@mediapipe/tasks-vision');
   const fileset = await vision.FilesetResolver.forVisionTasks(
-    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm'
+    'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm'
   );
   let landmarker: Awaited<ReturnType<typeof vision.HandLandmarker.createFromOptions>>;
   try {
