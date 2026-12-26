@@ -23,7 +23,16 @@ import {
   Zap,
   Compass,
   BookOpen,
+  Palette,
+  Check,
 } from 'lucide-react';
+import {
+  applyStudioTheme,
+  readStoredTheme,
+  STUDIO_THEMES,
+  THEME_CHANGED_EVENT,
+  type StudioThemeId,
+} from '../../studio/themes';
 import {
   CURRICULUM_LESSONS,
   getPillarMastery,
@@ -179,10 +188,21 @@ function midiToLabel(midi: number): string {
 export const StudioDashboardView: React.FC = () => {
   const { setActiveTab, instrument, bpm, practiceStreak, store } = useStudio();
   const [, setSyncTick] = useState(0);
+  const [activeTheme, setActiveTheme] = useState<StudioThemeId>(() => readStoredTheme());
 
   useSyncRefresh(() => {
     setSyncTick(n => n + 1);
+    setActiveTheme(readStoredTheme());
   });
+
+  React.useEffect(() => {
+    const onTheme = (e: Event) => {
+      const next = (e as CustomEvent<StudioThemeId>).detail;
+      if (next) setActiveTheme(next);
+    };
+    window.addEventListener(THEME_CHANGED_EVENT, onTheme);
+    return () => window.removeEventListener(THEME_CHANGED_EVENT, onTheme);
+  }, []);
 
   const academy = loadAcademyProfile();
   const rank = getRankInfo(academy.xp);
@@ -278,7 +298,12 @@ export const StudioDashboardView: React.FC = () => {
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-400/40 bg-cyan-500/10 text-[11px] font-mono text-cyan-200">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
+                  <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '0ms' }} />
+                  <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '180ms' }} />
+                  <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '360ms' }} />
+                  <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '520ms' }} />
+                </span>
                 SONIC.OS PRO &bull; 34 MODULES &bull; OFFLINE AI &amp; CLOUD SYNC
               </div>
               <button
@@ -453,6 +478,64 @@ export const StudioDashboardView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* LIVE VISUAL THEME / STUDIO SKIN SWITCHER */}
+      <Panel className="p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Palette className="w-4 h-4 text-cyan-300" />
+            <h2 className="text-xs font-bold uppercase tracking-widest text-white">
+              Studio Visual Skin
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-slate-400">
+            Instant full-UI transformation &bull; Synced to your profile
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          {STUDIO_THEMES.map(t => {
+            const selected = activeTheme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTheme(t.id);
+                  applyStudioTheme(t.id, true);
+                }}
+                className={`group rounded-2xl p-3 border text-left transition cursor-pointer relative overflow-hidden ${
+                  selected
+                    ? 'border-white/80 ring-2 ring-white/25 scale-[1.01]'
+                    : 'border-white/10 hover:border-white/35'
+                }`}
+                style={{ background: t.previewBg }}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/40"
+                      style={{ backgroundColor: t.dot }}
+                    />
+                    <span
+                      className="w-2 h-2 rounded-full opacity-80"
+                      style={{ backgroundColor: t.dot2 }}
+                    />
+                  </div>
+                  {selected && (
+                    <span className="w-5 h-5 rounded-full bg-white/15 flex items-center justify-center text-white">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-bold text-white mt-2">{t.name}</div>
+                <div className="text-[10px] text-slate-300/85 line-clamp-2 mt-0.5 leading-snug">
+                  {t.tagline}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </Panel>
 
       {/* LIVE MULTI-INSTRUMENT & SKILL MASTERY TRACKER */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

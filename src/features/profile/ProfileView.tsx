@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, CloudOff, LogIn, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { Check, Cloud, CloudOff, LogIn, Palette, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { requestConfirm, showToast } from '../../components/studioDialogBus';
 import { Button, Notice, Panel } from '../../components/ui';
+import {
+  applyStudioTheme,
+  readStoredTheme,
+  STUDIO_THEMES,
+  THEME_CHANGED_EVENT,
+  type StudioThemeId,
+} from '../../studio/themes';
 import { isCloudConfigured } from '../../sync/client';
 import {
   deleteCloudData,
@@ -24,9 +31,18 @@ export const ProfileView: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(getCurrentUser()?.email ?? null);
   const [status, setStatus] = useState<SyncStatus>(getSyncStatus());
+  const [theme, setTheme] = useState<StudioThemeId>(() => readStoredTheme());
 
   useEffect(() => subscribeAuth(user => setUserEmail(user?.email ?? null)), []);
   useEffect(() => subscribeSyncStatus(setStatus), []);
+  useEffect(() => {
+    const onTheme = (e: Event) => {
+      const next = (e as CustomEvent<StudioThemeId>).detail;
+      if (next) setTheme(next);
+    };
+    window.addEventListener(THEME_CHANGED_EVENT, onTheme);
+    return () => window.removeEventListener(THEME_CHANGED_EVENT, onTheme);
+  }, []);
 
   const minPasswordLen = mode === 'signup' ? 8 : 6;
 
@@ -203,6 +219,46 @@ export const ProfileView: React.FC = () => {
           </form>
         </Panel>
       )}
+
+      <Panel className="p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
+            <Palette className="w-4 h-4 text-cyan-300" />
+            Visual Theme &amp; Studio Look
+          </div>
+          <span className="text-[11px] font-mono text-slate-400">Synced across devices</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {STUDIO_THEMES.map(t => {
+            const selected = theme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTheme(t.id);
+                  applyStudioTheme(t.id, true);
+                  showToast(`Switched studio look to ${t.name}`, 'success');
+                }}
+                className={`rounded-2xl p-3 border text-left transition cursor-pointer ${
+                  selected ? 'border-white/80 ring-2 ring-white/25' : 'border-white/10 hover:border-white/35'
+                }`}
+                style={{ background: t.previewBg }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: t.dot }} />
+                    <span className="w-2 h-2 rounded-full opacity-80" style={{ backgroundColor: t.dot2 }} />
+                  </div>
+                  {selected && <Check className="w-4 h-4 text-white" />}
+                </div>
+                <div className="text-xs font-bold text-white mt-2">{t.name}</div>
+                <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">{t.tagline}</div>
+              </button>
+            );
+          })}
+        </div>
+      </Panel>
 
       <Panel className="p-4 space-y-1.5 border-emerald-500/25">
         <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">

@@ -541,7 +541,7 @@ const AppShell: React.FC = () => {
 
       {/* Desktop Sidebar (Collapsible full 256px or compact 72px icon rail) */}
       <aside
-        className={`hidden md:flex shrink-0 flex-col border-r border-cyan-500/15 bg-[#070b15]/92 backdrop-blur-md gap-3 sticky top-0 h-screen transition-all duration-200 ${
+        className={`hidden md:flex shrink-0 flex-col border-r sonic-chrome backdrop-blur-md gap-3 sticky top-0 h-screen transition-all duration-200 ${
           sidebarCollapsed ? 'md:w-[74px] p-2.5 items-center' : 'md:w-64 p-4'
         }`}
       >
@@ -758,7 +758,7 @@ const AppShell: React.FC = () => {
       </aside>
 
       {/* Mobile Top Header (with iOS Dynamic Island safe-area clearance + Command Search + Sound Voice) */}
-      <header className="md:hidden flex items-center justify-between gap-2 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] border-b border-cyan-500/15 bg-[#070b15]/96 backdrop-blur-md sticky top-0 z-30">
+      <header className="md:hidden flex items-center justify-between gap-2 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] border-b sonic-chrome backdrop-blur-md sticky top-0 z-30">
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -999,7 +999,7 @@ const AppShell: React.FC = () => {
       )}
 
       {/* Mobile 5-Group Bottom Dock */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] bg-[#070b15]/96 border-t border-cyan-500/20 grid grid-cols-5 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-1">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-[72] sonic-chrome border-t grid grid-cols-5 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] gap-1">
         {NAV_GROUPS.map(group => {
           const Icon = group.icon;
           const isGroupActive = activeGroupId === group.id;

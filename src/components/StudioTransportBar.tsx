@@ -1,29 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Square, Radio, Usb, Palette, Minus, Plus, Cloud, CloudOff, VolumeX } from 'lucide-react';
 import { useMidi, useStudio, useTransport } from '../context/AppContext';
+import {
+  applyStudioTheme,
+  cycleStudioTheme,
+  readStoredTheme,
+  STUDIO_THEMES,
+  THEME_CHANGED_EVENT,
+  type StudioThemeId,
+} from '../studio/themes';
 import { getSyncStatus, subscribeSyncStatus, type SyncStatus } from '../sync/engine';
 import { useSyncRefresh } from '../sync/refresh';
 import { SHARP_NOTES } from '../theory/notes';
-
-export type StudioThemeId = 'cyber' | 'analog' | 'emerald' | 'oled';
-
-const THEME_STORAGE_KEY = 'sonic-os-theme-v1';
-
-const STUDIO_THEMES: { id: StudioThemeId; label: string; dot: string }[] = [
-  { id: 'cyber', label: 'Cyber Obsidian', dot: '#00f0ff' },
-  { id: 'analog', label: 'Analog Warmth', dot: '#ffb020' },
-  { id: 'emerald', label: 'Mastering Emerald', dot: '#00ff9d' },
-  { id: 'oled', label: 'Pure OLED Black', dot: '#ffffff' },
-];
-
-function readStoredTheme(): StudioThemeId {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY) as StudioThemeId | null;
-    return saved && STUDIO_THEMES.some(t => t.id === saved) ? saved : 'cyber';
-  } catch {
-    return 'cyber';
-  }
-}
 
 export const StudioTransportBar: React.FC = () => {
   const {
@@ -48,20 +36,26 @@ export const StudioTransportBar: React.FC = () => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    const onTheme = (e: Event) => {
+      const next = (e as CustomEvent<StudioThemeId>).detail;
+      if (next) setTheme(next);
+    };
+    window.addEventListener(THEME_CHANGED_EVENT, onTheme);
+    return () => window.removeEventListener(THEME_CHANGED_EVENT, onTheme);
+  }, []);
+
   useEffect(() => subscribeSyncStatus(setSyncStatus), []);
 
   useSyncRefresh(() => {
-    setTheme(readStoredTheme());
+    const stored = readStoredTheme();
+    setTheme(stored);
+    document.documentElement.setAttribute('data-theme', stored);
   });
 
   const chooseTheme = (next: StudioThemeId) => {
     setTheme(next);
-    if (next === theme) return;
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
+    applyStudioTheme(next, true);
   };
 
   const handleTapTempo = () => {
@@ -220,21 +214,43 @@ export const StudioTransportBar: React.FC = () => {
         </button>
       </div>
 
-      {/* Right: 4-Theme Studio Swatch Switcher */}
-      <div className="hidden md:flex items-center gap-1.5" title="Switch Studio Hardware Theme">
-        <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
-        {STUDIO_THEMES.map(t => (
-          <button
-            key={t.id}
-            onClick={() => chooseTheme(t.id)}
-            title={t.label}
-            aria-label={`Switch theme to ${t.label}`}
-            className={`w-5 h-5 rounded-full border-2 transition cursor-pointer flex items-center justify-center ${
-              theme === t.id ? 'border-white scale-110' : 'border-slate-700 opacity-70 hover:opacity-100'
-            }`}
-            style={{ backgroundColor: t.dot }}
+      {/* Right: 5-Skin Studio Theme Switcher (Desktop swatches + Mobile cycle button) */}
+      <div className="flex items-center gap-1.5" title="Switch Studio Visual Theme">
+        <button
+          type="button"
+          onClick={() => setTheme(cycleStudioTheme(theme))}
+          className="md:hidden touch-target px-2.5 py-1.5 rounded-xl border border-slate-700 bg-black/50 text-[11px] font-mono text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          aria-label="Switch Studio Visual Theme"
+        >
+          <span
+            className="w-2.5 h-2.5 rounded-full border border-white/60"
+            style={{ backgroundColor: STUDIO_THEMES.find(t => t.id === theme)?.dot ?? '#00f0ff' }}
           />
-        ))}
+          <span>{STUDIO_THEMES.find(t => t.id === theme)?.shortName ?? 'Theme'}</span>
+        </button>
+
+        <div className="hidden md:flex items-center gap-1.5">
+          <Palette className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
+          {STUDIO_THEMES.map(t => (
+            <button
+              key={t.id}
+              onClick={() => chooseTheme(t.id)}
+              title={`${t.name} — ${t.tagline}`}
+              aria-label={`Switch theme to ${t.name}`}
+              className={`px-2 py-1 rounded-full border text-[10px] font-mono font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                theme === t.id
+                  ? 'border-white/80 bg-white/10 text-white scale-105'
+                  : 'border-slate-700/80 bg-black/35 text-slate-300 opacity-75 hover:opacity-100'
+              }`}
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: t.dot }}
+              />
+              <span className="hidden xl:inline">{t.shortName}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
