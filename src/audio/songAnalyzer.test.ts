@@ -490,4 +490,54 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(chordToRoman(4, '5', 4, true)).toEqual({ roman: 'I5', isBorrowed: false });
     expect(chordToRoman(7, '5', 4, true)).toEqual({ roman: 'bIII5', isBorrowed: false });
   });
+
+  it('keeps piano ballads free of phantom power chords and preserves 7ths & inversions (Imagine-style)', () => {
+    const sr = 22050;
+    const makePianoChord = (bassMidi: number, chordMidis: number[], durSec: number) => {
+      const len = Math.floor(sr * durSec);
+      const out = new Float32Array(len);
+      const overtoneAmps = [1.0, 0.38, 0.22, 0.12];
+      const all = [{ m: bassMidi, w: 0.42 }, ...chordMidis.map(m => ({ m, w: 0.58 / chordMidis.length }))];
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const env = 0.72 + 0.28 * Math.exp(-t * 2.2);
+        let sig = 0;
+        for (const n of all) {
+          const f0 = midiToFreq(n.m);
+          let v = 0;
+          for (let h = 1; h <= overtoneAmps.length; h++) {
+            v += overtoneAmps[h - 1] * Math.sin(2 * Math.PI * f0 * h * t);
+          }
+          sig += n.w * v;
+        }
+        out[i] = Math.tanh(sig * env * 1.15);
+      }
+      return out;
+    };
+
+    const parts = [
+      makePianoChord(47, [59, 63, 66], 1.8), // B
+      makePianoChord(47, [59, 63, 66, 70], 1.2), // Bmaj7 (A# soft passing tone)
+      makePianoChord(40, [52, 56, 59], 2.0), // E
+      makePianoChord(40, [56, 59, 64], 1.6), // E
+      makePianoChord(51, [56, 59, 63], 1.8), // G#m/D# inversion!
+      makePianoChord(49, [56, 61, 64], 1.8), // C#m
+      makePianoChord(42, [54, 58, 61], 1.6), // F#
+      makePianoChord(42, [54, 58, 61, 64], 1.8), // F#7
+      makePianoChord(51, [55, 58, 61, 63], 1.8), // D#7
+    ];
+    const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      full.set(p, off);
+      off += p.length;
+    }
+
+    const res = analyzePcmChords(full, sr, 0.35, false);
+    // Gentle piano chords must never be misclassified as rock power chords ('5')
+    expect(res.uniqueChords.filter(c => c.endsWith('5'))).toEqual([]);
+    // Must detect B, E, G#m, C#m, F#7, D#7 (and Bmaj7 where A# rings)
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['B', 'E', 'G#m', 'C#m']));
+    expect(res.uniqueChords).toEqual(expect.arrayContaining(['F#7', 'D#7']));
+  });
 });

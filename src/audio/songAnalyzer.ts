@@ -561,14 +561,23 @@ function scoreChordEmission(
   }
 
   const diatonicBonus = includeDiatonicBonus && st.isDiatonic ? 0.068 : 0;
+  const rootEnergy = Math.max(0.001, ch[st.rootPc] ?? 0);
+  const thirdRatio = thirdVal / rootEnergy;
+  const seventhVal = st.requiredSeventhPc !== null ? (ch[st.requiredSeventhPc] ?? 0) : 0;
+  const seventhRatio = seventhVal / rootEnergy;
+  // Penalize missing 3rd on triads/7ths so slash-bass inversions (e.g. G#m/D#) don't flip to a fake D#m/D# chord
+  const missingThirdPenalty =
+    st.qualityId !== '5' && st.qualityId !== 'sus4' && thirdVal < 0.25 && thirdRatio < 0.28
+      ? 0.24
+      : 0;
   const missingSeventhPenalty =
-    st.requiredSeventhPc !== null && (ch[st.requiredSeventhPc] ?? 0) < 0.62 ? 0.26 : 0;
+    st.requiredSeventhPc !== null && seventhVal < 0.32 && seventhRatio < 0.28 ? 0.28 : 0;
   const weakSusPenalty =
     st.qualityId === 'sus4' && thirdVal < 0.56 ? 0.24 : 0;
 
   const conflictWeight = st.qualityId === '5' ? 0.34 : 0.22;
 
-  return (
+  let score =
     inScore +
     triadCompleteness +
     bassScore +
@@ -576,9 +585,32 @@ function scoreChordEmission(
     0.33 * meanOut -
     conflictWeight * conflictMax -
     st.penalty -
+    missingThirdPenalty -
     missingSeventhPenalty -
-    weakSusPenalty
-  );
+    weakSusPenalty;
+
+  // 1) Stop power chords ('5') from stealing piano/acoustic triads, 7ths, or slash inversions
+  //    (e.g. G#m/D# -> D#5). Real power chords have a strong 5th (+7) and no real 3rd (+3/+4).
+  if (st.qualityId === '5') {
+    const fifthRatio = (ch[mod12(st.rootPc + 7)] ?? 0) / rootEnergy;
+    const maj3 = (ch[mod12(st.rootPc + 4)] ?? 0) / rootEnergy;
+    const min3 = (ch[mod12(st.rootPc + 3)] ?? 0) / rootEnergy;
+    if (maj3 > 0.38 || min3 > 0.38 || fifthRatio < 0.45) {
+      score -= Math.max(0.18, Math.abs(score) * 0.18);
+    }
+  }
+
+  // 2) Let 7th chords (maj7, 7, m7) beat plain triads when BOTH the 3rd and 7th are clearly audible.
+  if (
+    st.requiredSeventhPc !== null &&
+    thirdRatio > 0.32 &&
+    seventhRatio > 0.28
+  ) {
+    const boost = Math.min(0.28, 0.14 + 0.22 * Math.min(1, seventhRatio));
+    score += boost;
+  }
+
+  return score;
 }
 
 function runViterbi(
@@ -586,10 +618,12 @@ function runViterbi(
   T: number,
   S: number,
   switchPenalty: number,
+  stateRoots?: Int8Array,
   allowedMask?: Uint8Array
 ): Int16Array {
   const dp = new Float32Array(T * S);
   const back = new Int16Array(T * S);
+  const sameRootPenalty = switchPenalty * 0.38;
 
   for (let t = 0; t < T; t++) {
     for (let s = 0; s < S; s++) {
@@ -606,9 +640,16 @@ function runViterbi(
         let bestPrevScore = -1e9;
         let bestPrev = 0;
         const prevRow = (t - 1) * S;
+        const curRoot = stateRoots ? stateRoots[s] : -1;
         for (let ps = 0; ps < S; ps++) {
           if (allowedMask && allowedMask[ps] === 0) continue;
-          const score = dp[prevRow + ps] - (ps === s ? 0 : switchPenalty);
+          const pen =
+            ps === s
+              ? 0
+              : stateRoots && stateRoots[ps] === curRoot
+                ? sameRootPenalty
+                : switchPenalty;
+          const score = dp[prevRow + ps] - pen;
           if (score > bestPrevScore) {
             bestPrevScore = score;
             bestPrev = ps;
@@ -1065,7 +1106,8 @@ export function analyzePcmChords(
   // Scale switch penalty for 0.35s frames (~0.38 holds steady across beats, switches cleanly on real changes).
   // No Pass-2 hard allowed-mask lockout so borrowed/modulating chords are never banned.
   const switchPenaltyPass1 = T >= 10 ? 0.38 : 0.12;
-  const path = runViterbi(emitScores, T, S, switchPenaltyPass1);
+  const stateRoots = Int8Array.from(states, st => st.rootPc);
+  const path = runViterbi(emitScores, T, S, switchPenaltyPass1, stateRoots);
 
   // Merge contiguous segments and absorb ultra-brief <0.42s single-window glitches on long tracks
   const rawSegments: AnalyzedChordSegment[] = [];
@@ -1095,8 +1137,7 @@ export function analyzePcmChords(
     const seg = rawSegments[i];
     const dur = seg.endSec - seg.startSec;
     if (
-      durationSec >= 16 &&
-      dur < 0.42 &&
+      ((durationSec >= 16 && dur < 0.42) || (durationSec >= 6 && dur <= 0.36)) &&
       cleanedSegments.length > 0 &&
       i < rawSegments.length - 1
     ) {
