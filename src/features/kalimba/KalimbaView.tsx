@@ -65,11 +65,18 @@ export const KalimbaView: React.FC = () => {
   const [activeIndices, setActiveIndices] = useState<number[]>([]);
   const [micActive, setMicActive] = useState(false);
   const [micDetectedLabel, setMicDetectedLabel] = useState<string | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
 
   const micStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micStartingRef = useRef(false);
   const micRafRef = useRef<number>(0);
   const lastMicHitRef = useRef<{ idx: number; ts: number }>({ idx: -1, ts: 0 });
+  const a4Ref = useRef(a4Hz);
+  const layoutIdRef = useRef(layoutId);
+  a4Ref.current = a4Hz;
+  layoutIdRef.current = layoutId;
 
   // Chords state
   const [chordCat, setChordCat] = useState<string>('All');
@@ -147,8 +154,9 @@ export const KalimbaView: React.FC = () => {
   }, []);
 
   const flashTines = (indices: number[], ms = 420) => {
-    setActiveIndices(indices);
+    setActiveIndices(prev => Array.from(new Set([...prev, ...indices])));
     const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter(t => t !== id);
       setActiveIndices(prev => prev.filter(i => !indices.includes(i)));
     }, ms);
     timersRef.current.push(id);
@@ -218,6 +226,12 @@ export const KalimbaView: React.FC = () => {
 
   const stopKalimbaMic = () => {
     cancelAnimationFrame(micRafRef.current);
+    try {
+      micSourceRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    micSourceRef.current = null;
     micStreamRef.current?.getTracks().forEach(t => t.stop());
     micStreamRef.current = null;
     setMicActive(false);
@@ -229,11 +243,18 @@ export const KalimbaView: React.FC = () => {
       stopKalimbaMic();
       return;
     }
+    if (micStartingRef.current) return;
+    micStartingRef.current = true;
+    setMicError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micStreamRef.current = stream;
       const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      micStreamRef.current = stream;
       const src = ctx.createMediaStreamSource(stream);
+      micSourceRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 4096;
       src.connect(analyser);
@@ -245,9 +266,9 @@ export const KalimbaView: React.FC = () => {
         analyser.getFloatTimeDomainData(buf);
         const pitch = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (pitch.freq && pitch.rms > 0.02) {
-          const info = freqToNoteInfo(pitch.freq, a4Hz, false);
+          const info = freqToNoteInfo(pitch.freq, a4Ref.current, false);
           setMicDetectedLabel(`${info.note}${info.octave}`);
-          const matchedTine = matchKalimbaMicTine(layoutId, info.midi, info.cents);
+          const matchedTine = matchKalimbaMicTine(layoutIdRef.current, info.midi, info.cents);
           if (matchedTine) {
             const now = performance.now();
             if (
@@ -264,6 +285,9 @@ export const KalimbaView: React.FC = () => {
       micRafRef.current = requestAnimationFrame(tick);
     } catch {
       stopKalimbaMic();
+      setMicError('Microphone access denied or unavailable. Allow mic permission to use Real Kalimba Mic.');
+    } finally {
+      micStartingRef.current = false;
     }
   };
 
@@ -283,13 +307,14 @@ export const KalimbaView: React.FC = () => {
     steps: KalimbaStep[],
     bpm: number,
     onStep: (idx: number) => void,
-    onFinish: () => void
+    onFinish: () => void,
+    overrideTines?: KalimbaTine[]
   ) => {
     clearPlaybackTimers();
     const ids = scheduleKalimbaSequence(
       steps,
       bpm,
-      layout.tines,
+      overrideTines ?? layout.tines,
       (idx, st) => {
         onStep(idx);
         flashTines(st.tineIndices, stepFlashMs(st, bpm));
@@ -312,7 +337,8 @@ export const KalimbaView: React.FC = () => {
       () => {
         setDemoRunning(false);
         setStepIdx(0);
-      }
+      },
+      KALIMBA_LAYOUTS['17-c'].tines
     );
     setDemoRunning(true);
   };
@@ -471,6 +497,7 @@ export const KalimbaView: React.FC = () => {
       </div>
 
       {/* Interactive Kalimba Board */}
+      {micError && <Notice className="border-amber-400/40 bg-amber-500/10 text-amber-200">{micError}</Notice>}
       <Panel className="p-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-slate-300">

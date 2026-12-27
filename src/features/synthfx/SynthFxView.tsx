@@ -11,16 +11,18 @@ import {
 import { getMixerState, setFxRack, subscribeMixer, type FxRackState } from '../../audio/studioBus';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
 import { Button, Knob, Panel, Select } from '../../components/ui';
+import { useStudio } from '../../context/AppContext';
 import { registerLearnControl, subscribeMidiLearnValues } from '../../studio/midiLearn';
 
 const KEY_START = 48;
 const KEY_END = 72;
 
 export const SynthFxView: React.FC = () => {
+  const { a4Hz } = useStudio();
   const [params, setParams] = useState<SubtractiveParams>(() => loadSubtractiveParams());
   const [fx, setFx] = useState<FxRackState>(() => getMixerState().fx);
   const [held, setHeld] = useState<number[]>([]);
-  const heldRef = useRef<number[]>([]);
+  const pointerMidisRef = useRef<Map<number, number>>(new Map());
 
   useEffect(() => subscribeMixer(state => setFx(state.fx)), []);
   const update = (patch: Partial<SubtractiveParams>) => {
@@ -39,7 +41,15 @@ export const SynthFxView: React.FC = () => {
     registerLearnControl('synth.sustain', 0.05, 1);
     registerLearnControl('synth.release', 0.04, 1.6);
     registerLearnControl('synth.detune', 0, 24);
+    registerLearnControl('fx.reverb', 0, 0.8);
+    registerLearnControl('fx.delay', 0, 0.7);
+    registerLearnControl('fx.delayTime', 0.05, 0.9);
+    registerLearnControl('fx.chorus', 0, 0.6);
     return subscribeMidiLearnValues((id, value) => {
+      if (id === 'fx.reverb') return setFxRack({ reverb: value });
+      if (id === 'fx.delay') return setFxRack({ delay: value });
+      if (id === 'fx.delayTime') return setFxRack({ delayTime: value });
+      if (id === 'fx.chorus') return setFxRack({ chorus: value });
       setParams(prev => {
         const next =
           id === 'synth.cutoff'
@@ -63,17 +73,29 @@ export const SynthFxView: React.FC = () => {
     });
   }, []);
 
-  const press = (midi: number) => {
-    if (heldRef.current.includes(midi)) return;
-    subtractiveNoteOn(midi);
-    heldRef.current = [...heldRef.current, midi];
-    setHeld(heldRef.current);
+  const syncHeldState = () => {
+    setHeld(Array.from(new Set(pointerMidisRef.current.values())));
   };
 
-  const releaseAll = () => {
-    heldRef.current.forEach(subtractiveNoteOff);
-    heldRef.current = [];
-    setHeld([]);
+  const press = (pointerId: number, midi: number) => {
+    const prev = pointerMidisRef.current.get(pointerId);
+    if (prev === midi) return;
+    if (prev !== undefined && !Array.from(pointerMidisRef.current.values()).includes(prev)) {
+      subtractiveNoteOff(prev);
+    }
+    const alreadyHeld = Array.from(pointerMidisRef.current.values()).includes(midi);
+    pointerMidisRef.current.set(pointerId, midi);
+    if (!alreadyHeld) subtractiveNoteOn(midi, 100, undefined, a4Hz);
+    syncHeldState();
+  };
+
+  const releasePointer = (pointerId: number) => {
+    const midi = pointerMidisRef.current.get(pointerId);
+    if (midi === undefined) return;
+    pointerMidisRef.current.delete(pointerId);
+    const stillHeld = Array.from(pointerMidisRef.current.values()).includes(midi);
+    if (!stillHeld) subtractiveNoteOff(midi);
+    syncHeldState();
   };
 
   useEffect(() => () => allSubtractiveNotesOff(), []);
@@ -103,8 +125,8 @@ export const SynthFxView: React.FC = () => {
               <option value="bandpass">Band-pass</option>
             </Select>
           </label>
-          <Button variant="neon" onClick={() => playSubtractiveNote(60, 1.1)}>Play C4</Button>
-          <Button onClick={() => playSubtractiveNote(67, 1.1)}>Play G4</Button>
+          <Button variant="neon" onClick={() => playSubtractiveNote(60, 1.1, 100, undefined, 0, a4Hz)}>Play C4</Button>
+          <Button onClick={() => playSubtractiveNote(67, 1.1, 100, undefined, 0, a4Hz)}>Play G4</Button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
           <Knob learnId="synth.cutoff" label="Cutoff" value={params.cutoff} min={200} max={8000} step={10} onChange={cutoff => update({ cutoff })} formatValue={v => `${Math.round(v)} Hz`} className="w-full" inputClassName="flex-1" />
@@ -128,11 +150,11 @@ export const SynthFxView: React.FC = () => {
             const midi = Number(key?.getAttribute('data-midi'));
             if (Number.isFinite(midi)) {
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-              press(midi);
+              press(e.pointerId, midi);
             }
           }}
-          onPointerUp={releaseAll}
-          onPointerCancel={releaseAll}
+          onPointerUp={e => releasePointer(e.pointerId)}
+          onPointerCancel={e => releasePointer(e.pointerId)}
         >
           <PianoKeyboardSVG startMidi={KEY_START} endMidi={KEY_END} activeMidiNotes={held} interactive={false} />
         </div>

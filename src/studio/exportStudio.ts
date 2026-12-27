@@ -26,8 +26,12 @@ let activeCapture: ActiveCapture | null = null;
 
 function createRecorder(): ActiveCapture {
   const stream = getMasterRecordStream();
-  const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
-  const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m =>
+    MediaRecorder.isTypeSupported(m)
+  );
+  const recorder = preferredMime
+    ? new MediaRecorder(stream, { mimeType: preferredMime })
+    : new MediaRecorder(stream);
   const chunks: Blob[] = [];
   recorder.ondataavailable = e => {
     if (e.data.size > 0) chunks.push(e.data);
@@ -43,9 +47,13 @@ async function finishCapture(capture: ActiveCapture): Promise<Blob | null> {
   await capture.stopped;
   const webm = new Blob(capture.chunks, { type: capture.recorder.mimeType || 'audio/webm' });
   if (webm.size === 0) return null;
-  const ctx = getAudioContext();
-  const buffer = await ctx.decodeAudioData(await webm.arrayBuffer());
-  return encodeAudioBuffersToWav([{ buffer, volume: 1, muted: false }]);
+  try {
+    const ctx = getAudioContext();
+    const buffer = await ctx.decodeAudioData(await webm.arrayBuffer());
+    return encodeAudioBuffersToWav([{ buffer, volume: 1, muted: false }]);
+  } catch {
+    return null;
+  }
 }
 
 export function isWavCaptureActive(): boolean {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { triggerDrumPad, DRUM_PADS, type DrumPadId } from '../../audio/drumMachine';
 import { playChordAudio, playSingleNote } from '../../audio/synth';
 import { Button, Panel, Select, Transport } from '../../components/ui';
@@ -14,9 +14,21 @@ export const ProgressionView: React.FC = () => {
     buildProgression(localStorage.getItem(LIVE_PROGRESSION_KEY) || 'C G Am F')
   );
   const [playing, setPlaying] = useState(false);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach(id => window.clearTimeout(id));
+      timersRef.current = [];
+    };
+  }, []);
 
   const persistLive = (nextText: string) => {
-    localStorage.setItem(LIVE_PROGRESSION_KEY, nextText);
+    try {
+      localStorage.setItem(LIVE_PROGRESSION_KEY, nextText);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const generate = () => {
@@ -25,27 +37,36 @@ export const ProgressionView: React.FC = () => {
   };
 
   const play = () => {
+    timersRef.current.forEach(id => window.clearTimeout(id));
+    timersRef.current = [];
     persistLive(text);
     const next = buildProgression(text, style);
     setBuilt(next);
+    if (next.chords.length === 0) {
+      setPlaying(false);
+      return;
+    }
     setPlaying(true);
-    const stepMs = (60_000 / bpm);
+    const stepMs = 60_000 / Math.max(30, bpm);
     next.chords.forEach((_, idx) => {
-      window.setTimeout(() => {
+      const tId = window.setTimeout(() => {
         playChordAudio(next.chordMidi[idx], instrument, stepMs / 1000);
         playSingleNote(next.bassMidi[idx], 'piano', stepMs / 1000, 0.16);
         for (let s = 0; s < 4; s++) {
-          window.setTimeout(() => {
+          const sId = window.setTimeout(() => {
             DRUM_PADS.forEach(pad => {
               const cell = next.drums[pad.id][idx * 4 + s] ?? 0;
               if (cell) triggerDrumPad(pad.id as DrumPadId, 'acoustic', 0.85, cell === 2);
             });
           }, s * (stepMs / 4));
+          timersRef.current.push(sId);
         }
         if (idx === next.chords.length - 1) {
-          window.setTimeout(() => setPlaying(false), stepMs);
+          const endId = window.setTimeout(() => setPlaying(false), stepMs);
+          timersRef.current.push(endId);
         }
       }, idx * stepMs);
+      timersRef.current.push(tId);
     });
   };
 

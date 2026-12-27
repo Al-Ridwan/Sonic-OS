@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Notice, Panel } from '../../components/ui';
 import { deleteSnapshot, loadSnapshots, recallSnapshot, saveSnapshot, type StudioSnapshot } from '../../studio/snapshots';
+import { emitSyncApplied } from '../../sync/refresh';
 
 export const SnapshotsView: React.FC = () => {
   const [name, setName] = useState('Evening studio');
@@ -51,8 +52,14 @@ export const SnapshotsView: React.FC = () => {
                 <div className="flex gap-2">
                   <Button
                     onClick={() => {
-                      recallSnapshot(snap.id);
-                      window.location.reload();
+                      const ok = recallSnapshot(snap.id);
+                      if (ok) {
+                        emitSyncApplied();
+                        refresh();
+                        setNotice(`Recalled "${snap.name}" in-memory without interrupting audio or MIDI.`);
+                      } else {
+                        setNotice('Could not recall snapshot.');
+                      }
                     }}
                   >
                     Recall

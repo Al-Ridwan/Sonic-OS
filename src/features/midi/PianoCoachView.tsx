@@ -14,7 +14,7 @@ import {
 import { playChordAudio, playSingleNote } from '../../audio/synth';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
 import { Button, Notice, Panel, Select, Transport } from '../../components/ui';
-import { useApp } from '../../context/AppContext';
+import { useMidi, useStudio } from '../../context/AppContext';
 import { useSyncRefresh } from '../../sync/refresh';
 import { identifyChords } from '../../theory/chords';
 import { downloadMidiFile, type MidiChordEvent } from '../../theory/midiExport';
@@ -66,8 +66,8 @@ const PIANO_QWERTY_OFFSETS: Record<string, number> = {
 };
 
 export const PianoCoachView: React.FC = () => {
+  const { bpm, sendToTransposer } = useStudio();
   const {
-    bpm,
     midiConnected,
     midiInputs,
     midiOutputs,
@@ -80,8 +80,7 @@ export const PianoCoachView: React.FC = () => {
     connectGlobalMidi,
     disconnectGlobalMidi,
     sendChordToMidiOut,
-    sendToTransposer,
-  } = useApp();
+  } = useMidi();
 
   const [mode, setMode] = useState<'coach' | 'freeplay'>('coach');
   const [selectedTier, setSelectedTier] = useState<CurriculumTier | 'all'>(1);
@@ -264,13 +263,15 @@ export const PianoCoachView: React.FC = () => {
         return;
       }
       const grouped: LessonStep[] = [];
+      let lastStartBeat = -999;
       for (const n of parsed.notes.slice(0, 120)) {
         const last = grouped[grouped.length - 1];
-        if (last && Math.abs(n.startBeat - (grouped.length - 1) * 0.5) < 0.01 && last.midiNotes.length < 4) {
+        if (last && Math.abs(n.startBeat - lastStartBeat) < 0.05 && last.midiNotes.length < 4) {
           last.midiNotes.push(n.midi);
           last.fingers.push('R1');
           last.label = last.midiNotes.map(midiNoteLabel).join(' + ');
         } else {
+          lastStartBeat = n.startBeat;
           grouped.push({
             midiNotes: [n.midi],
             fingers: ['R1'],
@@ -308,7 +309,11 @@ export const PianoCoachView: React.FC = () => {
 
   const handleExportRecordedMidi = () => {
     if (recorded.length === 0) return;
-    const events: MidiChordEvent[] = recorded.map(r => ({ midiNotes: [r.midi], beats: 0.5 }));
+    const events: MidiChordEvent[] = recorded.map((r, i) => {
+      const nextBeat = recorded[i + 1]?.beat;
+      const dur = nextBeat !== undefined ? Math.max(0.25, Math.min(4, nextBeat - r.beat)) : 1;
+      return { midiNotes: [r.midi], beats: Number(dur.toFixed(2)) };
+    });
     downloadMidiFile(events, bpm, `sonic-os-midi-recording-${bpm}bpm.mid`);
   };
 

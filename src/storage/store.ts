@@ -36,6 +36,9 @@ export interface AppPreferences {
   droneVol?: number;
   droneTimbre?: DroneTimbre;
   droneThird?: 'none' | 'major' | 'minor';
+  beatAccents?: string[];
+  speedTrainer?: { enabled: boolean; stepBpm: number; everyBars: number; maxBpm: number };
+  gapClick?: { enabled: boolean; playBars: number; muteBars: number };
 }
 
 export interface AppStore {
@@ -317,7 +320,8 @@ export function exportBackupJson(store: AppStore): string {
 }
 
 export function importBackupJson(
-  raw: string
+  raw: string,
+  emitSync = false
 ): { ok: true; data: AppStore } | { ok: false; error: string } {
   try {
     const obj = JSON.parse(raw) as Partial<AppStore> & { extras?: Record<string, string> };
@@ -337,6 +341,9 @@ export function importBackupJson(
             // ignore quota errors
           }
         }
+      }
+      if (emitSync && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('sonic-os-sync-applied'));
       }
     }
     const merged: AppStore = {

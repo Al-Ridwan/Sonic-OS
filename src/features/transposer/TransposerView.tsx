@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Square, Repeat, Save, Trash2, FolderOpen, RotateCcw, Download } from 'lucide-react';
 import { GROOVE_PATTERNS, scheduleGrooveStep, type GrooveId } from '../../audio/drums';
 import { playChordAudio } from '../../audio/synth';
-import { useApp } from '../../context/AppContext';
+import { useStudio } from '../../context/AppContext';
 import type { SavedProgression } from '../../storage/store';
 import { getChordData } from '../../theory/chords';
 import { downloadMidiFile } from '../../theory/midiExport';
@@ -26,7 +26,7 @@ export const TransposerView: React.FC = () => {
     saveProgression,
     deleteProgression,
     restoreBuiltInProgressions,
-  } = useApp();
+  } = useStudio();
 
   const [semitones, setSemitones] = useState(0);
   const [spelling, setSpelling] = useState<SpellingMode>('auto');
@@ -42,6 +42,7 @@ export const TransposerView: React.FC = () => {
   const jamTimerRef = useRef<number | null>(null);
   const grooveRef = useRef(groove);
   grooveRef.current = groove;
+  const jamStateRef = useRef({ bpm, instrument, beatsPerChord, loopJam, chords: [] as typeof result.chords, preferFlats: false });
 
   const result = useMemo(
     () => transposeText(transposerDraft, semitones, spelling),
@@ -49,6 +50,7 @@ export const TransposerView: React.FC = () => {
   );
 
   const detectedKey = useMemo(() => detectKeyFromChords(result.chords), [result.chords]);
+  jamStateRef.current = { bpm, instrument, beatsPerChord, loopJam, chords: result.chords, preferFlats: result.preferFlats };
 
   const capoOptions = useMemo(
     () => calculateCapoOptions(result.chords).slice(0, 4),
@@ -75,28 +77,34 @@ export const TransposerView: React.FC = () => {
 
     let chordIdx = 0;
     let step16 = 0;
-    const stepsPerChord = beatsPerChord * 4;
-    const stepMs = 60000 / bpm / 4;
+    let nextStepTime = performance.now();
 
     const tick = () => {
-      const c = result.chords[chordIdx];
+      const s = jamStateRef.current;
+      const now = performance.now();
+      if (now < nextStepTime) return;
+      const stepsPerChord = s.beatsPerChord * 4;
+      const stepMs = 60000 / Math.max(30, s.bpm) / 4;
+      nextStepTime = Math.max(nextStepTime + stepMs, now + stepMs * 0.25);
+
+      const c = s.chords[chordIdx];
       if (!c) {
         stopJam();
         return;
       }
       if (step16 === 0) {
         setPlayingIndex(chordIdx);
-        const data = getChordData(c.rootPc, c.qualityId, result.preferFlats);
-        playChordAudio(data.midiNotes, instrument, Math.max(2.0, (60 / bpm) * beatsPerChord * 1.1));
+        const data = getChordData(c.rootPc, c.qualityId, s.preferFlats);
+        playChordAudio(data.midiNotes, s.instrument, Math.max(2.0, (60 / Math.max(30, s.bpm)) * s.beatsPerChord * 1.1));
       }
-      scheduleGrooveStep(grooveRef.current, step16, c.rootPc, bpm, true);
+      scheduleGrooveStep(grooveRef.current, step16, c.rootPc, s.bpm, true);
 
       step16++;
       if (step16 >= stepsPerChord) {
         step16 = 0;
         chordIdx++;
-        if (chordIdx >= result.chords.length) {
-          if (loopJam) {
+        if (chordIdx >= s.chords.length) {
+          if (s.loopJam) {
             chordIdx = 0;
           } else {
             stopJam();
@@ -107,7 +115,7 @@ export const TransposerView: React.FC = () => {
     };
 
     tick();
-    jamTimerRef.current = window.setInterval(tick, stepMs);
+    jamTimerRef.current = window.setInterval(tick, 20);
   };
 
   const handleSave = () => {

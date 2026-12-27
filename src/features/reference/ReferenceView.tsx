@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, ArrowRight, Play, BookOpen, Search, GraduationCap } from 'lucide-react';
 import { KNOWLEDGE_BASE_CHAPTERS } from '../../academy/knowledgeBase';
 import { playChordAudio, playIntervalAudio } from '../../audio/synth';
@@ -18,6 +18,14 @@ export const ReferenceView: React.FC = () => {
   const [kbQuery, setKbQuery] = useState('');
   const [kbCategory, setKbCategory] = useState<string>('All');
   const [openChapterId, setOpenChapterId] = useState<string>(KNOWLEDGE_BASE_CHAPTERS[0].id);
+  const auditionTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      auditionTimersRef.current.forEach(id => window.clearTimeout(id));
+      auditionTimersRef.current = [];
+    };
+  }, []);
 
   const kbCategories = useMemo(
     () => ['All', ...Array.from(new Set(KNOWLEDGE_BASE_CHAPTERS.map(c => c.category)))],
@@ -43,13 +51,16 @@ export const ReferenceView: React.FC = () => {
   }, [kbCategory, kbQuery]);
 
   const auditionProgression = (chords: string[]) => {
+    auditionTimersRef.current.forEach(id => window.clearTimeout(id));
+    auditionTimersRef.current = [];
     chords.forEach((sym, i) => {
       const parsed = parseChordSymbol(sym);
       if (!parsed) return;
       const data = getChordData(parsed.rootPc, parsed.qualityId, false);
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
         playChordAudio(data.midiNotes, instrument, 1.5);
       }, i * 850);
+      auditionTimersRef.current.push(id);
     });
   };
 

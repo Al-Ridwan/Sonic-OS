@@ -80,8 +80,14 @@ export const ChordBookView: React.FC = () => {
   };
 
   const handleAddChordToCol = () => {
-    const parsed = parseChordSymbol(addChordInput.trim());
-    if (!parsed || !activeCol) return;
+    const raw = addChordInput.trim();
+    if (!raw || !activeCol) return;
+    const parsed = parseChordSymbol(raw);
+    if (!parsed) {
+      setSavedNotice(`Could not recognize chord "${raw}" — try e.g. C, Am7, Cadd9, or F#m7b5.`);
+      return;
+    }
+    setSavedNotice(null);
     setCollections(prev =>
       prev.map(c =>
         c.id === activeCol.id
@@ -245,8 +251,8 @@ export const ChordBookView: React.FC = () => {
                 const data = getChordData(item.rootPc, item.qualityId, preferFlats);
                 const gVoicings = getGuitarVoicings(item.rootPc, item.qualityId);
                 const pInvs = getPianoInversions(item.rootPc, item.qualityId);
-                const gV = gVoicings[item.voicingIdx % gVoicings.length];
-                const pV = pInvs[item.voicingIdx % pInvs.length];
+                const gV = gVoicings.length > 0 ? gVoicings[item.voicingIdx % gVoicings.length] : null;
+                const pV = pInvs.length > 0 ? pInvs[item.voicingIdx % pInvs.length] : null;
 
                 return (
                   <div key={item.id} className="glass rounded-2xl p-4 flex flex-col justify-between gap-3">
@@ -264,7 +270,9 @@ export const ChordBookView: React.FC = () => {
                         <button
                           onClick={() =>
                             playChordAudio(
-                              instrument === 'guitar' ? gV.midiNotes : pV.midiNotes,
+                              instrument === 'guitar'
+                                ? (gV?.midiNotes ?? data.midiNotes)
+                                : (pV?.midiNotes ?? data.midiNotes),
                               instrument
                             )
                           }
@@ -293,10 +301,14 @@ export const ChordBookView: React.FC = () => {
 
                     <div className="flex justify-center">
                       {instrument === 'guitar' ? (
-                        <GuitarChordSVG voicing={gV} rootPc={item.rootPc} preferFlats={preferFlats} />
+                        gV ? (
+                          <GuitarChordSVG voicing={gV} rootPc={item.rootPc} preferFlats={preferFlats} />
+                        ) : (
+                          <span className="text-xs text-slate-400">No guitar diagram</span>
+                        )
                       ) : (
                         <PianoKeyboardSVG
-                          activeMidiNotes={pV.midiNotes}
+                          activeMidiNotes={pV?.midiNotes ?? data.midiNotes}
                           rootPc={item.rootPc}
                           octaves={2}
                           startOctave={3}

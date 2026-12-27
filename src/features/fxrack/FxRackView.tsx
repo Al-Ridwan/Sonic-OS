@@ -21,14 +21,19 @@ function createSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
 function createProceduralIR(ctx: AudioContext, preset: ReverbPreset): AudioBuffer {
   const duration = preset === 'hall' ? 2.6 : preset === 'spring' ? 1.4 : 0.75;
   const decay = preset === 'hall' ? 2.8 : preset === 'spring' ? 4.2 : 3.4;
+  const cutoffHz = preset === 'spring' ? 2400 : 3500;
+  const lpAlpha = 1 - Math.exp((-2 * Math.PI * cutoffHz) / ctx.sampleRate);
   const len = Math.floor(ctx.sampleRate * duration);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = buf.getChannelData(ch);
+    let lp = 0;
     for (let i = 0; i < len; i++) {
       const env = Math.pow(1 - i / len, decay);
       const springMod = preset === 'spring' ? 0.7 + 0.3 * Math.sin(i * 0.045) : 1;
-      data[i] = (Math.random() * 2 - 1) * env * springMod;
+      const sample = (Math.random() * 2 - 1) * env * springMod;
+      lp += lpAlpha * (sample - lp);
+      data[i] = lp;
     }
   }
   return buf;
@@ -55,6 +60,8 @@ export const FxRackView: React.FC = () => {
   const [posZ, setPosZ] = useState(-0.4);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const startingRef = useRef(false);
+  const customIrBufferRef = useRef<AudioBuffer | null>(null);
   const nodesRef = useRef<{
     src: MediaStreamAudioSourceNode;
     comp: DynamicsCompressorNode;
@@ -62,6 +69,7 @@ export const FxRackView: React.FC = () => {
     chorusDelay: DelayNode;
     chorusLfo: OscillatorNode;
     chorusDepth: GainNode;
+    chorusWet: GainNode;
     delayNode: DelayNode;
     delayFb: GainNode;
     delayWet: GainNode;
@@ -83,6 +91,7 @@ export const FxRackView: React.FC = () => {
       try { n.comp.disconnect(); } catch { /* ignore */ }
       try { n.shaper.disconnect(); } catch { /* ignore */ }
       try { n.chorusDepth.disconnect(); } catch { /* ignore */ }
+      try { n.chorusWet.disconnect(); } catch { /* ignore */ }
       try { n.delayNode.disconnect(); } catch { /* ignore */ }
       try { n.delayFb.disconnect(); } catch { /* ignore */ }
       try { n.delayWet.disconnect(); } catch { /* ignore */ }
@@ -96,14 +105,18 @@ export const FxRackView: React.FC = () => {
   };
 
   const startRack = async () => {
+    if (startingRef.current || live) return;
+    startingRef.current = true;
     setErr(null);
     try {
+      // Unlock AudioContext synchronously inside user gesture before awaiting getUserMedia (fixes iOS Safari)
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       streamRef.current = stream;
-      const ctx = getAudioContext();
-      await ctx.resume();
+      await ctx.resume().catch(() => {});
 
       const src = ctx.createMediaStreamSource(stream);
       const comp = ctx.createDynamicsCompressor();
@@ -121,6 +134,8 @@ export const FxRackView: React.FC = () => {
       chorusLfo.frequency.value = 1.2;
       const chorusDepth = ctx.createGain();
       chorusDepth.gain.value = chorusOn ? 0.004 : 0;
+      const chorusWet = ctx.createGain();
+      chorusWet.gain.value = chorusOn ? 0.65 : 0;
       chorusLfo.connect(chorusDepth).connect(chorusDelay.delayTime);
       chorusLfo.start();
 
@@ -134,7 +149,7 @@ export const FxRackView: React.FC = () => {
 
       // Real ConvolverNode Convolution Reverb / IR Loader
       const convolver = ctx.createConvolver();
-      convolver.buffer = createProceduralIR(ctx, reverbPreset);
+      convolver.buffer = customIrBufferRef.current ?? createProceduralIR(ctx, reverbPreset);
       const reverbWet = ctx.createGain();
       reverbWet.gain.value = reverbOn ? reverbMix : 0;
 
@@ -150,7 +165,7 @@ export const FxRackView: React.FC = () => {
 
       // Signal Chain
       src.connect(comp).connect(shaper);
-      shaper.connect(chorusDelay).connect(panner);
+      shaper.connect(chorusDelay).connect(chorusWet).connect(panner);
       shaper.connect(panner);
 
       shaper.connect(delayNode);
@@ -167,6 +182,7 @@ export const FxRackView: React.FC = () => {
         chorusDelay,
         chorusLfo,
         chorusDepth,
+        chorusWet,
         delayNode,
         delayFb,
         delayWet,
@@ -179,6 +195,8 @@ export const FxRackView: React.FC = () => {
     } catch {
       setErr('Microphone / audio interface permission denied.');
       stopRack();
+    } finally {
+      startingRef.current = false;
     }
   };
 
@@ -188,6 +206,7 @@ export const FxRackView: React.FC = () => {
     const ctx = getAudioContext();
     n.shaper.curve = createSoftClipCurve(driveOn ? driveAmt : 0);
     n.chorusDepth.gain.setTargetAtTime(chorusOn ? 0.004 : 0, ctx.currentTime, 0.03);
+    n.chorusWet.gain.setTargetAtTime(chorusOn ? 0.65 : 0, ctx.currentTime, 0.03);
     n.delayNode.delayTime.setTargetAtTime(
       Math.min(1.5, (60 / Math.max(40, bpm)) * 0.5),
       ctx.currentTime,
@@ -212,6 +231,7 @@ export const FxRackView: React.FC = () => {
     try {
       const buf = await file.arrayBuffer();
       const decoded = await getAudioContext().decodeAudioData(buf);
+      customIrBufferRef.current = decoded;
       if (nodesRef.current) {
         nodesRef.current.convolver.buffer = decoded;
       }
@@ -354,6 +374,7 @@ export const FxRackView: React.FC = () => {
               <button
                 key={p}
                 onClick={() => {
+                  customIrBufferRef.current = null;
                   setCustomIrName(null);
                   setReverbPreset(p);
                 }}

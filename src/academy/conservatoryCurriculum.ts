@@ -1,4 +1,4 @@
-import type { CurriculumLesson } from './masteryEngine';
+import type { CurriculumLesson, LessonDrillConfig } from './masteryEngine';
 
 export type PathId = CurriculumLesson['pathId'];
 export type TargetTab = CurriculumLesson['targetTab'];
@@ -34,6 +34,60 @@ function xpForTier(tier: 1 | 2 | 3 | 4 | 5 | 6): number {
   return 50 + tier * 20;
 }
 
+const LESSON_DRILL_OVERRIDES: Record<string, LessonDrillConfig> = {
+  // Guitar
+  'gtr-1': { bpm: 72, chords: ['G', 'D', 'Em', 'C', 'G', 'D', 'Em', 'C'], requiredAccuracyPct: 85 },
+  'gtr-3': { bpm: 90, rhythmPatternId: 'rhy-eighths', requiredAccuracyPct: 85 },
+  'gtr-4': { bpm: 96, rhythmPatternId: 'rhy-eighths', requiredAccuracyPct: 85 },
+  'gtr-5': { bpm: 80, chords: ['F', 'Gm', 'Am', 'Bb', 'F', 'C', 'Gm', 'Bb'], requiredAccuracyPct: 85 },
+  'gtr-6': { bpm: 94, rhythmPatternId: 'rhy-syncopated', requiredAccuracyPct: 90 },
+  'gtr-12': { bpm: 76, rhythmPatternId: 'rhy-triplet-shuffle', requiredAccuracyPct: 85 },
+  'gtr-13': { bpm: 84, chords: ['G', 'Am', 'Bm', 'C', 'D', 'Em', 'G', 'D'], requiredAccuracyPct: 88 },
+  'gtr-22': { bpm: 132, rhythmPatternId: 'rhy-78-balkan', requiredAccuracyPct: 85 },
+  // Piano
+  'pno-1': { clef: 'treble', chromatic: false, requiredStreak: 10 },
+  'pno-2': { clef: 'bass', chromatic: false, requiredStreak: 10 },
+  'pno-4': { bpm: 90, chords: ['C', 'G', 'Am', 'F', 'C', 'G', 'F', 'C'], requiredAccuracyPct: 90 },
+  'pno-5': { bpm: 86, chords: ['C', 'F', 'G', 'C', 'Am', 'F', 'G', 'C'], requiredAccuracyPct: 88 },
+  'pno-8': { clef: 'grand', chromatic: true, requiredStreak: 15 },
+  'pno-9': { bpm: 90, rhythmPatternId: 'rhy-syncopated', requiredAccuracyPct: 90 },
+  'pno-11': { bpm: 92, chords: ['Dm7', 'G7', 'Cmaj7', 'A7', 'Dm7', 'G7', 'Cmaj7', 'Cmaj7'], requiredAccuracyPct: 88 },
+  'pno-12': { bpm: 76, rhythmPatternId: 'rhy-3over4-poly', requiredAccuracyPct: 85 },
+  'pno-17': { bpm: 116, rhythmPatternId: 'rhy-charleston', requiredAccuracyPct: 85 },
+  'pno-19': { bpm: 104, rhythmPatternId: 'rhy-bossa', requiredAccuracyPct: 88 },
+  // Vocal, Ear & Theory
+  'voc-18': { bpm: 90, rhythmPatternId: 'rhy-syncopated', requiredAccuracyPct: 85 },
+  'ear-12': { bpm: 88, rhythmPatternId: 'rhy-16th-funk', requiredAccuracyPct: 85 },
+  'ear-20': { bpm: 132, rhythmPatternId: 'rhy-78-balkan', requiredAccuracyPct: 85 },
+  'thy-4': { bpm: 112, rhythmPatternId: 'rhy-68-compound', requiredAccuracyPct: 85 },
+  'thy-21': { bpm: 118, rhythmPatternId: 'rhy-54-takefive', requiredAccuracyPct: 85 },
+};
+
+const TIER_RHYTHM_DEFAULTS: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
+  1: 'rhy-quarters',
+  2: 'rhy-eighths',
+  3: 'rhy-offbeat-skank',
+  4: 'rhy-16th-funk',
+  5: 'rhy-bossa',
+  6: 'rhy-54-takefive',
+};
+
+function buildDrillConfig(pathId: PathId, s: CompactLessonSeed): LessonDrillConfig {
+  const base: LessonDrillConfig = {
+    bpm: 72 + s.tier * 8,
+    requiredAccuracyPct: Math.min(92, 74 + s.tier * 3),
+    requiredStreak: 5 + s.tier * 2,
+    ...(s.targetTab === 'rhythm' ? { rhythmPatternId: TIER_RHYTHM_DEFAULTS[s.tier] } : {}),
+    ...(s.targetTab === 'sight'
+      ? {
+          clef: pathId === 'piano' && s.tier >= 2 ? 'grand' : 'treble',
+          chromatic: s.tier >= 3,
+        }
+      : {}),
+  };
+  return { ...base, ...(LESSON_DRILL_OVERRIDES[s.id] ?? {}) };
+}
+
 function expandPath(pathId: PathId, seeds: CompactLessonSeed[]): CurriculumLesson[] {
   return seeds.map(s => ({
     id: s.id,
@@ -47,6 +101,7 @@ function expandPath(pathId: PathId, seeds: CompactLessonSeed[]): CurriculumLesso
     durationMin: s.durationMin,
     keyPoints: s.keyPoints,
     practiceSteps: [...s.practiceSteps, `Mastery Benchmark: ${s.benchmark}`],
+    drillConfig: buildDrillConfig(pathId, s),
   }));
 }
 

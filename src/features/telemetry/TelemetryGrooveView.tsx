@@ -27,9 +27,13 @@ export const TelemetryGrooveView: React.FC = () => {
   const [jamActive, setJamActive] = useState(false);
   const [micEnergy, setMicEnergy] = useState(0);
   const jamStreamRef = useRef<MediaStream | null>(null);
+  const jamSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const jamRafRef = useRef<number>(0);
   const jamTimerRef = useRef<number | null>(null);
+  const jamStartingRef = useRef(false);
   const micEnergyRef = useRef<number>(0);
+  const bpmRef = useRef<number>(bpm);
+  bpmRef.current = bpm;
 
   // Sports-Science Timing Drift Telemetry
   const [samples, setSamples] = useState<TimingSample[]>(() => {
@@ -129,6 +133,12 @@ export const TelemetryGrooveView: React.FC = () => {
       window.clearInterval(jamTimerRef.current);
       jamTimerRef.current = null;
     }
+    try {
+      jamSrcRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    jamSrcRef.current = null;
     jamStreamRef.current?.getTracks().forEach(t => t.stop());
     jamStreamRef.current = null;
     setJamActive(false);
@@ -141,12 +151,18 @@ export const TelemetryGrooveView: React.FC = () => {
       stopJam();
       return;
     }
+    if (jamStartingRef.current) return;
+    jamStartingRef.current = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      jamStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      jamStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
+      jamSrcRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
       src.connect(analyser);
@@ -154,14 +170,19 @@ export const TelemetryGrooveView: React.FC = () => {
 
       const roots = [0, 7, 9, 5]; // C -> G -> Am -> F
       let step16 = 0;
-      const stepMs = Math.max(60, Math.round((60 / Math.max(40, bpm)) * 250));
+      let nextStepTime = performance.now();
       jamTimerRef.current = window.setInterval(() => {
+        const now = performance.now();
+        if (now < nextStepTime) return;
+        const curBpm = Math.max(40, bpmRef.current);
+        const stepMs = Math.max(60, (60 / curBpm) * 250);
+        nextStepTime = Math.max(nextStepTime + stepMs, now + stepMs * 0.25);
         const energy = micEnergyRef.current;
         const groove = energy > 0.55 ? 'rock' : energy > 0.25 ? 'funk' : 'lofi';
         const barIdx = Math.floor(step16 / 16) % roots.length;
-        scheduleGrooveStep(groove, step16, roots[barIdx], bpm, true);
+        scheduleGrooveStep(groove, step16, roots[barIdx], curBpm, true);
         step16++;
-      }, stepMs);
+      }, 20);
       setJamActive(true);
 
       const tick = () => {
@@ -178,6 +199,8 @@ export const TelemetryGrooveView: React.FC = () => {
       jamRafRef.current = requestAnimationFrame(tick);
     } catch {
       stopJam();
+    } finally {
+      jamStartingRef.current = false;
     }
   };
 

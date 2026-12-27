@@ -21,6 +21,7 @@ import {
   transcribePolyphonicAudioBuffer,
 } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
+import { getChannelInput } from '../../audio/studioBus';
 import {
   runDeconstructInWorker,
   runDissectSoloInWorker,
@@ -182,7 +183,7 @@ export const SongDeconstructorView: React.FC = () => {
       const f2 = ctx.createBiquadFilter();
       mediaSrc.connect(f1);
       f1.connect(f2);
-      f2.connect(ctx.destination);
+      f2.connect(getChannelInput('other', ctx));
       mediaSrcRef.current = mediaSrc;
       filterStage1Ref.current = f1;
       filterStage2Ref.current = f2;

@@ -15,6 +15,7 @@ export interface SeparatedStemsResult {
   instruments: Float32Array;
   sampleRate: number;
   engine: 'onnx-stems' | 'spectral-mask-worker';
+  truncated?: boolean;
 }
 
 let sharedWorker: Worker | null = null;
@@ -28,6 +29,9 @@ const pending = new Map<
 >();
 
 function getWorker(): Worker {
+  if (typeof Worker === 'undefined') {
+    throw new Error('Web Workers are not available in this environment.');
+  }
   if (!sharedWorker) {
     sharedWorker = new Worker(new URL('./onnxInference.worker.ts', import.meta.url), {
       type: 'module',
@@ -144,5 +148,5 @@ export async function separateAudioBufferStems(
     );
   });
 
-  return { ...raw, sampleRate: buffer.sampleRate };
+  return { ...raw, sampleRate: buffer.sampleRate, truncated: buffer.duration > maxSec };
 }

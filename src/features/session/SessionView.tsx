@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { playChordAudio, playSingleNote } from '../../audio/synth';
 import { triggerDrumPad, type DrumPadId } from '../../audio/drumMachine';
 import { Button, Notice, Panel, Transport } from '../../components/ui';
@@ -27,6 +27,14 @@ export const SessionView: React.FC = () => {
   const [recording, setRecording] = useState(false);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const replayTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      replayTimersRef.current.forEach(id => window.clearTimeout(id));
+      replayTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => subscribeSession((take, isRec) => {
     setRecording(isRec);
@@ -51,13 +59,16 @@ export const SessionView: React.FC = () => {
   };
 
   const replay = () => {
+    replayTimersRef.current.forEach(id => window.clearTimeout(id));
+    replayTimersRef.current = [];
     const take = getSessionEvents();
     take.forEach(ev => {
-      window.setTimeout(() => {
+      const id = window.setTimeout(() => {
         if (ev.kind === 'drum' && ev.pad) triggerDrumPad(ev.pad as DrumPadId);
         else if (ev.midi && ev.midi.length > 1) playChordAudio(ev.midi, instrument);
         else if (ev.midi?.[0] !== undefined) playSingleNote(ev.midi[0], instrument);
       }, ev.t);
+      replayTimersRef.current.push(id);
     });
   };
 

@@ -152,6 +152,18 @@ export const GuitarSoloLab: React.FC<{
   activeChordPcsRef.current = activeChordPcs;
   const scalePcsRef = useRef(scalePcs);
   scalePcsRef.current = scalePcs;
+  const a4Ref = useRef(a4Hz);
+  a4Ref.current = a4Hz;
+  const bendBaseMidiRef = useRef(bendBaseMidi);
+  bendBaseMidiRef.current = bendBaseMidi;
+  const bendTargetStepRef = useRef(bendTargetStep);
+  bendTargetStepRef.current = bendTargetStep;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const onUpdateProfileRef = useRef(onUpdateProfile);
+  onUpdateProfileRef.current = onUpdateProfile;
+  const jamStateRef = useRef({ track, jamBpm, callResponseOn });
+  jamStateRef.current = { track, jamBpm, callResponseOn };
 
   const stopJam = useCallback(() => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current);
@@ -164,33 +176,38 @@ export const GuitarSoloLab: React.FC<{
     setPlaying(true);
     let step = 0;
     let bar = 0;
-    const stepMs = (60_000 / Math.max(50, jamBpm)) / 4;
+    let nextStepTs = performance.now();
 
-    const tick = () => {
-      const chord = track.chords[bar % track.chords.length];
-      if (step === 0) {
-        setBarIdx(bar % track.chords.length);
-        const data = getChordData(chord.rootPc, chord.qualityId, false);
-        playChordAudio(data.midiNotes, 'guitar', (60 / jamBpm) * 3.9);
-        const isCallBar = callResponseOn && bar % 4 < 2;
-        setPhaseLabel(isCallBar ? 'CALL (Listen)' : 'RESPONSE (Your Solo!)');
-      }
-      // Play Call lick notes on even 8th notes during CALL bars
-      if (callResponseOn && bar % 4 < 2 && step % 2 === 0) {
-        const noteIdx = ((bar % 2) * 8 + step / 2) % track.callLickMidis.length;
-        const m = track.callLickMidis[noteIdx];
-        if (m) playSingleNote(m, 'guitar', 0.45, 0.2);
-      }
-      scheduleGrooveStep(track.groove, step, chord.rootPc, jamBpm, true);
-      step++;
-      if (step >= 16) {
-        step = 0;
-        bar++;
+    const scheduler = () => {
+      const { track: curTrack, jamBpm: curBpm, callResponseOn: crOn } = jamStateRef.current;
+      const now = performance.now();
+      if (nextStepTs < now - 150) nextStepTs = now;
+      while (nextStepTs < now + 60) {
+        const chord = curTrack.chords[bar % curTrack.chords.length];
+        if (step === 0) {
+          setBarIdx(bar % curTrack.chords.length);
+          const data = getChordData(chord.rootPc, chord.qualityId, false);
+          playChordAudio(data.midiNotes, 'guitar', (60 / Math.max(50, curBpm)) * 3.9);
+          const isCallBar = crOn && bar % 4 < 2;
+          setPhaseLabel(isCallBar ? 'CALL (Listen)' : 'RESPONSE (Your Solo!)');
+        }
+        if (crOn && bar % 4 < 2 && step % 2 === 0) {
+          const noteIdx = ((bar % 2) * 8 + step / 2) % curTrack.callLickMidis.length;
+          const m = curTrack.callLickMidis[noteIdx];
+          if (m) playSingleNote(m, 'guitar', 0.45, 0.2);
+        }
+        scheduleGrooveStep(curTrack.groove, step, chord.rootPc, curBpm, true);
+        nextStepTs += (60_000 / Math.max(50, curBpm)) / 4;
+        step++;
+        if (step >= 16) {
+          step = 0;
+          bar++;
+        }
       }
     };
 
-    tick();
-    timerRef.current = window.setInterval(tick, stepMs);
+    scheduler();
+    timerRef.current = window.setInterval(scheduler, 25);
   };
 
   const stopSoloMic = useCallback(() => {
@@ -208,10 +225,13 @@ export const GuitarSoloLab: React.FC<{
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      micStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       micSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -226,7 +246,7 @@ export const GuitarSoloLab: React.FC<{
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (res.freq && res.rms > 0.022 && performance.now() - lastHit > 340) {
-          const info = freqToNoteInfo(res.freq, a4Hz, false);
+          const info = freqToNoteInfo(res.freq, a4Ref.current, false);
           if (Math.abs(info.cents) < 35) {
             lastHit = performance.now();
             const pc = mod12(info.midi);
@@ -262,10 +282,13 @@ export const GuitarSoloLab: React.FC<{
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      bendStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      bendStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       bendSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -274,22 +297,27 @@ export const GuitarSoloLab: React.FC<{
       const buf = new Float32Array(analyser.fftSize);
       setBendMicOn(true);
 
-      const targetCents = bendTargetStep * 100;
-      let lockedOnce = false;
+      let lastLockKey = '';
 
       const tick = () => {
         if (!bendStreamRef.current) return;
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (res.freq && res.rms > 0.02) {
-          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Hz);
-          const centsFromBase = Math.round((midiFloat - bendBaseMidi) * 100);
+          const step = bendTargetStepRef.current;
+          const base = bendBaseMidiRef.current;
+          const targetCents = step * 100;
+          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Ref.current);
+          const centsFromBase = Math.round((midiFloat - base) * 100);
           setBendCentsDelta(centsFromBase);
           const isLock = Math.abs(centsFromBase - targetCents) <= 18;
           setBendLocked(isLock);
-          if (isLock && !lockedOnce) {
-            lockedOnce = true;
-            onUpdateProfile(recordSkillAttempt(profile, 'solo', `bend-${bendTargetStep}`, true, 900, 15));
+          const lockKey = `${base}-${step}`;
+          if (isLock && lastLockKey !== lockKey) {
+            lastLockKey = lockKey;
+            onUpdateProfileRef.current(
+              recordSkillAttempt(profileRef.current, 'solo', `bend-${step}`, true, 900, 15)
+            );
           }
         }
         bendRafRef.current = requestAnimationFrame(tick);

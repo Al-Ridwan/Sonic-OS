@@ -32,17 +32,23 @@ export const DEFAULT_SUBTRACTIVE: SubtractiveParams = {
 
 const PARAMS_KEY = 'sonic-os-subtractive-v1';
 const voices = new Map<number, { stop: () => void }>();
+let cachedParams: SubtractiveParams | null = null;
 
 export function loadSubtractiveParams(): SubtractiveParams {
+  if (cachedParams) return cachedParams;
   try {
     const raw = localStorage.getItem(PARAMS_KEY);
-    return raw ? { ...DEFAULT_SUBTRACTIVE, ...(JSON.parse(raw) as Partial<SubtractiveParams>) } : { ...DEFAULT_SUBTRACTIVE };
+    cachedParams = raw
+      ? { ...DEFAULT_SUBTRACTIVE, ...(JSON.parse(raw) as Partial<SubtractiveParams>) }
+      : { ...DEFAULT_SUBTRACTIVE };
   } catch {
-    return { ...DEFAULT_SUBTRACTIVE };
+    cachedParams = { ...DEFAULT_SUBTRACTIVE };
   }
+  return cachedParams;
 }
 
 export function saveSubtractiveParams(params: SubtractiveParams): void {
+  cachedParams = params;
   try {
     localStorage.setItem(PARAMS_KEY, JSON.stringify(params));
   } catch {
@@ -68,14 +74,17 @@ export function playSubtractiveNote(
   midi: number,
   durationSec = 1.2,
   velocity = 100,
-  params = loadSubtractiveParams()
+  params = loadSubtractiveParams(),
+  delaySec = 0,
+  a4Hz = 440
 ): void {
   recordSessionEvent({ track: 'synth', kind: 'note', midi: [midi], durationMs: durationSec * 1000 });
   const ctx = getAudioContext();
   const dest = getChannelInput('synth', ctx);
-  const t0 = ctx.currentTime;
-  const freq = midiToFreq(midi);
-  const peak = Math.max(0.04, (velocity / 127) * 0.2);
+  const t0 = ctx.currentTime + Math.max(0, delaySec);
+  const freq = midiToFreq(midi, a4Hz);
+  const clampedVel = Math.max(1, Math.min(127, velocity));
+  const peak = Math.max(0.04, (clampedVel / 127) * 0.2);
 
   const oscA = ctx.createOscillator();
   const oscB = ctx.createOscillator();
@@ -99,14 +108,20 @@ export function playSubtractiveNote(
   oscB.stop(stopAt + 0.02);
 }
 
-export function subtractiveNoteOn(midi: number, velocity = 100, params = loadSubtractiveParams()): void {
+export function subtractiveNoteOn(
+  midi: number,
+  velocity = 100,
+  params = loadSubtractiveParams(),
+  a4Hz = 440
+): void {
   recordSessionEvent({ track: 'synth', kind: 'note', midi: [midi], durationMs: 400 });
   subtractiveNoteOff(midi);
   const ctx = getAudioContext();
   const dest = getChannelInput('synth', ctx);
   const t0 = ctx.currentTime;
-  const freq = midiToFreq(midi);
-  const peak = Math.max(0.04, (velocity / 127) * 0.2);
+  const freq = midiToFreq(midi, a4Hz);
+  const clampedVel = Math.max(1, Math.min(127, velocity));
+  const peak = Math.max(0.04, (clampedVel / 127) * 0.2);
   const oscA = ctx.createOscillator();
   const oscB = ctx.createOscillator();
   const filter = ctx.createBiquadFilter();
@@ -132,6 +147,7 @@ export function subtractiveNoteOn(midi: number, velocity = 100, params = loadSub
       const now = ctx.currentTime;
       try {
         gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
         gain.gain.setTargetAtTime(0.0001, now, Math.max(0.02, params.release) / 3);
         oscA.stop(now + params.release + 0.05);
         oscB.stop(now + params.release + 0.05);

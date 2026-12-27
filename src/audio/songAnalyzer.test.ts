@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { midiToFreq } from '../theory/notes';
 import { analyzePcmChords } from './songAnalyzer';
-import { buildMusicologyReport, deconstructPcm, dissectSoloPcm } from './songDeconstructor';
+import { buildMusicologyReport, chordToRoman, deconstructPcm, dissectSoloPcm } from './songDeconstructor';
 
 function synthesizeChordSection(
   midiNotes: number[],
@@ -451,5 +451,43 @@ describe('Offline MP3/WAV Audio-to-Chord Song Analyzer', () => {
     expect(solo.bendsDetected).toBeGreaterThanOrEqual(1);
     expect(solo.detectedScale).toContain('B ');
     expect(solo.scaleConfidencePct).toBeGreaterThanOrEqual(80);
+  });
+
+  it('recognizes power-chord riffs (E5 -> G5 -> A5 -> D5) with amp drive and maps non-borrowed Roman numerals', () => {
+    const sr = 22050;
+    const makePowerChord = (rootMidi: number, durSec: number) => {
+      const len = Math.floor(sr * durSec);
+      const out = new Float32Array(len);
+      const fRoot = midiToFreq(rootMidi);
+      const fFifth = midiToFreq(rootMidi + 7);
+      const fOct = midiToFreq(rootMidi + 12);
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const raw =
+          0.42 * Math.sin(2 * Math.PI * fRoot * t) +
+          0.36 * Math.sin(2 * Math.PI * fFifth * t) +
+          0.22 * Math.sin(2 * Math.PI * fOct * t);
+        out[i] = Math.tanh(raw * 2.1);
+      }
+      return out;
+    };
+
+    const parts = [
+      makePowerChord(40, 2.0), // E5
+      makePowerChord(43, 2.0), // G5
+      makePowerChord(45, 2.0), // A5
+      makePowerChord(50, 2.0), // D5
+    ];
+    const full = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) {
+      full.set(p, off);
+      off += p.length;
+    }
+
+    const res = analyzePcmChords(full, sr, 0.35, false);
+    expect(res.segments.map(s => s.symbol)).toEqual(['E5', 'G5', 'A5', 'D5']);
+    expect(chordToRoman(4, '5', 4, true)).toEqual({ roman: 'I5', isBorrowed: false });
+    expect(chordToRoman(7, '5', 4, true)).toEqual({ roman: 'bIII5', isBorrowed: false });
   });
 });

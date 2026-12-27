@@ -189,9 +189,11 @@ export function chordToRoman(
   else if (qualityId === 'maj7') roman += 'maj7';
   else if (qualityId === 'm7') roman += '7';
   else if (qualityId === 'sus4') roman += 'sus4';
+  else if (qualityId === '5') roman += '5';
 
   const isBorrowed =
     qualityId !== 'sus4' &&
+    qualityId !== '5' &&
     (!entry.diatonic ||
       (entry.expectedMinor !== isChordMinor && !(isMinorKey && interval === 7 && !isChordMinor)));
   return { roman, isBorrowed };
@@ -1364,8 +1366,14 @@ export function dissectSoloPcm(
       if (activeChord) {
         const q = activeChord.qualityId;
         const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
-        const third = isMin ? 3 : q === 'sus4' ? 5 : 4;
-        const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
+        const chordPcs =
+          q === '5'
+            ? [activeChord.rootPc, mod12(activeChord.rootPc + 7)]
+            : [
+                activeChord.rootPc,
+                mod12(activeChord.rootPc + (isMin ? 3 : q === 'sus4' ? 5 : 4)),
+                mod12(activeChord.rootPc + 7),
+              ];
         isChordTone = chordPcs.includes(mod12(cur.midi));
       }
       events.push({
@@ -1472,8 +1480,14 @@ export function dissectSoloFromPolyphonicNotes(
     if (activeChord) {
       const q = activeChord.qualityId;
       const isMin = q === 'Minor' || (q.startsWith('m') && !q.startsWith('maj'));
-      const third = isMin ? 3 : q === 'sus4' ? 5 : 4;
-      const chordPcs = [activeChord.rootPc, mod12(activeChord.rootPc + third), mod12(activeChord.rootPc + 7)];
+      const chordPcs =
+        q === '5'
+          ? [activeChord.rootPc, mod12(activeChord.rootPc + 7)]
+          : [
+              activeChord.rootPc,
+              mod12(activeChord.rootPc + (isMin ? 3 : q === 'sus4' ? 5 : 4)),
+              mod12(activeChord.rootPc + 7),
+            ];
       isChordTone = chordPcs.includes(mod12(n.midi));
     }
     return {

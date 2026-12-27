@@ -44,7 +44,13 @@ export class MetronomeEngine {
     if (opts.subdivision !== undefined) this.subdivision = opts.subdivision;
     if (opts.beatAccents !== undefined) this.beatAccents = opts.beatAccents;
     if (opts.soundPack !== undefined) this.soundPack = opts.soundPack;
-    if (opts.polyrhythm !== undefined) this.polyrhythm = opts.polyrhythm;
+    if (opts.polyrhythm !== undefined) {
+      const wasOff = this.polyrhythm === 'none';
+      this.polyrhythm = opts.polyrhythm;
+      if (wasOff && this.polyrhythm !== 'none' && this.running) {
+        this.nextPolyTime = this.nextNoteTime;
+      }
+    }
     if (opts.speedTrainer !== undefined) this.speedTrainer = opts.speedTrainer;
     if (opts.gapClick !== undefined) this.gapClick = opts.gapClick;
     const totalSteps = Math.max(1, this.beatsPerBar * this.subdivision);
@@ -139,16 +145,22 @@ export class MetronomeEngine {
       const totalSteps = this.beatsPerBar * this.subdivision;
       const isBarStart = this.currentStep === 0;
 
-      // Speed Trainer ramp at start of bar
+      // Speed Trainer ramp at start of bar (guard against everyBars === 0 -> NaN)
+      const everyBars = Math.max(1, this.speedTrainer.everyBars);
       if (
         isBarStart &&
         this.barCount > 0 &&
         this.speedTrainer.enabled &&
-        this.barCount % this.speedTrainer.everyBars === 0 &&
+        this.barCount % everyBars === 0 &&
         this.bpm < this.speedTrainer.maxBpm
       ) {
         this.bpm = Math.min(this.speedTrainer.maxBpm, this.bpm + this.speedTrainer.stepBpm);
         this.onBpmChangeCb?.(this.bpm);
+      }
+
+      // Lock polyrhythm strictly to the downbeat whenever a new bar starts
+      if (isBarStart && this.polyrhythm !== 'none') {
+        this.nextPolyTime = this.nextNoteTime;
       }
 
       // Gap-click mute bar check

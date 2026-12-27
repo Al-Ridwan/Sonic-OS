@@ -1,5 +1,6 @@
 let sharedCtx: AudioContext | null = null;
 let visibilityBound = false;
+let unlockBound = false;
 
 function resumeIfNeeded(ctx: AudioContext): void {
   const state = ctx.state as string;
@@ -21,6 +22,20 @@ export function getAudioContext(): AudioContext {
           resumeIfNeeded(sharedCtx);
         }
       });
+    }
+    if (!unlockBound && typeof window !== 'undefined') {
+      unlockBound = true;
+      const unlock = () => {
+        if (!sharedCtx || sharedCtx.state === 'closed') return;
+        resumeIfNeeded(sharedCtx);
+        if (sharedCtx.state === 'running') {
+          window.removeEventListener('pointerdown', unlock, true);
+          window.removeEventListener('keydown', unlock, true);
+          unlockBound = false;
+        }
+      };
+      window.addEventListener('pointerdown', unlock, true);
+      window.addEventListener('keydown', unlock, true);
     }
   }
   resumeIfNeeded(sharedCtx);

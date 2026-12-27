@@ -45,8 +45,12 @@ export const CircleView: React.FC = () => {
     playChordAudio(data.midiNotes, instrument, 2.2);
   };
 
-  const fnTag = (idx: number) =>
-    idx === 0 || idx === 5 ? 'Tonic' : idx === 1 || idx === 3 ? 'Subdom' : idx === 4 || idx === 6 ? 'Dom' : 'Med';
+  const fnTag = (idx: number) => {
+    if (selectedMode === 'minor') {
+      return idx === 0 || idx === 2 ? 'Tonic' : idx === 1 || idx === 3 || idx === 5 ? 'Subdom' : 'Dom';
+    }
+    return idx === 0 || idx === 5 ? 'Tonic' : idx === 1 || idx === 3 ? 'Subdom' : idx === 4 || idx === 6 ? 'Dom' : 'Med';
+  };
 
   return (
     <div className="space-y-4">
@@ -144,7 +148,7 @@ export const CircleView: React.FC = () => {
           {/* Borrowed Parallel Minor Chords */}
           <div>
             <div className="text-[11px] uppercase tracking-wider text-fuchsia-300 mb-1.5">
-              Borrowed Modal Interchange (Parallel Minor):
+              Borrowed Modal Interchange (Parallel Minor of {keyDef.majorName}):
             </div>
             <div className="flex flex-wrap gap-2">
               {borrowed.map(b => (

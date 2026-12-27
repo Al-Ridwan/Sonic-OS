@@ -37,12 +37,96 @@ export function setGlobalSoundVoice(v: SoundVoice | null): void {
 }
 
 export function setGlobalA4Hz(hz: number): void {
-  globalA4Hz = Math.max(430, Math.min(450, Math.round(hz)));
+  globalA4Hz = Math.max(430, Math.min(450, Math.round(hz * 10) / 10));
 }
 
-let sharedReverbInput: GainNode | null = null;
 let sharedMasterGain: GainNode | null = null;
 let masterSynthVolume = 0.85;
+const MAX_KARPLUS_CACHE = 48;
+const karplusCache = new Map<string, AudioBuffer>();
+let karplusCacheRate = 0;
+
+function getCachedKarplusBuffer(
+  ctx: AudioContext,
+  freq: number,
+  durationSec: number,
+  brightness: number,
+  style: GuitarBodyStyle
+): { buffer: AudioBuffer; rateComp: number } {
+  const sr = ctx.sampleRate;
+  if (karplusCacheRate !== sr) {
+    karplusCache.clear();
+    karplusCacheRate = sr;
+  }
+  const blend = style === 'acoustic' ? 0.58 : style === 'electric' ? 0.52 : 0.46;
+  const filterDelay = 1 - blend;
+  const exactPeriod = sr / freq;
+  const periodSamples = Math.max(8, Math.round(exactPeriod - filterDelay));
+  const rateComp = (periodSamples + filterDelay) / exactPeriod;
+
+  const bucketDur = Math.max(0.8, Math.min(3.5, Math.round(durationSec * 2) / 2));
+  const key = `${style}-${Math.round(freq * 10)}-${bucketDur}`;
+  const cached = karplusCache.get(key);
+  if (cached) {
+    // Refresh LRU order
+    karplusCache.delete(key);
+    karplusCache.set(key, cached);
+    return { buffer: cached, rateComp };
+  }
+
+  const totalSamples = Math.floor(sr * bucketDur * Math.max(1, rateComp));
+  const buffer = ctx.createBuffer(1, totalSamples, sr);
+  const out = buffer.getChannelData(0);
+
+  // Excitation burst: shaped noise + pick-position comb filter (soundhole/bridge pluck)
+  const raw = new Float32Array(periodSamples);
+  let last = 0;
+  for (let i = 0; i < periodSamples; i++) {
+    const white = Math.random() * 2 - 1;
+    last = brightness * white + (1 - brightness) * last;
+    raw[i] = last;
+  }
+
+  const pickPos = style === 'acoustic' ? 0.18 : style === 'electric' ? 0.25 : 0.32;
+  const pickDelay = Math.max(1, Math.min(periodSamples - 1, Math.round(periodSamples * pickPos)));
+  const ring = new Float32Array(periodSamples);
+  let sum = 0;
+  for (let i = 0; i < periodSamples; i++) {
+    const combed = raw[i] - 0.42 * raw[(i - pickDelay + periodSamples) % periodSamples];
+    ring[i] = combed;
+    sum += combed;
+  }
+
+  const mean = sum / periodSamples;
+  let maxAbs = 0.001;
+  for (let i = 0; i < periodSamples; i++) {
+    ring[i] -= mean;
+    const a = Math.abs(ring[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const normScale = 0.96 / maxAbs;
+  for (let i = 0; i < periodSamples; i++) {
+    ring[i] *= normScale;
+  }
+
+  const decayTarget = style === 'acoustic' ? 0.022 : style === 'electric' ? 0.032 : 0.012;
+  const decay = Math.min(0.9988, Math.pow(decayTarget, periodSamples / totalSamples));
+  let ptr = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const cur = ring[ptr];
+    const next = ring[(ptr + 1) % periodSamples];
+    out[i] = cur;
+    ring[ptr] = (blend * cur + (1 - blend) * next) * decay;
+    ptr = (ptr + 1) % periodSamples;
+  }
+
+  if (karplusCache.size >= MAX_KARPLUS_CACHE) {
+    const oldest = karplusCache.keys().next().value;
+    if (oldest !== undefined) karplusCache.delete(oldest);
+  }
+  karplusCache.set(key, buffer);
+  return { buffer, rateComp };
+}
 
 export function setMasterSynthVolume(vol: number): void {
   masterSynthVolume = Math.max(0, Math.min(1, vol));
@@ -64,48 +148,15 @@ export function getMasterSynthVolume(): number {
 }
 
 function getMasterBus(ctx: AudioContext): AudioNode {
-  if (sharedReverbInput && sharedReverbInput.context === ctx) {
-    return sharedReverbInput;
+  if (sharedMasterGain && sharedMasterGain.context === ctx) {
+    return sharedMasterGain;
   }
-  const input = ctx.createGain();
-  const dry = ctx.createGain();
-  dry.gain.value = 0.86;
-
-  const wet = ctx.createGain();
-  wet.gain.value = 0.22;
-  const d1 = ctx.createDelay(0.5);
-  const d2 = ctx.createDelay(0.5);
-  d1.delayTime.value = 0.037;
-  d2.delayTime.value = 0.061;
-  const fb1 = ctx.createGain();
-  const fb2 = ctx.createGain();
-  fb1.gain.value = 0.32;
-  fb2.gain.value = 0.28;
-  const damp = ctx.createBiquadFilter();
-  damp.type = 'lowpass';
-  damp.frequency.value = 2600;
-
-  // Master soft-knee limiter + volume fader prevents clipping when Drone + Metronome + Backing Band + Chords stack
+  // Route straight into studioBus so reverb and limiting happen once (no double reverb/compression)
   const masterOut = ctx.createGain();
   masterOut.gain.value = masterSynthVolume;
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -8;
-  limiter.knee.value = 12;
-  limiter.ratio.value = 8;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.15;
-  masterOut.connect(limiter).connect(getChannelInput('synth', ctx));
-
-  input.connect(dry).connect(masterOut);
-  input.connect(d1).connect(damp);
-  input.connect(d2).connect(damp);
-  d1.connect(fb1).connect(d2);
-  d2.connect(fb2).connect(d1);
-  damp.connect(wet).connect(masterOut);
-
-  sharedReverbInput = input;
+  masterOut.connect(getChannelInput('synth', ctx));
   sharedMasterGain = masterOut;
-  return input;
+  return masterOut;
 }
 
 type GuitarBodyStyle = 'acoustic' | 'electric' | 'nylon';
@@ -122,62 +173,7 @@ function playKarplusStrongPluck(
   style: GuitarBodyStyle = 'acoustic'
 ): void {
   const sr = ctx.sampleRate;
-  // Acoustic steel strings lose less high-end per cycle than nylon.
-  // 2-point filter (blend*cur + (1-blend)*next) adds exact (1 - blend) sample phase delay;
-  // compensate via playbackRate for 0.0-cent concert pitch accuracy!
-  const blend = style === 'acoustic' ? 0.58 : style === 'electric' ? 0.52 : 0.46;
-  const filterDelay = 1 - blend;
-  const exactPeriod = sr / freq;
-  const periodSamples = Math.max(8, Math.round(exactPeriod - filterDelay));
-  const rateComp = (periodSamples + filterDelay) / exactPeriod;
-  const totalSamples = Math.floor(sr * durationSec * Math.max(1, rateComp));
-  const buffer = ctx.createBuffer(1, totalSamples, sr);
-  const out = buffer.getChannelData(0);
-
-  // Excitation burst: shaped noise + pick-position comb filter (soundhole/bridge pluck)
-  const raw = new Float32Array(periodSamples);
-  let last = 0;
-  for (let i = 0; i < periodSamples; i++) {
-    const white = Math.random() * 2 - 1;
-    last = brightness * white + (1 - brightness) * last;
-    raw[i] = last;
-  }
-
-  // Pick position comb: acoustic steel-string plucked near soundhole (~0.18 of string length)
-  const pickPos = style === 'acoustic' ? 0.18 : style === 'electric' ? 0.25 : 0.32;
-  const pickDelay = Math.max(1, Math.min(periodSamples - 1, Math.round(periodSamples * pickPos)));
-  const ring = new Float32Array(periodSamples);
-  let sum = 0;
-  for (let i = 0; i < periodSamples; i++) {
-    const combed = raw[i] - 0.42 * raw[(i - pickDelay + periodSamples) % periodSamples];
-    ring[i] = combed;
-    sum += combed;
-  }
-
-  // DC removal & peak normalization for crisp, full-bodied loudness on every string
-  const mean = sum / periodSamples;
-  let maxAbs = 0.001;
-  for (let i = 0; i < periodSamples; i++) {
-    ring[i] -= mean;
-    const a = Math.abs(ring[i]);
-    if (a > maxAbs) maxAbs = a;
-  }
-  const normScale = 0.96 / maxAbs;
-  for (let i = 0; i < periodSamples; i++) {
-    ring[i] *= normScale;
-  }
-
-  // Natural string decay (single decay curve — brighter bronze sustain for acoustic)
-  const decayTarget = style === 'acoustic' ? 0.022 : style === 'electric' ? 0.032 : 0.012;
-  const decay = Math.min(0.9988, Math.pow(decayTarget, periodSamples / totalSamples));
-  let ptr = 0;
-  for (let i = 0; i < totalSamples; i++) {
-    const cur = ring[ptr];
-    const next = ring[(ptr + 1) % periodSamples];
-    out[i] = cur;
-    ring[ptr] = (blend * cur + (1 - blend) * next) * decay;
-    ptr = (ptr + 1) % periodSamples;
-  }
+  const { buffer, rateComp } = getCachedKarplusBuffer(ctx, freq, durationSec, brightness, style);
 
   const t0 = ctx.currentTime + delaySec;
   const src = ctx.createBufferSource();
@@ -201,7 +197,7 @@ function playKarplusStrongPluck(
   bodyFilter.frequency.exponentialRampToValueAtTime(endCut, t0 + durationSec);
 
   const gain = ctx.createGain();
-  const targetGain = gainPeak * (style === 'acoustic' ? 2.6 : 2.35);
+  const targetGain = gainPeak * (style === 'acoustic' ? 1.85 : 1.7);
   gain.gain.setValueAtTime(0.0001, t0);
   gain.gain.linearRampToValueAtTime(targetGain, t0 + 0.003);
   gain.gain.setValueAtTime(targetGain, t0 + durationSec * 0.75);
@@ -241,12 +237,31 @@ function playKarplusStrongPluck(
     pickBp.frequency.value = Math.min(4800, Math.max(2200, freq * 8));
     pickBp.Q.value = 1.4;
     const pickGain = ctx.createGain();
-    pickGain.gain.setValueAtTime(gainPeak * 0.85, t0);
+    pickGain.gain.setValueAtTime(gainPeak * 0.6, t0);
     pickSrc.connect(pickBp).connect(pickGain).connect(dest);
+    pickSrc.onended = () => {
+      pickSrc.disconnect();
+      pickBp.disconnect();
+      pickGain.disconnect();
+    };
     pickSrc.start(t0);
     pickSrc.stop(t0 + 0.015);
+
+    src.onended = () => {
+      src.disconnect();
+      hpf.disconnect();
+      woodBody.disconnect();
+      bronzeSheen.disconnect();
+      bodyFilter.disconnect();
+      gain.disconnect();
+    };
   } else {
     src.connect(bodyFilter).connect(gain).connect(dest);
+    src.onended = () => {
+      src.disconnect();
+      bodyFilter.disconnect();
+      gain.disconnect();
+    };
   }
 
   src.start(t0);
@@ -408,8 +423,9 @@ function triggerVoice(
   } else if (voice === 'kalimba') {
     playKalimbaPluck(ctx, bus, freq, delaySec, durationSec, gainPeak);
   } else if (voice === 'synth-pad') {
-    const midi = Math.round(69 + 12 * Math.log2(freq / 440));
-    window.setTimeout(() => playSubtractiveNote(midi, durationSec, Math.round(gainPeak * 500)), delaySec * 1000);
+    const midi = Math.round(69 + 12 * Math.log2(freq / globalA4Hz));
+    const vel = Math.max(1, Math.min(127, Math.round(gainPeak * 500)));
+    playSubtractiveNote(midi, durationSec, vel, undefined, delaySec, globalA4Hz);
   } else {
     playOscVoice(ctx, bus, freq, delaySec, durationSec, gainPeak, voice);
   }
@@ -452,7 +468,7 @@ export function midiNoteOn(
   const voice = resolveVoice(instrument);
   recordSessionEvent({ track: 'midi', kind: 'note', midi: [midi], durationMs: 400 });
   if (voice === 'synth-pad') {
-    subtractiveNoteOn(midi, velocity);
+    subtractiveNoteOn(midi, velocity, undefined, globalA4Hz);
     activeMidiVoices.set(midi, { stop: () => subtractiveNoteOff(midi) });
     return;
   }

@@ -71,7 +71,11 @@ export const DrumMachineView: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    localStorage.setItem(LIVE_DRUM_KEY, JSON.stringify(grid));
+    try {
+      localStorage.setItem(LIVE_DRUM_KEY, JSON.stringify(grid));
+    } catch {
+      // ignore storage quota or private-mode errors
+    }
   }, [grid]);
 
   useSyncRefresh(() => {
@@ -84,19 +88,25 @@ export const DrumMachineView: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const stepRef = useRef<number>(0);
 
+  const flashTimersRef = useRef<Map<DrumPadId, number>>(new Map());
+
   const flashPad = useCallback((pad: DrumPadId) => {
+    const prevTimer = flashTimersRef.current.get(pad);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
     setActivePads(prev => {
       const next = new Set(prev);
       next.add(pad);
       return next;
     });
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      flashTimersRef.current.delete(pad);
       setActivePads(prev => {
         const next = new Set(prev);
         next.delete(pad);
         return next;
       });
     }, 150);
+    flashTimersRef.current.set(pad, tid);
   }, []);
 
   const handlePadHit = useCallback((pad: DrumPadId) => {
@@ -174,7 +184,14 @@ export const DrumMachineView: React.FC = () => {
     timerRef.current = window.setInterval(runLookaheadScheduler, 25);
   };
 
-  useEffect(() => () => stopSequencer(), []);
+  useEffect(
+    () => () => {
+      stopSequencer();
+      flashTimersRef.current.forEach(id => window.clearTimeout(id));
+      flashTimersRef.current.clear();
+    },
+    []
+  );
 
   // Laptop keys 1–8 trigger the 8 pads/drums (only when Drum Machine is active)
   useEffect(() => {
@@ -358,8 +375,11 @@ export const DrumMachineView: React.FC = () => {
               return (
                 <button
                   key={pad.id}
-                  onMouseDown={() => handlePadHit(pad.id)}
-                  className="rounded-2xl p-5 border-2 text-left transition-all cursor-pointer relative overflow-hidden"
+                  onPointerDown={e => {
+                    e.preventDefault();
+                    handlePadHit(pad.id);
+                  }}
+                  className="touch-none rounded-2xl p-5 border-2 text-left transition-all cursor-pointer relative overflow-hidden"
                   style={{
                     borderColor: lit ? pad.color : `${pad.color}55`,
                     backgroundColor: lit ? `${pad.color}33` : 'rgba(6, 10, 20, 0.85)',

@@ -41,3 +41,27 @@ export const BASS_NOTES: StaffNoteDef[] = [
   { id: 'b-B3', midi: 59, label: 'B3', clef: 'bass', stepFromBottomLine: 9 },
   { id: 'b-C4', midi: 60, label: 'C4', clef: 'bass', stepFromBottomLine: 10 },
 ];
+
+export const CHROMATIC_TREBLE_NOTES: StaffNoteDef[] = [
+  ...TREBLE_NOTES,
+  { id: 't-C#4', midi: 61, label: 'C#4', clef: 'treble', stepFromBottomLine: -2, accidental: '#' },
+  { id: 't-Eb4', midi: 63, label: 'Eb4', clef: 'treble', stepFromBottomLine: 0, accidental: 'b' },
+  { id: 't-F#4', midi: 66, label: 'F#4', clef: 'treble', stepFromBottomLine: 1, accidental: '#' },
+  { id: 't-Ab4', midi: 68, label: 'Ab4', clef: 'treble', stepFromBottomLine: 3, accidental: 'b' },
+  { id: 't-Bb4', midi: 70, label: 'Bb4', clef: 'treble', stepFromBottomLine: 4, accidental: 'b' },
+  { id: 't-C#5', midi: 73, label: 'C#5', clef: 'treble', stepFromBottomLine: 5, accidental: '#' },
+  { id: 't-Eb5', midi: 75, label: 'Eb5', clef: 'treble', stepFromBottomLine: 7, accidental: 'b' },
+  { id: 't-F#5', midi: 78, label: 'F#5', clef: 'treble', stepFromBottomLine: 8, accidental: '#' },
+];
+
+export const CHROMATIC_BASS_NOTES: StaffNoteDef[] = [
+  ...BASS_NOTES,
+  { id: 'b-F#2', midi: 42, label: 'F#2', clef: 'bass', stepFromBottomLine: -1, accidental: '#' },
+  { id: 'b-Ab2', midi: 44, label: 'Ab2', clef: 'bass', stepFromBottomLine: 1, accidental: 'b' },
+  { id: 'b-Bb2', midi: 46, label: 'Bb2', clef: 'bass', stepFromBottomLine: 2, accidental: 'b' },
+  { id: 'b-C#3', midi: 49, label: 'C#3', clef: 'bass', stepFromBottomLine: 3, accidental: '#' },
+  { id: 'b-Eb3', midi: 51, label: 'Eb3', clef: 'bass', stepFromBottomLine: 5, accidental: 'b' },
+  { id: 'b-F#3', midi: 54, label: 'F#3', clef: 'bass', stepFromBottomLine: 6, accidental: '#' },
+  { id: 'b-Ab3', midi: 56, label: 'Ab3', clef: 'bass', stepFromBottomLine: 8, accidental: 'b' },
+  { id: 'b-Bb3', midi: 58, label: 'Bb3', clef: 'bass', stepFromBottomLine: 9, accidental: 'b' },
+];

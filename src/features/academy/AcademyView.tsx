@@ -48,7 +48,7 @@ import { useSyncRefresh } from '../../sync/refresh';
 import { getChordData, getGuitarVoicings, parseChordSymbol } from '../../theory/chords';
 import { freqToNoteInfo, mod12, SHARP_NOTES } from '../../theory/notes';
 import { PUBLIC_DOMAIN_SONGBOOK } from '../../theory/publicDomainSongs';
-import { BASS_NOTES, TREBLE_NOTES, type StaffNoteDef } from '../../academy/staffNotes';
+import { BASS_NOTES, CHROMATIC_BASS_NOTES, CHROMATIC_TREBLE_NOTES, TREBLE_NOTES, type StaffNoteDef } from '../../academy/staffNotes';
 import { GuitarSoloLab } from './GuitarSoloLab';
 import { ProDrillsLab } from './ProDrillsLab';
 import { RhythmStaffSVG } from './RhythmStaffSVG';
@@ -107,6 +107,7 @@ export const AcademyView: React.FC = () => {
   const { lastMidiEvent } = useMidi();
 
   const [subTab, setSubTab] = useState<AcademySubTab>('curriculum');
+  const [activeLesson, setActiveLesson] = useState<CurriculumLesson | null>(null);
   const [selectedPathId, setSelectedPathId] = useState<CurriculumLesson['pathId']>('guitar');
   const [selectedTier, setSelectedTier] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6>(0);
   const [profile, setProfile] = useState<AcademyProfile>(() => loadAcademyProfile());
@@ -119,6 +120,15 @@ export const AcademyView: React.FC = () => {
   const rank = useMemo(() => getRankInfo(profile.xp), [profile.xp]);
   const dailyPct = Math.min(100, Math.round((profile.dailyXp / Math.max(1, profile.dailyGoalXp)) * 100));
 
+  const verifyActiveLesson = useCallback(
+    (reason: string) => {
+      if (!activeLesson) return;
+      setProfile(prev => completeCurriculumLesson(prev, activeLesson.id, activeLesson.xpReward, true));
+      setBanner(`Verified! "${activeLesson.title}" passed (${reason}) +${activeLesson.xpReward} XP`);
+    },
+    [activeLesson]
+  );
+
   // ---------- 1. WAIT-MODE LIVE SONG COACH ----------
   const allSongs = useMemo(() => [...store.songs, ...PUBLIC_DOMAIN_SONGBOOK], [store.songs]);
   const [selectedSongId, setSelectedSongId] = useState<string>(() => PUBLIC_DOMAIN_SONGBOOK[0]?.id ?? '');
@@ -126,10 +136,16 @@ export const AcademyView: React.FC = () => {
     () => allSongs.find(s => s.id === selectedSongId) ?? allSongs[0],
     [allSongs, selectedSongId]
   );
+  const usingLessonChords = Boolean(
+    activeLesson?.targetTab === 'waitmode' && activeLesson.drillConfig?.chords?.length
+  );
   const songChords = useMemo(() => {
+    if (activeLesson?.targetTab === 'waitmode' && activeLesson.drillConfig?.chords?.length) {
+      return activeLesson.drillConfig.chords;
+    }
     const extracted = activeSong ? extractSongChords(activeSong.content) : [];
     return extracted.length >= 4 ? extracted : ['C', 'G', 'Am', 'F', 'C', 'G', 'F', 'C'];
-  }, [activeSong]);
+  }, [activeLesson, activeSong]);
 
   const [waitIdx, setWaitIdx] = useState(0);
   const [waitCombo, setWaitCombo] = useState(0);
@@ -177,10 +193,20 @@ export const AcademyView: React.FC = () => {
 
       if (waitIdxRef.current + 1 >= songChords.length) {
         const acc = Math.round((nextHits / songChords.length) * 100);
-        if (activeSong) {
+        if (activeSong && !usingLessonChords) {
           setProfile(prev => recordSongScore(prev, activeSong.id, acc, nextCombo));
         }
-        setBanner(`Completed "${activeSong?.title ?? 'Song'}" in Wait-Mode! Accuracy: ${acc}% • Max Combo: ${nextCombo}x`);
+        if (
+          activeLesson &&
+          activeLesson.targetTab === 'waitmode' &&
+          acc >= (activeLesson.drillConfig?.requiredAccuracyPct ?? 85)
+        ) {
+          verifyActiveLesson(`${acc}% accuracy, max combo ${nextCombo}x`);
+        } else {
+          setBanner(
+            `Completed "${usingLessonChords && activeLesson ? activeLesson.title : (activeSong?.title ?? 'Song')}" in Wait-Mode! Accuracy: ${acc}% • Max Combo: ${nextCombo}x`
+          );
+        }
         setWaitIdx(0);
         setWaitHits(0);
         setWaitCombo(0);
@@ -188,8 +214,15 @@ export const AcademyView: React.FC = () => {
         setWaitIdx(i => i + 1);
       }
     },
-    [activeSong, songChords.length, targetChordSym, waitCombo, waitHits]
+    [activeLesson, activeSong, songChords.length, targetChordSym, usingLessonChords, verifyActiveLesson, waitCombo, waitHits]
   );
+
+  const a4Ref = useRef(a4Hz);
+  a4Ref.current = a4Hz;
+  const songChordsRef = useRef(songChords);
+  songChordsRef.current = songChords;
+  const advanceWaitRef = useRef(advanceWaitChord);
+  advanceWaitRef.current = advanceWaitChord;
 
   const toggleWaitMic = async () => {
     if (waitMicOn) {
@@ -214,19 +247,21 @@ export const AcademyView: React.FC = () => {
       const tick = () => {
         if (!waitStreamRef.current) return;
         analyser.getByteFrequencyData(bins);
-        const match = detectChordFromSpectrum(bins, ctx.sampleRate, a4Hz, false);
+        const a4 = a4Ref.current;
+      const match = detectChordFromSpectrum(bins, ctx.sampleRate, a4, false);
         if (match && match.confidence > 0.55) {
           setWaitHeard(match.symbol);
           const now = performance.now();
-          const curSym = songChords[waitIdxRef.current];
+          const curSym = songChordsRef.current[waitIdxRef.current];
           const curParsed = curSym ? parseChordSymbol(curSym) : null;
           if (
             curParsed &&
             match.rootPc === curParsed.rootPc &&
+            match.qualityId === curParsed.qualityId &&
             now - waitLastMatchTsRef.current > 750
           ) {
             waitLastMatchTsRef.current = now;
-            advanceWaitChord(true);
+            advanceWaitRef.current(true);
           }
         }
         waitRafRef.current = requestAnimationFrame(tick);
@@ -240,10 +275,12 @@ export const AcademyView: React.FC = () => {
 
   // ---------- 2. STAFF SIGHT-READING COACH ----------
   const [clefMode, setClefMode] = useState<'treble' | 'bass' | 'grand'>('treble');
-  const sightPool = useMemo<StaffNoteDef[]>(
-    () => (clefMode === 'treble' ? TREBLE_NOTES : clefMode === 'bass' ? BASS_NOTES : [...TREBLE_NOTES, ...BASS_NOTES]),
-    [clefMode]
-  );
+  const [chromaticSight, setChromaticSight] = useState(false);
+  const sightPool = useMemo<StaffNoteDef[]>(() => {
+    const treble = chromaticSight ? CHROMATIC_TREBLE_NOTES : TREBLE_NOTES;
+    const bass = chromaticSight ? CHROMATIC_BASS_NOTES : BASS_NOTES;
+    return clefMode === 'treble' ? treble : clefMode === 'bass' ? bass : [...treble, ...bass];
+  }, [clefMode, chromaticSight]);
   const [sightNote, setSightNote] = useState<StaffNoteDef>(() => TREBLE_NOTES[2]);
   const [sightStatus, setSightStatus] = useState<'idle' | 'correct' | 'wrong'>('idle');
   const [sightStreak, setSightStreak] = useState(0);
@@ -252,6 +289,16 @@ export const AcademyView: React.FC = () => {
   const sightStreamRef = useRef<MediaStream | null>(null);
   const sightSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const sightRafRef = useRef<number>(0);
+  const timeoutIdsRef = useRef<Set<number>>(new Set());
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timeoutIdsRef.current.delete(id);
+      fn();
+    }, ms);
+    timeoutIdsRef.current.add(id);
+    return id;
+  }, []);
 
   const nextSightNote = useCallback(
     (prof: AcademyProfile, excludeId?: string) => {
@@ -270,16 +317,24 @@ export const AcademyView: React.FC = () => {
       const latency = Math.round(performance.now() - sightStartTs);
       playSingleNote(sightNote.midi, instrument, 0.7, 0.22);
       setSightStatus(ok ? 'correct' : 'wrong');
-      setSightStreak(s => (ok ? s + 1 : 0));
+      const nextStreak = ok ? sightStreak + 1 : 0;
+      setSightStreak(nextStreak);
       setProfile(prev => {
         const updated = recordSkillAttempt(prev, 'sight', sightNote.id, ok, latency, 12);
         if (ok) {
-          window.setTimeout(() => nextSightNote(updated, sightNote.id), 420);
+          scheduleTimeout(() => nextSightNote(updated, sightNote.id), 420);
         }
         return updated;
       });
+      if (
+        ok &&
+        activeLesson?.targetTab === 'sight' &&
+        nextStreak >= (activeLesson.drillConfig?.requiredStreak ?? 8)
+      ) {
+        verifyActiveLesson(`${nextStreak}x Sight-Reading streak`);
+      }
     },
-    [instrument, nextSightNote, sightNote, sightStartTs]
+    [activeLesson, instrument, nextSightNote, scheduleTimeout, sightNote, sightStartTs, sightStreak, verifyActiveLesson]
   );
 
   // Web MIDI triggers Sight-Reading when on sight tab
@@ -301,16 +356,24 @@ export const AcademyView: React.FC = () => {
     setSightMicOn(false);
   }, []);
 
+  const sightNoteRef = useRef(sightNote);
+  sightNoteRef.current = sightNote;
+  const checkSightRef = useRef(checkSightPitchClass);
+  checkSightRef.current = checkSightPitchClass;
+
   const toggleSightMic = async () => {
     if (sightMicOn) {
       stopSightMic();
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      sightStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      sightStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       sightSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -325,10 +388,10 @@ export const AcademyView: React.FC = () => {
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (res.freq && res.rms > 0.025 && performance.now() - lastHit > 650) {
-          const info = freqToNoteInfo(res.freq, a4Hz, false);
-          if (Math.abs(info.cents) < 35 && mod12(info.midi) === mod12(sightNote.midi)) {
+          const info = freqToNoteInfo(res.freq, a4Ref.current, false);
+          if (Math.abs(info.cents) < 35 && mod12(info.midi) === mod12(sightNoteRef.current.midi)) {
             lastHit = performance.now();
-            checkSightPitchClass(mod12(info.midi));
+            checkSightRef.current(mod12(info.midi));
           }
         }
         sightRafRef.current = requestAnimationFrame(tick);
@@ -364,16 +427,17 @@ export const AcademyView: React.FC = () => {
 
   const recordRhythmTap = useCallback(() => {
     if (!rhythmRunning || rhythmPhase !== 'play') return;
+    const totalBeats = activeRhythm.beatsPerBar ?? 4;
     const secPerBeat = 60 / activeRhythm.bpm;
     const elapsedSec = (performance.now() - rhythmStartTsRef.current) / 1000;
     const beatPos = elapsedSec / secPerBeat;
-    if (beatPos >= -0.25 && beatPos <= 4.25) {
+    if (beatPos >= -0.25 && beatPos <= totalBeats + 0.25) {
       triggerDrumPad('snare', 'acoustic', 0.75, false);
-      const clamped = Math.max(0, Math.min(4, beatPos));
+      const clamped = Math.max(0, Math.min(totalBeats, beatPos));
       tappedBeatsRef.current = [...tappedBeatsRef.current, clamped];
       setTappedBeats(tappedBeatsRef.current);
     }
-  }, [activeRhythm.bpm, rhythmPhase, rhythmRunning]);
+  }, [activeRhythm.beatsPerBar, activeRhythm.bpm, rhythmPhase, rhythmRunning]);
 
   const startRhythmCoach = () => {
     stopRhythmCoach();
@@ -383,9 +447,10 @@ export const AcademyView: React.FC = () => {
     setRhythmRunning(true);
     setRhythmPhase('countin');
 
+    const totalBeats = activeRhythm.beatsPerBar ?? 4;
     const beatMs = (60 / activeRhythm.bpm) * 1000;
-    // 4-beat count-in clicks
-    for (let i = 0; i < 4; i++) {
+    // Count-in clicks matching pattern meter
+    for (let i = 0; i < totalBeats; i++) {
       const id = window.setTimeout(() => {
         triggerDrumPad('closedHat', 'acoustic', i === 0 ? 0.9 : 0.6, i === 0);
       }, i * beatMs);
@@ -396,7 +461,7 @@ export const AcademyView: React.FC = () => {
     const startId = window.setTimeout(() => {
       setRhythmPhase('play');
       rhythmStartTsRef.current = performance.now();
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < totalBeats; i++) {
         const clickId = window.setTimeout(() => {
           triggerDrumPad('kick', 'acoustic', i === 0 ? 0.5 : 0.3, i === 0);
         }, i * beatMs);
@@ -405,7 +470,7 @@ export const AcademyView: React.FC = () => {
 
       const animate = () => {
         const elapsed = (performance.now() - rhythmStartTsRef.current) / beatMs;
-        if (elapsed <= 4.15) {
+        if (elapsed <= totalBeats + 0.15) {
           setRhythmCursorBeat(elapsed);
           rhythmRafRef.current = requestAnimationFrame(animate);
         } else {
@@ -414,11 +479,18 @@ export const AcademyView: React.FC = () => {
           setProfile(prev =>
             recordSkillAttempt(prev, 'rhythm', activeRhythm.id, scored.accuracyPct >= 75, Math.abs(scored.meanOffsetMs), 25)
           );
+          if (
+            activeLesson &&
+            activeLesson.targetTab === 'rhythm' &&
+            scored.accuracyPct >= (activeLesson.drillConfig?.requiredAccuracyPct ?? 85)
+          ) {
+            verifyActiveLesson(`${scored.accuracyPct}%, grade ${scored.grade}`);
+          }
           stopRhythmCoach();
         }
       };
       rhythmRafRef.current = requestAnimationFrame(animate);
-    }, 4 * beatMs);
+    }, totalBeats * beatMs);
     rhythmTimersRef.current.push(startId);
   };
 
@@ -458,16 +530,22 @@ export const AcademyView: React.FC = () => {
     setVocalMicOn(false);
   }, []);
 
+  const vocalLaneRef = useRef(activeVocalLane);
+  vocalLaneRef.current = activeVocalLane;
+
   const toggleVocalMic = async () => {
     if (vocalMicOn) {
       stopVocalMic();
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      vocalStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      vocalStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       vocalSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -484,13 +562,13 @@ export const AcademyView: React.FC = () => {
         if (!vocalStreamRef.current) return;
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
-        const targets = activeVocalLane.targetMidis;
+        const targets = vocalLaneRef.current.targetMidis;
         const minMidi = Math.min(...targets) - 3;
         const maxMidi = Math.max(...targets) + 3;
 
         if (res.freq && res.rms > 0.018) {
-          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Hz);
-          const info = freqToNoteInfo(res.freq, a4Hz, false);
+          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Ref.current);
+          const info = freqToNoteInfo(res.freq, a4Ref.current, false);
           const nearestTarget = targets.reduce((best, t) => (Math.abs(t - midiFloat) < Math.abs(best - midiFloat) ? t : best), targets[0]);
           const centsErr = Math.abs((midiFloat - nearestTarget) * 100);
           const inTune = centsErr <= 22;
@@ -554,6 +632,7 @@ export const AcademyView: React.FC = () => {
   const [earTarget, setEarTarget] = useState(() => EAR_ITEMS[0]);
   const [earRoot, setEarRoot] = useState(60);
   const [earFeedback, setEarFeedback] = useState<string | null>(null);
+  const [earStreak, setEarStreak] = useState(0);
   const [earStartTs, setEarStartTs] = useState(() => performance.now());
 
   const playEarPrompt = useCallback(
@@ -561,12 +640,12 @@ export const AcademyView: React.FC = () => {
       const notes = item.offsets.map(o => root + o);
       if (item.kind === 'interval') {
         playSingleNote(notes[0], instrument, 0.85, 0.24);
-        window.setTimeout(() => playSingleNote(notes[1], instrument, 0.95, 0.24), 480);
+        scheduleTimeout(() => playSingleNote(notes[1], instrument, 0.95, 0.24), 480);
       } else {
         playChordAudio(notes, instrument, 1.5);
       }
     },
-    [earRoot, earTarget, instrument]
+    [earRoot, earTarget, instrument, scheduleTimeout]
   );
 
   const nextEarDrill = useCallback(
@@ -577,37 +656,55 @@ export const AcademyView: React.FC = () => {
       setEarRoot(nextRoot);
       setEarFeedback(null);
       setEarStartTs(performance.now());
-      window.setTimeout(() => playEarPrompt(picked, nextRoot), 120);
+      scheduleTimeout(() => playEarPrompt(picked, nextRoot), 120);
     },
-    [playEarPrompt]
+    [playEarPrompt, scheduleTimeout]
   );
 
   const answerEar = (choiceId: string) => {
     const ok = choiceId === earTarget.id;
     const latency = Math.round(performance.now() - earStartTs);
+    const nextStreak = ok ? earStreak + 1 : 0;
+    setEarStreak(nextStreak);
     setEarFeedback(ok ? `Correct! That was ${earTarget.label}.` : `Not quite — that was ${earTarget.label}.`);
     setProfile(prev => {
       const updated = recordSkillAttempt(prev, 'ear', earTarget.id, ok, latency, 15);
-      if (ok) window.setTimeout(() => nextEarDrill(updated, earTarget.id), 700);
+      if (ok) scheduleTimeout(() => nextEarDrill(updated, earTarget.id), 700);
       return updated;
     });
+    if (
+      ok &&
+      activeLesson?.targetTab === 'ear' &&
+      nextStreak >= (activeLesson.drillConfig?.requiredStreak ?? 8)
+    ) {
+      verifyActiveLesson(`${nextStreak}x Ear streak`);
+    }
   };
 
   // ---------- 6. INTERACTIVE THEORY QUIZZES ----------
   const [quizIdx, setQuizIdx] = useState(0);
   const activeQuiz = THEORY_QUIZ_BANK[quizIdx] ?? THEORY_QUIZ_BANK[0];
   const [quizChoice, setQuizChoice] = useState<number | null>(null);
+  const [quizStreak, setQuizStreak] = useState(0);
 
   const answerQuiz = (optIdx: number) => {
     if (quizChoice !== null) return;
     setQuizChoice(optIdx);
     const ok = optIdx === activeQuiz.answerIndex;
+    const nextStreak = ok ? quizStreak + 1 : 0;
+    setQuizStreak(nextStreak);
     setProfile(prev => recordSkillAttempt(prev, 'theory', activeQuiz.id, ok, 2000, 20));
+    if (ok && activeLesson?.targetTab === 'theory' && nextStreak >= 3) {
+      verifyActiveLesson(`${nextStreak}x Theory streak`);
+    }
   };
 
   // Global cleanup on unmount
   useEffect(() => {
+    const timers = timeoutIdsRef.current;
     return () => {
+      timers.forEach(id => window.clearTimeout(id));
+      timers.clear();
       stopWaitMic();
       stopSightMic();
       stopRhythmCoach();
@@ -616,12 +713,45 @@ export const AcademyView: React.FC = () => {
   }, [stopWaitMic, stopSightMic, stopRhythmCoach, stopVocalMic]);
 
   const handleLaunchLesson = (lesson: CurriculumLesson) => {
+    setActiveLesson(lesson);
     if (lesson.targetTab === 'kalimba') {
       setActiveTab('kalimba');
       return;
     }
+    const cfg = lesson.drillConfig;
+    if (lesson.targetTab === 'waitmode') {
+      setWaitIdx(0);
+      setWaitHits(0);
+      setWaitCombo(0);
+    }
+    if (lesson.targetTab === 'sight') {
+      const nextClef = cfg?.clef ?? clefMode;
+      const nextChromatic = typeof cfg?.chromatic === 'boolean' ? cfg.chromatic : chromaticSight;
+      setClefMode(nextClef);
+      setChromaticSight(nextChromatic);
+      const treble = nextChromatic ? CHROMATIC_TREBLE_NOTES : TREBLE_NOTES;
+      const bass = nextChromatic ? CHROMATIC_BASS_NOTES : BASS_NOTES;
+      const nextPool = nextClef === 'treble' ? treble : nextClef === 'bass' ? bass : [...treble, ...bass];
+      setSightNote(nextPool[0]);
+      setSightStatus('idle');
+      setSightStreak(0);
+    } else {
+      if (cfg?.clef) setClefMode(cfg.clef);
+      if (typeof cfg?.chromatic === 'boolean') setChromaticSight(cfg.chromatic);
+    }
+    if (lesson.targetTab === 'rhythm') {
+      stopRhythmCoach();
+      setRhythmResult(null);
+      setTappedBeats([]);
+      if (cfg?.rhythmPatternId) {
+        const idx = RHYTHM_PATTERNS.findIndex(p => p.id === cfg.rhythmPatternId);
+        if (idx >= 0) setRhythmIdx(idx);
+      }
+    }
+    if (lesson.targetTab === 'ear') setEarStreak(0);
+    if (lesson.targetTab === 'theory') setQuizStreak(0);
     setSubTab(lesson.targetTab);
-    setBanner(`Lesson started: "${lesson.title}" (+${lesson.xpReward} XP on completion)`);
+    setBanner(`Active Lesson: "${lesson.title}" — hit the benchmark to earn a Verified badge (+${lesson.xpReward} XP)`);
   };
 
   const pillars: { id: AcademyPillar; label: string; tab: AcademySubTab }[] = [
@@ -724,6 +854,21 @@ export const AcademyView: React.FC = () => {
           <span>{banner}</span>
           <button onClick={() => setBanner(null)} className="text-[11px] text-emerald-300 hover:text-white cursor-pointer">
             Dismiss
+          </button>
+        </div>
+      )}
+
+      {activeLesson && (activeLesson.tier ?? 1) >= 5 && subTab !== 'curriculum' && (
+        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+          <div>
+            <span className="font-bold text-amber-300">Tier {activeLesson.tier} Artistry Check:</span>{' '}
+            Record a 15s take &amp; verify (1) clean tone, (2) clear soft-to-loud dynamic contrast, (3) zero wrist/throat tension.
+          </div>
+          <button
+            onClick={() => verifyActiveLesson(`Tier ${activeLesson.tier} Artistry Capstone`)}
+            className="px-3 py-1 rounded-lg border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 font-semibold text-amber-200 cursor-pointer"
+          >
+            Sign Off Capstone
           </button>
         </div>
       )}
@@ -833,6 +978,7 @@ export const AcademyView: React.FC = () => {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           {tierLessons.map((lesson, idx) => {
                             const done = profile.completedLessonIds.includes(lesson.id);
+                            const isVerified = (profile.verifiedLessonIds ?? []).includes(lesson.id);
                             const moduleNum = String((tierNum - 1) * 4 + idx + 1).padStart(2, '0');
                             return (
                               <div
@@ -840,11 +986,22 @@ export const AcademyView: React.FC = () => {
                                 className="rounded-xl bg-[#070c18] border border-slate-800 p-3.5 flex items-start justify-between gap-3"
                               >
                                 <div className="space-y-1 min-w-0">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">
                                       M{moduleNum}
                                     </span>
-                                    {done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                    {done && (
+                                      <span
+                                        className={`text-[9px] font-mono px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-0.5 ${
+                                          isVerified
+                                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                                            : 'border-slate-600 bg-slate-800/70 text-slate-300'
+                                        }`}
+                                      >
+                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                        {isVerified ? 'Verified' : 'Self-Checked'}
+                                      </span>
+                                    )}
                                     <span className="text-xs font-bold text-white leading-snug">{lesson.title}</span>
                                   </div>
                                   <p className="text-[11px] text-slate-400 leading-snug">{lesson.description}</p>
@@ -879,7 +1036,9 @@ export const AcademyView: React.FC = () => {
                                   {!done && (
                                     <button
                                       onClick={() =>
-                                        setProfile(prev => completeCurriculumLesson(prev, lesson.id, lesson.xpReward))
+                                        setProfile(prev =>
+                                          completeCurriculumLesson(prev, lesson.id, lesson.xpReward, false)
+                                        )
                                       }
                                       className="px-2 py-1 rounded-lg border border-slate-700 text-[10px] text-slate-300 hover:text-emerald-300 cursor-pointer"
                                     >
@@ -912,10 +1071,16 @@ export const AcademyView: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {usingLessonChords && activeLesson && (
+                <span className="px-2.5 py-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-[10px] font-mono text-cyan-200">
+                  Lesson Drill: {activeLesson.title}
+                </span>
+              )}
               <select
                 aria-label="Select song"
                 value={selectedSongId}
                 onChange={e => {
+                  if (activeLesson?.targetTab === 'waitmode') setActiveLesson(null);
                   setSelectedSongId(e.target.value);
                   setWaitIdx(0);
                   setWaitHits(0);
@@ -1043,7 +1208,9 @@ export const AcademyView: React.FC = () => {
                   key={mode}
                   onClick={() => {
                     setClefMode(mode);
-                    const nextPool = mode === 'treble' ? TREBLE_NOTES : mode === 'bass' ? BASS_NOTES : [...TREBLE_NOTES, ...BASS_NOTES];
+                    const treble = chromaticSight ? CHROMATIC_TREBLE_NOTES : TREBLE_NOTES;
+                    const bass = chromaticSight ? CHROMATIC_BASS_NOTES : BASS_NOTES;
+                    const nextPool = mode === 'treble' ? treble : mode === 'bass' ? bass : [...treble, ...bass];
                     setSightNote(nextPool[0]);
                     setSightStatus('idle');
                   }}
@@ -1054,6 +1221,24 @@ export const AcademyView: React.FC = () => {
                   {mode}
                 </button>
               ))}
+              <button
+                onClick={() => {
+                  const next = !chromaticSight;
+                  setChromaticSight(next);
+                  const treble = next ? CHROMATIC_TREBLE_NOTES : TREBLE_NOTES;
+                  const bass = next ? CHROMATIC_BASS_NOTES : BASS_NOTES;
+                  const nextPool = clefMode === 'treble' ? treble : clefMode === 'bass' ? bass : [...treble, ...bass];
+                  setSightNote(nextPool[0]);
+                  setSightStatus('idle');
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer border ${
+                  chromaticSight
+                    ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                {chromaticSight ? 'Chromatic (#/b)' : 'Natural Only'}
+              </button>
               <button
                 onClick={toggleSightMic}
                 className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer border ${
@@ -1078,16 +1263,25 @@ export const AcademyView: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 max-w-md mx-auto">
-            {[
-              { label: 'C', pc: 0 },
-              { label: 'D', pc: 2 },
-              { label: 'E', pc: 4 },
-              { label: 'F', pc: 5 },
-              { label: 'G', pc: 7 },
-              { label: 'A', pc: 9 },
-              { label: 'B', pc: 11 },
-            ].map(btn => (
+          <div
+            className={
+              chromaticSight
+                ? 'grid grid-cols-6 sm:grid-cols-12 gap-1.5 max-w-2xl mx-auto'
+                : 'grid grid-cols-7 gap-2 max-w-md mx-auto'
+            }
+          >
+            {(chromaticSight
+              ? SHARP_NOTES.map((label, pc) => ({ label, pc }))
+              : [
+                  { label: 'C', pc: 0 },
+                  { label: 'D', pc: 2 },
+                  { label: 'E', pc: 4 },
+                  { label: 'F', pc: 5 },
+                  { label: 'G', pc: 7 },
+                  { label: 'A', pc: 9 },
+                  { label: 'B', pc: 11 },
+                ]
+            ).map(btn => (
               <button
                 key={btn.label}
                 onClick={() => checkSightPitchClass(btn.pc)}
@@ -1107,7 +1301,7 @@ export const AcademyView: React.FC = () => {
             <div>
               <h2 className="text-sm font-bold text-white">Rhythm Sight-Reading &amp; Pocket Coach</h2>
               <p className="text-xs text-slate-400">
-                Listen to the 4-beat count-in, then tap the pad or Spacebar in sync with the written rhythm
+                Listen to the {activeRhythm.beatsPerBar ?? 4}-beat count-in, then tap the pad or Spacebar in sync with the written rhythm
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1135,7 +1329,7 @@ export const AcademyView: React.FC = () => {
                 }`}
               >
                 {rhythmRunning ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {rhythmRunning ? (rhythmPhase === 'countin' ? 'Count-In…' : 'Stop') : 'Start 4-Beat Count-In'}
+                {rhythmRunning ? (rhythmPhase === 'countin' ? 'Count-In…' : 'Stop') : `Start ${activeRhythm.beatsPerBar ?? 4}-Beat Count-In`}
               </button>
             </div>
           </div>
@@ -1209,7 +1403,7 @@ export const AcademyView: React.FC = () => {
               <button
                 onClick={() => {
                   activeVocalLane.targetMidis.forEach((m, i) => {
-                    window.setTimeout(() => playSingleNote(m, instrument, 0.55, 0.2), i * 380);
+                    scheduleTimeout(() => playSingleNote(m, instrument, 0.55, 0.2), i * 380);
                   });
                 }}
                 className="px-3 py-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-xs text-cyan-200 cursor-pointer"

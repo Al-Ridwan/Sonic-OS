@@ -254,6 +254,7 @@ export const TunerView: React.FC = () => {
 
   const streamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const startingMicRef = useRef(false);
   const rafRef = useRef<number>(0);
   const smoothBufferRef = useRef<number[]>([]);
 
@@ -279,8 +280,11 @@ export const TunerView: React.FC = () => {
   }, []);
 
   const startMic = async () => {
+    if (startingMicRef.current || micActive) return;
+    startingMicRef.current = true;
     setMicError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
+      startingMicRef.current = false;
       setMicError('Microphone API is unavailable in this browser. You can still tune by ear using the reference tones below.');
       return;
     }
@@ -311,12 +315,14 @@ export const TunerView: React.FC = () => {
       const timeBuf = new Float32Array(analyser.fftSize);
       const freqBuf = new Uint8Array(analyser.frequencyBinCount);
       let frame = 0;
+      let silentFrames = 0;
 
       const loop = () => {
         frame++;
         analyser.getFloatTimeDomainData(timeBuf);
         const res = detectPitchFromBuffer(timeBuf, ctx.sampleRate);
         if (res.freq) {
+          silentFrames = 0;
           const hist = smoothBufferRef.current;
           hist.push(res.freq);
           if (hist.length > 5) hist.shift();
@@ -325,6 +331,12 @@ export const TunerView: React.FC = () => {
           const info = freqToNoteInfo(medianFreq, a4Ref.current, flatsRef.current);
           setDetected({ freq: medianFreq, info });
           setStrobePhase(p => (p + info.cents * 0.45 + 360) % 360);
+        } else {
+          silentFrames++;
+          if (silentFrames === 12) {
+            smoothBufferRef.current = [];
+            setDetected(null);
+          }
         }
 
         // Live Audio-to-Chord Chromagram check every 6 frames
@@ -339,6 +351,8 @@ export const TunerView: React.FC = () => {
       rafRef.current = requestAnimationFrame(loop);
     } catch {
       setMicError('Microphone access was denied or no mic was found. Allow microphone permission in your browser, or use the reference tones below.');
+    } finally {
+      startingMicRef.current = false;
     }
   };
 
@@ -579,7 +593,10 @@ export const TunerView: React.FC = () => {
                         : 'bg-slate-900/90 border-cyan-500/30 hover:border-cyan-400 text-cyan-200'
                     }`}
                   >
-                    {s.name} <span className="text-slate-500 text-[10px]">{s.freq.toFixed(0)}Hz</span>
+                    {s.name}{' '}
+                    <span className="text-slate-500 text-[10px]">
+                      {((s.freq * a4Hz) / 440).toFixed(0)}Hz
+                    </span>
                   </button>
                 );
               })}

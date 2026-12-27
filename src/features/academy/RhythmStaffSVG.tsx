@@ -9,7 +9,10 @@ export const RhythmStaffSVG: React.FC<{
   const startX = 48;
   const endX = 412;
   const spanX = endX - startX;
-  const beatToX = (beat: number) => startX + (beat / 4) * spanX;
+  const totalBeats = pattern.beatsPerBar ?? 4;
+  const denom = totalBeats === 6 || totalBeats === 7 ? 8 : 4;
+  const beatToX = (beat: number) => startX + (beat / totalBeats) * spanX;
+  const beatMarkers = Array.from({ length: totalBeats }, (_, b) => b);
 
   return (
     <svg
@@ -18,19 +21,19 @@ export const RhythmStaffSVG: React.FC<{
       role="img"
       aria-label={`Rhythm notation for ${pattern.title}`}
     >
-      {/* Time Signature 4/4 */}
+      {/* Time Signature */}
       <text x="16" y="48" fill="#cbd5e1" fontSize="18" fontWeight="bold" fontFamily="monospace">
-        4
+        {totalBeats}
       </text>
       <text x="16" y="68" fill="#cbd5e1" fontSize="18" fontWeight="bold" fontFamily="monospace">
-        4
+        {denom}
       </text>
 
       {/* Percussion Staff Line */}
       <line x1="38" y1="56" x2="424" y2="56" stroke="rgba(148,163,184,0.45)" strokeWidth="1.5" />
 
-      {/* Beat Grid Markers 1, 2, 3, 4 */}
-      {[0, 1, 2, 3].map(b => {
+      {/* Beat Grid Markers */}
+      {beatMarkers.map(b => {
         const x = beatToX(b);
         return (
           <g key={b}>
@@ -43,7 +46,7 @@ export const RhythmStaffSVG: React.FC<{
       })}
 
       {/* Playhead Cursor */}
-      {activeBeat !== null && activeBeat >= 0 && activeBeat <= 4 && (
+      {activeBeat !== null && activeBeat >= 0 && activeBeat <= totalBeats && (
         <line
           x1={beatToX(activeBeat)}
           y1="14"
@@ -80,7 +83,7 @@ export const RhythmStaffSVG: React.FC<{
       {tappedBeats.map((tb, idx) => (
         <circle
           key={idx}
-          cx={beatToX(Math.max(0, Math.min(3.95, tb)))}
+          cx={beatToX(Math.max(0, Math.min(totalBeats - 0.05, tb)))}
           cy="78"
           r="4"
           fill="#34d399"

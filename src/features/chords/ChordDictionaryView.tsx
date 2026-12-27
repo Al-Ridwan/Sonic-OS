@@ -4,7 +4,7 @@ import { playChordAudio, type StrumMode } from '../../audio/synth';
 import { GuitarChordSVG } from '../../components/GuitarChordSVG';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
-import { useApp } from '../../context/AppContext';
+import { useMidi, useStudio } from '../../context/AppContext';
 import {
   CHORD_CATEGORIES,
   CHORD_QUALITIES,
@@ -20,7 +20,8 @@ import { FLAT_NOTES, mod12, pitchClassToName, SHARP_NOTES } from '../../theory/n
 import { STANDARD_GUITAR_HIGH_TO_LOW } from '../../theory/scales';
 
 export const ChordDictionaryView: React.FC = () => {
-  const { instrument, preferFlats, setPreferFlats, selectedChord, openChord, activeMidiNotes } = useApp();
+  const { instrument, preferFlats, setPreferFlats, selectedChord, openChord } = useStudio();
+  const { activeMidiNotes } = useMidi();
   const [subMode, setSubMode] = useState<'browse' | 'reverse'>('browse');
   const [category, setCategory] = useState<ChordCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,8 +51,10 @@ export const ChordDictionaryView: React.FC = () => {
     [rootPc, qualityId]
   );
 
-  const activeGuitarVoicing = guitarVoicings[variantIdx % guitarVoicings.length];
-  const activePianoVoicing = pianoInversions[variantIdx % pianoInversions.length];
+  const activeGuitarVoicing =
+    guitarVoicings.length > 0 ? guitarVoicings[variantIdx % guitarVoicings.length] : null;
+  const activePianoVoicing =
+    pianoInversions.length > 0 ? pianoInversions[variantIdx % pianoInversions.length] : null;
 
   const handleQuickSearch = (val: string) => {
     setSearchQuery(val);
@@ -69,9 +72,9 @@ export const ChordDictionaryView: React.FC = () => {
 
   const handlePlay = () => {
     if (instrument === 'guitar') {
-      playChordAudio(activeGuitarVoicing.midiNotes, 'guitar', undefined, strumMode);
+      playChordAudio(activeGuitarVoicing?.midiNotes ?? chordData.midiNotes, 'guitar', undefined, strumMode);
     } else {
-      playChordAudio(activePianoVoicing.midiNotes, 'piano', undefined, strumMode);
+      playChordAudio(activePianoVoicing?.midiNotes ?? chordData.midiNotes, 'piano', undefined, strumMode);
     }
   };
 
@@ -219,8 +222,10 @@ export const ChordDictionaryView: React.FC = () => {
                   </button>
                   <span className="text-xs font-mono text-slate-300 px-1.5">
                     {instrument === 'guitar'
-                      ? `${(variantIdx % guitarVoicings.length) + 1}/${guitarVoicings.length} ${activeGuitarVoicing.label}`
-                      : activePianoVoicing.label}
+                      ? activeGuitarVoicing
+                        ? `${(variantIdx % guitarVoicings.length) + 1}/${guitarVoicings.length} ${activeGuitarVoicing.label}`
+                        : 'No voicing'
+                      : activePianoVoicing?.label ?? 'Root Position'}
                   </span>
                   <button
                     onClick={() => {
@@ -263,15 +268,19 @@ export const ChordDictionaryView: React.FC = () => {
 
             <div className="flex justify-center items-center min-h-[210px]">
               {instrument === 'guitar' ? (
-                <GuitarChordSVG
-                  voicing={activeGuitarVoicing}
-                  rootPc={rootPc}
-                  preferFlats={preferFlats}
-                  leftHanded={leftHanded}
-                />
+                activeGuitarVoicing ? (
+                  <GuitarChordSVG
+                    voicing={activeGuitarVoicing}
+                    rootPc={rootPc}
+                    preferFlats={preferFlats}
+                    leftHanded={leftHanded}
+                  />
+                ) : (
+                  <span className="text-xs text-slate-400">No guitar diagram for this voicing.</span>
+                )
               ) : (
                 <PianoKeyboardSVG
-                  activeMidiNotes={activePianoVoicing.midiNotes}
+                  activeMidiNotes={activePianoVoicing?.midiNotes ?? chordData.midiNotes}
                   rootPc={rootPc}
                   octaves={2}
                   startOctave={3}

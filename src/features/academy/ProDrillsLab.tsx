@@ -78,6 +78,7 @@ export const ProDrillsLab: React.FC<{
 
   // #8 DICTATION TRAINER
   const [dictIdx, setDictIdx] = useState(0);
+  const [dictKeyOffset, setDictKeyOffset] = useState(0);
   const activeDict = DICTATION_PROGS[dictIdx] ?? DICTATION_PROGS[0];
   const [userGuess, setUserGuess] = useState<string[]>([]);
   const [dictStatus, setDictStatus] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export const ProDrillsLab: React.FC<{
     dictTimersRef.current = [];
     activeDict.chords.forEach((c, idx) => {
       const id = window.setTimeout(() => {
-        const data = getChordData(c.rootPc, c.qualityId, false);
+        const data = getChordData(mod12(c.rootPc + dictKeyOffset), c.qualityId, false);
         playChordAudio(data.midiNotes, instrument, 1.15);
       }, idx * 950);
       dictTimersRef.current.push(id);
@@ -101,10 +102,11 @@ export const ProDrillsLab: React.FC<{
     setUserGuess(next);
     if (next.length === 4) {
       const ok = next.every((r, i) => r === activeDict.romans[i]);
+      const keyName = SHARP_NOTES[mod12(dictKeyOffset)];
       setDictStatus(
         ok
-          ? `Nailed it! ${activeDict.romans.join(' – ')} (+25 XP)`
-          : `Answer was ${activeDict.romans.join(' – ')}. Try the next mystery progression!`
+          ? `Nailed it! ${activeDict.romans.join(' – ')} in ${keyName} (+25 XP)`
+          : `Answer was ${activeDict.romans.join(' – ')} (Key of ${keyName}). Try the next mystery progression!`
       );
       onUpdateProfile(recordSkillAttempt(profile, 'dictation', activeDict.id, ok, 3500, 25));
     }
@@ -171,7 +173,8 @@ export const ProDrillsLab: React.FC<{
     ];
   }, [profile]);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const nowDate = new Date();
+  const todayIso = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
   const [completedWorkoutIds, setCompletedWorkoutIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('sonic-os-daily-workout-v1');
@@ -204,6 +207,8 @@ export const ProDrillsLab: React.FC<{
   const sprintTimerRef = useRef<number | null>(null);
   const sprintScoreRef = useRef(0);
   sprintScoreRef.current = sprintScore;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
 
   const pickNextSprintTarget = () => {
     setSprintTargetPc(Math.floor(Math.random() * 12));
@@ -226,7 +231,7 @@ export const ProDrillsLab: React.FC<{
       setSprintSecLeft(prev => {
         if (prev <= 1) {
           stopSprint();
-          onUpdateProfile(recordSprintScore(profile, sprintScoreRef.current));
+          onUpdateProfile(recordSprintScore(profileRef.current, sprintScoreRef.current));
           return 0;
         }
         return prev - 1;
@@ -268,7 +273,7 @@ export const ProDrillsLab: React.FC<{
           <div>
             <h2 className="text-sm font-bold text-white">Chord-Progression Dictation Trainer (By Ear)</h2>
             <p className="text-xs text-slate-400">
-              Listen to the 4-chord mystery progression, then reconstruct its Roman numerals in exact order
+              Listen to the 4-chord mystery progression (randomized across all 12 keys), then reconstruct its Roman numerals in exact order
             </p>
           </div>
           <div className="flex gap-2">
@@ -278,6 +283,7 @@ export const ProDrillsLab: React.FC<{
             <button
               onClick={() => {
                 setDictIdx(i => (i + 1) % DICTATION_PROGS.length);
+                setDictKeyOffset(Math.floor(Math.random() * 12));
                 setUserGuess([]);
                 setDictStatus(null);
               }}

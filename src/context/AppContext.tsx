@@ -290,20 +290,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const soundPack: MetroSoundPack = store.preferences.soundPack ?? 'click';
   const polyrhythm: PolyrhythmMode = store.preferences.polyrhythm ?? 'none';
 
-  const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(() =>
-    Array.from({ length: beatsPerBar }, (_, i) => (i === 0 ? 'accent' : 'normal'))
-  );
-  const [speedTrainer, setSpeedTrainer] = useState<SpeedTrainerState>({
+  const [beatAccents, setBeatAccents] = useState<BeatAccent[]>(() => {
+    const saved = store.preferences.beatAccents as BeatAccent[] | undefined;
+    if (Array.isArray(saved) && saved.length > 0) {
+      return Array.from({ length: beatsPerBar }, (_, i) => saved[i] ?? (i === 0 ? 'accent' : 'normal'));
+    }
+    return Array.from({ length: beatsPerBar }, (_, i) => (i === 0 ? 'accent' : 'normal'));
+  });
+  const [speedTrainer, setSpeedTrainer] = useState<SpeedTrainerState>(() => ({
     enabled: false,
     stepBpm: 4,
     everyBars: 4,
     maxBpm: 180,
-  });
-  const [gapClick, setGapClick] = useState<GapClickState>({
+    ...(store.preferences.speedTrainer ?? {}),
+  }));
+  const [gapClick, setGapClick] = useState<GapClickState>(() => ({
     enabled: false,
     playBars: 3,
     muteBars: 1,
-  });
+    ...(store.preferences.gapClick ?? {}),
+  }));
+
+  // Persist practice settings into store.preferences (skipping redundant writes)
+  useEffect(() => {
+    setStore(prev => {
+      const nextAcc = JSON.stringify(beatAccents);
+      const nextSt = JSON.stringify(speedTrainer);
+      const nextGc = JSON.stringify(gapClick);
+      if (
+        JSON.stringify(prev.preferences.beatAccents) === nextAcc &&
+        JSON.stringify(prev.preferences.speedTrainer) === nextSt &&
+        JSON.stringify(prev.preferences.gapClick) === nextGc
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        preferences: { ...prev.preferences, beatAccents, speedTrainer, gapClick },
+      };
+    });
+  }, [beatAccents, speedTrainer, gapClick]);
 
   // High-frequency Transport state
   const [metroRunning, setMetroRunning] = useState(false);
@@ -367,6 +393,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
+
+  // Keep beatAccents length aligned if beatsPerBar changes via cloud sync or snapshot recall
+  const activeBeatsPerBar = store.preferences.beatsPerBar ?? 4;
+  useEffect(() => {
+    setBeatAccents(prev =>
+      prev.length === activeBeatsPerBar
+        ? prev
+        : Array.from(
+            { length: activeBeatsPerBar },
+            (_, i) => prev[i] ?? (i === 0 ? 'accent' : 'normal')
+          )
+    );
+  }, [activeBeatsPerBar]);
+
+  // Keep screen awake during active metronome or drone practice sessions
+  useEffect(() => {
+    if (!metroRunning && !droneOn) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let active = true;
+    const acquire = async () => {
+      try {
+        if (active && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+          sentinel = await navigator.wakeLock.request('screen');
+        }
+      } catch {
+        // ignore if battery saver or browser blocks wake lock
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      void sentinel?.release();
+    };
+  }, [metroRunning, droneOn]);
 
   // Sync metronome config
   useEffect(() => {
@@ -496,11 +561,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setInstrument = useCallback((instrument: InstrumentMode) => {
-    const defaultVoice: SoundVoice = instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar';
-    setStore(prev => ({
-      ...prev,
-      preferences: { ...prev.preferences, instrument, soundVoice: defaultVoice },
-    }));
+    setStore(prev => {
+      const curVoice: SoundVoice =
+        prev.preferences.soundVoice ?? (instrument === 'piano' ? 'grand-piano' : 'acoustic-guitar');
+      const isGuitarVoice =
+        curVoice === 'acoustic-guitar' ||
+        curVoice === 'electric-guitar' ||
+        curVoice === 'nylon-guitar';
+      const isPianoVoice = curVoice === 'grand-piano' || curVoice === 'epiano';
+      // Only swap default voice when crossing guitar <-> piano families so custom choices survive
+      const nextVoice: SoundVoice =
+        instrument === 'piano' && isGuitarVoice
+          ? 'grand-piano'
+          : instrument === 'guitar' && isPianoVoice
+            ? 'acoustic-guitar'
+            : curVoice;
+      return {
+        ...prev,
+        preferences: { ...prev.preferences, instrument, soundVoice: nextVoice },
+      };
+    });
   }, []);
 
   const setPreferFlats = useCallback((preferFlats: boolean) => {
@@ -508,7 +588,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setA4Hz = useCallback((hz: number) => {
-    const clamped = Math.max(430, Math.min(450, Math.round(hz)));
+    const clamped = Math.max(430, Math.min(450, Math.round(hz * 10) / 10));
     setStore(prev => ({ ...prev, preferences: { ...prev.preferences, a4Hz: clamped } }));
   }, []);
 

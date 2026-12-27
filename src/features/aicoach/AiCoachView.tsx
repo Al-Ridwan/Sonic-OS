@@ -19,6 +19,7 @@ import {
   draftLyricsWithNeuralCoach,
   generateOfflineSongwriterDraft,
   generateStyleProgression,
+  getLoadedNeuralCoachState,
   loadNeuralCoachModel,
   NEURAL_COACH_MODELS,
   reharmonizeChordSymbols,
@@ -57,7 +58,7 @@ const REHARM_OPTIONS: { id: ReharmFlavor; label: string }[] = [
 ];
 
 export const AiCoachView: React.FC = () => {
-  const { bpm, setBpm, toggleMetronome, metroRunning, instrument, saveSong, setActiveTab, sendToTransposer } =
+  const { bpm, setBpm, toggleMetronome, metroRunning, instrument, preferFlats, saveSong, setActiveTab, sendToTransposer } =
     useStudio();
 
   const [refreshTick, setRefreshTick] = useState(0);
@@ -79,11 +80,20 @@ export const AiCoachView: React.FC = () => {
   const generated = useMemo(() => generateStyleProgression(keyRoot, style), [keyRoot, style]);
   const activeChords = customChords ?? generated.chords.map(c => c.symbol);
 
-  // Opt-in Offline Micro-LLM state
-  const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_NEURAL_COACH_MODEL);
-  const [neuralState, setNeuralState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [neuralProgress, setNeuralProgress] = useState<string>('');
-  const [neuralDevice, setNeuralDevice] = useState<string>(detectWebGpuSupport() ? 'webgpu' : 'wasm');
+  // Opt-in Offline Micro-LLM state (hydrate from worker singleton if still loaded across tab switches)
+  const initialNeural = getLoadedNeuralCoachState();
+  const [selectedModelId, setSelectedModelId] = useState<string>(
+    initialNeural?.modelId ?? DEFAULT_NEURAL_COACH_MODEL
+  );
+  const [neuralState, setNeuralState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    initialNeural ? 'ready' : 'idle'
+  );
+  const [neuralProgress, setNeuralProgress] = useState<string>(
+    initialNeural ? `Neural Pack active (${initialNeural.device.toUpperCase()})` : ''
+  );
+  const [neuralDevice, setNeuralDevice] = useState<string>(
+    initialNeural?.device ?? (detectWebGpuSupport() ? 'webgpu' : 'wasm')
+  );
   const [lyricsBusy, setLyricsBusy] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
@@ -109,7 +119,7 @@ export const AiCoachView: React.FC = () => {
   };
 
   const handleAuditionChord = (rootPc: number, qualityId: string) => {
-    const data = getChordData(rootPc, qualityId, false);
+    const data = getChordData(rootPc, qualityId, preferFlats);
     playChordAudio(data.midiNotes, instrument, 1.6);
   };
 
@@ -125,7 +135,11 @@ export const AiCoachView: React.FC = () => {
         beats: 4,
       };
     });
-    localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+    try {
+      localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+    } catch {
+      // ignore storage quota errors
+    }
     window.dispatchEvent(new CustomEvent('sonic-os-songwriter-updated'));
     setStatusBanner(`Sent ${bars.length} composed bars (${activeChords.join(' – ')}) to Songwriter & MIDI.`);
     setActiveTab('songwriter');
@@ -263,7 +277,9 @@ export const AiCoachView: React.FC = () => {
             disabled={neuralState === 'loading'}
             onChange={e => {
               setSelectedModelId(e.target.value);
-              if (neuralState === 'ready') setNeuralState('idle');
+              if (neuralState === 'ready') {
+                void handleUnloadNeuralPack();
+              }
             }}
             className="rounded-xl bg-[#060a14] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
           >

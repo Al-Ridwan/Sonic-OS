@@ -8,7 +8,7 @@ import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
 import { useStudio } from '../../context/AppContext';
 import { KALIMBA_LAYOUTS } from '../../theory/kalimba';
 import { downloadMidiFile } from '../../theory/midiExport';
-import { freqToNoteInfo } from '../../theory/notes';
+import { freqToNoteInfo, mod12, pitchClassToName } from '../../theory/notes';
 
 interface CapturedNote {
   id: number;
@@ -75,6 +75,10 @@ export const TranscriberView: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const startingRef = useRef(false);
+  const a4Ref = useRef(a4Hz);
+  a4Ref.current = a4Hz;
   const rafRef = useRef<number>(0);
   const startTsRef = useRef<number>(0);
   const lastCaptureRef = useRef<{ midi: number; ts: number }>({ midi: -1, ts: 0 });
@@ -88,6 +92,12 @@ export const TranscriberView: React.FC = () => {
 
   const stopListening = () => {
     cancelAnimationFrame(rafRef.current);
+    try {
+      micSourceRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    micSourceRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     setListening(false);
@@ -98,13 +108,19 @@ export const TranscriberView: React.FC = () => {
       stopListening();
       return;
     }
+    if (startingRef.current) return;
+    startingRef.current = true;
     setErr(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      streamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
+      micSourceRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 4096;
       src.connect(analyser);
@@ -117,7 +133,7 @@ export const TranscriberView: React.FC = () => {
         analyser.getFloatTimeDomainData(buf);
         const pitch = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (pitch.freq && pitch.rms > 0.025) {
-          const info = freqToNoteInfo(pitch.freq, a4Hz, false);
+          const info = freqToNoteInfo(pitch.freq, a4Ref.current, false);
           const label = `${info.note}${info.octave}`;
           setLiveNote(label);
           const now = performance.now();
@@ -143,6 +159,8 @@ export const TranscriberView: React.FC = () => {
     } catch {
       setErr('Microphone permission denied.');
       stopListening();
+    } finally {
+      startingRef.current = false;
     }
   };
 
@@ -164,17 +182,24 @@ export const TranscriberView: React.FC = () => {
     if (notes.length === 0) return;
     stopPlayback();
     setIsPlaying(true);
-    const stepMs = Math.round((60 / Math.max(50, bpm)) * 500);
+    const tBase = notes[0].timeSec;
+    let maxEndMs = 0;
     notes.forEach((n, idx) => {
+      const startMs = Math.max(0, (n.timeSec - tBase) * 1000);
+      const durSec =
+        idx + 1 < notes.length
+          ? Math.max(0.14, Math.min(2.2, notes[idx + 1].timeSec - n.timeSec))
+          : 0.7;
+      maxEndMs = Math.max(maxEndMs, startMs + durSec * 1000);
       const id = window.setTimeout(() => {
-        playSingleNote(n.midi, instrument, 0.9, 0.16);
-      }, idx * stepMs);
+        playSingleNote(n.midi, instrument, durSec, 0.16);
+      }, startMs);
       playTimersRef.current.push(id);
     });
     const endId = window.setTimeout(() => {
       setIsPlaying(false);
       playTimersRef.current = [];
-    }, notes.length * stepMs + 250);
+    }, maxEndMs + 200);
     playTimersRef.current.push(endId);
   };
 
@@ -185,11 +210,13 @@ export const TranscriberView: React.FC = () => {
 
   const handleExportMidi = () => {
     if (notes.length === 0) return;
-    downloadMidiFile(
-      notes.map(n => ({ midiNotes: [n.midi], beats: 1 })),
-      bpm,
-      'sonic-os-transcribed-melody.mid'
-    );
+    const beatsPerSec = Math.max(50, bpm) / 60;
+    const midiEvents = notes.map((n, i) => {
+      const dt = i + 1 < notes.length ? Math.max(0.12, notes[i + 1].timeSec - n.timeSec) : 0.5;
+      const beats = Math.max(0.25, Math.min(4, Number((dt * beatsPerSec).toFixed(2))));
+      return { midiNotes: [n.midi], beats };
+    });
+    downloadMidiFile(midiEvents, bpm, 'sonic-os-transcribed-melody.mid');
   };
 
   const handlePolyphonicFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -202,16 +229,12 @@ export const TranscriberView: React.FC = () => {
       const ctx = getAudioContext();
       const decoded = await ctx.decodeAudioData(ab);
       const res = await transcribePolyphonicAudioBuffer(decoded);
-      const converted: CapturedNote[] = res.notes.map((ev, i) => {
-        const freq = 440 * Math.pow(2, (ev.midi - 69) / 12);
-        const info = freqToNoteInfo(freq, a4Hz, false);
-        return {
-          id: Date.now() + i,
-          midi: ev.midi,
-          label: `${info.note}${info.octave}`,
-          timeSec: ev.timeSec,
-        };
-      });
+      const converted: CapturedNote[] = res.notes.map((ev, i) => ({
+        id: Date.now() + i,
+        midi: ev.midi,
+        label: `${pitchClassToName(mod12(ev.midi), false)}${Math.floor(ev.midi / 12) - 1}`,
+        timeSec: ev.timeSec,
+      }));
       setNotes(converted);
       setPolyEngineLabel(
         res.engine === 'onnx-basic-pitch'

@@ -802,6 +802,11 @@ export async function draftLyricsWithNeuralCoach(
 
 let coachWorker: Worker | null = null;
 let coachReqSeq = 0;
+let loadedNeuralModel: { modelId: string; device: string } | null = null;
+
+export function getLoadedNeuralCoachState(): { modelId: string; device: string } | null {
+  return loadedNeuralModel;
+}
 const coachPending = new Map<
   string,
   {
@@ -862,9 +867,12 @@ export async function loadNeuralCoachModel(
     coachPending.set(id, { resolve, reject, onProgress });
     worker.postMessage({ id, type: 'load', modelId });
   });
+  const device = String(res.device || 'wasm');
+  const resolvedModelId = String(res.modelId || modelId);
+  loadedNeuralModel = { modelId: resolvedModelId, device };
   return {
-    device: String(res.device || 'wasm'),
-    modelId: String(res.modelId || modelId),
+    device,
+    modelId: resolvedModelId,
   };
 }
 
@@ -911,4 +919,5 @@ export async function unloadNeuralCoachModel(): Promise<void> {
   coachWorker.terminate();
   coachWorker = null;
   coachPending.clear();
+  loadedNeuralModel = null;
 }

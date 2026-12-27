@@ -59,8 +59,14 @@ export const BandSyncView: React.FC = () => {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const midiAccessRef = useRef<MIDIAccess | null>(null);
+  const signalTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const cleanupPeer = () => {
+    if (signalTimerRef.current !== null) {
+      window.clearTimeout(signalTimerRef.current);
+      signalTimerRef.current = null;
+    }
     dcRef.current?.close();
     pcRef.current?.close();
     dcRef.current = null;
@@ -69,7 +75,13 @@ export const BandSyncView: React.FC = () => {
     setRole('idle');
   };
 
-  useEffect(() => () => cleanupPeer(), []);
+  useEffect(
+    () => () => {
+      cleanupPeer();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    },
+    []
+  );
 
   const wireDataChannel = (dc: RTCDataChannel) => {
     dcRef.current = dc;
@@ -99,24 +111,30 @@ export const BandSyncView: React.FC = () => {
 
   const startHostOffer = async () => {
     cleanupPeer();
-    const pc = new RTCPeerConnection({ iceServers: [] }); // 100% local LAN / zero cloud STUN
-    pcRef.current = pc;
-    setRole('host');
-    const dc = pc.createDataChannel('sonic-os-band-sync');
-    wireDataChannel(dc);
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] }); // 100% local LAN / zero cloud STUN
+      pcRef.current = pc;
+      setRole('host');
+      const dc = pc.createDataChannel('sonic-os-band-sync');
+      wireDataChannel(dc);
 
-    pc.onicecandidate = () => {
-      if (pc.iceGatheringState === 'complete' && pc.localDescription) {
-        setLocalSignal(btoa(JSON.stringify(pc.localDescription)));
-      }
-    };
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    window.setTimeout(() => {
-      if (pc.localDescription) {
-        setLocalSignal(btoa(JSON.stringify(pc.localDescription)));
-      }
-    }, 350);
+      pc.onicecandidate = () => {
+        if (pc.iceGatheringState === 'complete' && pc.localDescription) {
+          setLocalSignal(btoa(JSON.stringify(pc.localDescription)));
+        }
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      signalTimerRef.current = window.setTimeout(() => {
+        signalTimerRef.current = null;
+        if (pc.localDescription) {
+          setLocalSignal(btoa(JSON.stringify(pc.localDescription)));
+        }
+      }, 350);
+    } catch {
+      setCueLog(prev => ['Could not create WebRTC offer in this browser.', ...prev.slice(0, 7)]);
+      cleanupPeer();
+    }
   };
 
   const acceptOfferAsGuest = async () => {
@@ -136,13 +154,15 @@ export const BandSyncView: React.FC = () => {
       await pc.setRemoteDescription(desc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      window.setTimeout(() => {
+      signalTimerRef.current = window.setTimeout(() => {
+        signalTimerRef.current = null;
         if (pc.localDescription) {
           setLocalSignal(btoa(JSON.stringify(pc.localDescription)));
         }
       }, 350);
     } catch {
       setCueLog(prev => ['Invalid Offer code pasted.', ...prev.slice(0, 7)]);
+      cleanupPeer();
     }
   };
 
@@ -293,9 +313,13 @@ export const BandSyncView: React.FC = () => {
               {localSignal && (
                 <button
                   onClick={() => {
-                    navigator.clipboard?.writeText(localSignal);
+                    navigator.clipboard?.writeText(localSignal).catch(() => {});
                     setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1200);
+                    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                    copyTimerRef.current = window.setTimeout(() => {
+                      copyTimerRef.current = null;
+                      setCopied(false);
+                    }, 1200);
                   }}
                   className="text-cyan-300 flex items-center gap-1 cursor-pointer"
                 >
@@ -447,17 +471,37 @@ export const BandSyncView: React.FC = () => {
         {patches.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-1">
             {patches.map(p => (
-              <button
+              <div
                 key={p.id}
-                onClick={() => {
-                  setProgramNum(p.program);
-                  setSysexHex(p.sysexHex);
-                  sendProgramChange(p.program);
-                }}
-                className="px-2.5 py-1 rounded-lg border border-slate-700 hover:border-cyan-400 text-xs text-slate-200 cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-700 hover:border-cyan-400 text-xs text-slate-200"
               >
-                {p.name} (PC {p.program})
-              </button>
+                <button
+                  onClick={() => {
+                    setProgramNum(p.program);
+                    setSysexHex(p.sysexHex);
+                    sendProgramChange(p.program);
+                  }}
+                  className="cursor-pointer"
+                >
+                  {p.name} (PC {p.program})
+                </button>
+                <button
+                  onClick={() => {
+                    const next = patches.filter(x => x.id !== p.id);
+                    setPatches(next);
+                    try {
+                      localStorage.setItem(SYSEX_STORAGE_KEY, JSON.stringify(next));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  aria-label={`Delete patch ${p.name}`}
+                  title={`Delete ${p.name}`}
+                  className="text-slate-500 hover:text-rose-300 cursor-pointer pl-1"
+                >
+                  ×
+                </button>
+              </div>
             ))}
           </div>
         )}

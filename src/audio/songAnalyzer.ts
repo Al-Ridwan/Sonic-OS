@@ -72,6 +72,16 @@ const CHORD_TEMPLATES: ChordTemplateDef[] = [
     requiredSeventhOffset: null,
   },
   {
+    qualityId: '5',
+    suffix: '5',
+    intervals: [0, 7],
+    weights: [1.25, 1.0],
+    penalty: 0.075,
+    definingThirdOffset: 7, // checks root + 5th completeness instead of a 3rd
+    conflictingOffsets: [3, 4], // yields to Major/Minor if a real 3rd is present
+    requiredSeventhOffset: null,
+  },
+  {
     qualityId: 'sus4',
     suffix: 'sus4',
     intervals: [0, 5, 7],
@@ -264,6 +274,11 @@ function isChordDiatonicToKey(
   const iv = mod12(chordRoot - keyRoot);
   const isMin = qualityId === 'Minor' || qualityId === 'm7';
   const isMaj = qualityId === 'Major' || qualityId === 'maj7' || qualityId === '7';
+  if (qualityId === '5') {
+    return !isMinorKey
+      ? iv === 0 || iv === 2 || iv === 4 || iv === 5 || iv === 7 || iv === 9
+      : iv === 0 || iv === 3 || iv === 5 || iv === 7 || iv === 8 || iv === 10;
+  }
   if (qualityId === 'sus4') {
     return !isMinorKey
       ? iv === 0 || iv === 2 || iv === 5 || iv === 7 || iv === 9
@@ -551,13 +566,15 @@ function scoreChordEmission(
   const weakSusPenalty =
     st.qualityId === 'sus4' && thirdVal < 0.56 ? 0.24 : 0;
 
+  const conflictWeight = st.qualityId === '5' ? 0.34 : 0.22;
+
   return (
     inScore +
     triadCompleteness +
     bassScore +
     diatonicBonus -
     0.33 * meanOut -
-    0.22 * conflictMax -
+    conflictWeight * conflictMax -
     st.penalty -
     missingSeventhPenalty -
     weakSusPenalty

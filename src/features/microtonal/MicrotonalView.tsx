@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Globe, Upload, Play } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
 import { getChannelInput } from '../../audio/studioBus';
@@ -92,6 +92,16 @@ function playMicrotonalFreq(freq: number, dur = 1.4): void {
   osc.connect(gain);
   osc2.connect(g2).connect(gain);
   gain.connect(getChannelInput('other', ctx));
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      osc2.disconnect();
+      g2.disconnect();
+      gain.disconnect();
+    } catch {
+      // ignore
+    }
+  };
   osc.start(t0);
   osc2.start(t0);
   osc.stop(t0 + dur + 0.05);
@@ -105,6 +115,14 @@ export const MicrotonalView: React.FC = () => {
   const [rootHz, setRootHz] = useState<number>(() => Number((a4Hz * Math.pow(2, -9 / 12)).toFixed(2))); // C4
   const [sclNotice, setSclNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const scaleTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      scaleTimersRef.current.forEach(id => window.clearTimeout(id));
+      scaleTimersRef.current = [];
+    };
+  }, []);
 
   const activeScale = scales.find(s => s.id === selectedId) ?? scales[0];
 
@@ -127,9 +145,12 @@ export const MicrotonalView: React.FC = () => {
   };
 
   const handlePlayScale = () => {
+    scaleTimersRef.current.forEach(id => window.clearTimeout(id));
+    scaleTimersRef.current = [];
     activeScale.cents.forEach((c, idx) => {
       const hz = rootHz * Math.pow(2, c / 1200);
-      window.setTimeout(() => playMicrotonalFreq(hz, 0.85), idx * 240);
+      const id = window.setTimeout(() => playMicrotonalFreq(hz, 0.85), idx * 240);
+      scaleTimersRef.current.push(id);
     });
   };
 

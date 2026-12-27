@@ -68,6 +68,7 @@ interface BusGraph {
   convolver: ConvolverNode;
   master: GainNode;
   limiter: DynamicsCompressorNode;
+  analyser: AnalyserNode;
   recordDest: MediaStreamAudioDestinationNode;
 }
 
@@ -120,10 +121,15 @@ function makeImpulse(ctx: AudioContext): AudioBuffer {
   const seconds = 1.7;
   const length = Math.floor(ctx.sampleRate * seconds);
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  // 1-pole lowpass (~3.5 kHz) warms the reverb tail instead of fizzy white noise
+  const lpAlpha = 1 - Math.exp((-2 * Math.PI * 3500) / ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
+    let lp = 0;
     for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.6);
+      const sample = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.6);
+      lp += lpAlpha * (sample - lp);
+      data[i] = lp;
     }
   }
   return buffer;
@@ -171,6 +177,9 @@ function buildGraph(ctx: AudioContext): BusGraph {
   limiter.ratio.value = 8;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 128;
+  analyser.smoothingTimeConstant = 0.78;
   const recordDest = ctx.createMediaStreamDestination();
 
   MIXER_CHANNELS.forEach(({ id }) => {
@@ -212,6 +221,7 @@ function buildGraph(ctx: AudioContext): BusGraph {
   dry.connect(master);
   master.connect(limiter);
   limiter.connect(ctx.destination);
+  limiter.connect(analyser);
   limiter.connect(recordDest);
 
   const built: BusGraph = {
@@ -229,6 +239,7 @@ function buildGraph(ctx: AudioContext): BusGraph {
     convolver,
     master,
     limiter,
+    analyser,
     recordDest,
   };
   return built;
@@ -254,6 +265,10 @@ export function getChannelInput(channel: MixerChannelId, ctx = getAudioContext()
 
 export function getMasterRecordStream(): MediaStream {
   return ensureGraph(getAudioContext()).recordDest.stream;
+}
+
+export function getMasterAnalyser(): AnalyserNode {
+  return ensureGraph(getAudioContext()).analyser;
 }
 
 export function setMixerState(next: StudioMixerState): void {

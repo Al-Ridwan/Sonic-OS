@@ -5,6 +5,7 @@ import { getAudioContext } from '../../audio/context';
 import { getChannelInput } from '../../audio/studioBus';
 import { encodeAudioBuffersToWav } from '../../audio/wavExport';
 import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
+import { showToast } from '../../components/studioDialogBus';
 import { useStudio } from '../../context/AppContext';
 
 interface LoopTrack {
@@ -144,7 +145,9 @@ export const LooperView: React.FC = () => {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
       streamRef.current = stream;
       const chunks: Blob[] = [];
       const recorder = new MediaRecorder(stream);
@@ -162,8 +165,11 @@ export const LooperView: React.FC = () => {
           const arr = await blob.arrayBuffer();
           const ctx = getAudioContext();
           const decoded = await ctx.decodeAudioData(arr);
-          // Quantize recorded loop to exact loopDurationSec samples with 8ms edge fades (zero drift & zero seam clicks!)
-          const targetSamples = Math.max(1024, Math.round(loopDurationSec * decoded.sampleRate));
+          // Quantize overdubs to the first existing track's exact length when present so tracks never drift out of sync
+          const existingRef = tracks.find(t => t.buffer && t.id !== trackId)?.buffer ?? null;
+          const targetSamples = existingRef
+            ? Math.max(1024, Math.round(existingRef.duration * decoded.sampleRate))
+            : Math.max(1024, Math.round(loopDurationSec * decoded.sampleRate));
           const quantized = ctx.createBuffer(1, targetSamples, decoded.sampleRate);
           const dst = quantized.getChannelData(0);
           const src0 = decoded.getChannelData(0);
@@ -179,6 +185,7 @@ export const LooperView: React.FC = () => {
             dst[targetSamples - 1 - i] *= g;
           }
           const peaks = computePeaks(quantized);
+          stopTrackNode(trackId);
           setTracks(prev => {
             const next = prev.map(t =>
               t.id === trackId ? { ...t, buffer: quantized, peaks, muted: false } : t
@@ -205,6 +212,9 @@ export const LooperView: React.FC = () => {
         }
       }, loopDurationSec * 1000);
     } catch {
+      streamRef.current?.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+      setRecordingTrack(null);
       setError('Microphone access was denied. Allow mic permission to record loops.');
     }
   };
@@ -227,7 +237,7 @@ export const LooperView: React.FC = () => {
     a.href = url;
     a.download = `sonic-os-loop-${bpm}bpm.wav`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImportSongStems = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -240,6 +250,9 @@ export const LooperView: React.FC = () => {
       const ctx = getAudioContext();
       const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
       const res = await separateAudioBufferStems(decoded);
+      if (res.truncated) {
+        showToast('ONNX stem separation capped at 32s to keep browser memory safe.', 'warning');
+      }
       const makeBuf = (pcm: Float32Array) => {
         const ab = ctx.createBuffer(1, pcm.length, res.sampleRate);
         ab.getChannelData(0).set(pcm);

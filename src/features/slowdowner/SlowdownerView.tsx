@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { separateAudioBufferStems } from '../../ai/onnxWorkerClient';
 import { getAudioContext } from '../../audio/context';
-import { analyzeAudioBufferChords, type SongAnalysisResult } from '../../audio/songAnalyzer';
+import { runDeconstructInWorker } from '../../audio/deconstructorWorkerClient';
+import { mixDownToMono } from '../../audio/songDeconstructor';
 import {
   attachStemMixerToAudioElement,
   DEFAULT_STEM_LEVELS,
@@ -23,6 +24,7 @@ import {
   type StemMixerHandle,
 } from '../../audio/stemSeparator';
 import { NeuralAudioPackBar } from '../../components/NeuralAudioPackBar';
+import { showToast } from '../../components/studioDialogBus';
 import { useStudio } from '../../context/AppContext';
 
 const STEM_META: { id: StemId; label: string; sub: string; accent: string }[] = [
@@ -47,7 +49,13 @@ export const SlowdownerView: React.FC = () => {
 
   // Offline Audio-to-Chord Analyzer state
   const [analyzing, setAnalyzing] = useState(false);
-  const [analysis, setAnalysis] = useState<SongAnalysisResult | null>(null);
+  const [analysis, setAnalysis] = useState<{
+    detectedKey: string;
+    bpm: number;
+    uniqueChords: string[];
+    progressionLine: string;
+    segments: Array<{ startSec: number; endSec: number; symbol: string; rootPc: number; qualityId: string }>;
+  } | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // Offline 4-Stem Isolator state
@@ -142,8 +150,21 @@ export const SlowdownerView: React.FC = () => {
       const arrayBuf = await rawFile.arrayBuffer();
       const ctx = getAudioContext();
       const decoded = await ctx.decodeAudioData(arrayBuf);
-      const res = analyzeAudioBufferChords(decoded, 1.5, false);
-      setAnalysis(res);
+      const mono = mixDownToMono(decoded);
+      const { analysis: res } = await runDeconstructInWorker(mono, decoded.sampleRate, false);
+      setAnalysis({
+        detectedKey: res.detectedKey,
+        bpm: res.bpm,
+        uniqueChords: res.uniqueChords,
+        progressionLine: res.progressionLine,
+        segments: res.chordTimeline.map(c => ({
+          startSec: c.startSec,
+          endSec: c.endSec,
+          symbol: c.symbol,
+          rootPc: c.rootPc,
+          qualityId: c.qualityId,
+        })),
+      });
     } catch {
       setAnalyzeError('Could not decode audio file for chord analysis. Try an MP3 or WAV track.');
     } finally {
@@ -191,6 +212,9 @@ export const SlowdownerView: React.FC = () => {
       const ctx = getAudioContext();
       const decoded = await ctx.decodeAudioData(ab);
       const res = await separateAudioBufferStems(decoded);
+      if (res.truncated) {
+        showToast('ONNX stem separation capped at 32s to keep browser memory safe.', 'warning');
+      }
       setAiStemEngine(res.engine === 'onnx-stems' ? 'ONNX Neural Stems' : 'Offline Spectral-Mask Worker');
       setAiStemUrls([
         { id: 'vocals', label: 'Vocals', url: encodeMonoWavUrl(res.vocals, res.sampleRate) },
@@ -261,7 +285,7 @@ export const SlowdownerView: React.FC = () => {
       title: fileName.replace(/\.[^.]+$/, ''),
       artist: 'Offline Audio Analysis',
       key: analysis.detectedKey,
-      bpm: 100,
+      bpm: analysis.bpm,
       capo: 0,
       content: lines,
       updatedAt: Date.now(),

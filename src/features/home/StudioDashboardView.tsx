@@ -59,7 +59,7 @@ const FLAGSHIP_TOOLS: LaunchCard[] = [
   {
     tab: 'academy',
     title: 'Music Academy (10 Labs)',
-    subtitle: 'Guitar Solo Lab, Vocal Coach, Sight-Reading, Rhythm & 62 Lessons',
+    subtitle: 'Guitar Solo Lab, Vocal Coach, Sight-Reading, Rhythm & 144 Lessons',
     badge: '10 Labs',
     accent: 'from-amber-500/25 to-rose-500/10 border-amber-400/45',
     icon: Trophy,
@@ -287,7 +287,7 @@ export const StudioDashboardView: React.FC = () => {
         : {
             eyebrow: 'Curriculum Mastered',
             title: 'Compose a Fresh Track',
-            detail: 'All 26 Academy lessons complete! Take your skills into AI Coach & Songwriter.',
+            detail: `All ${totalLessons} Academy lessons complete! Take your skills into AI Coach & Songwriter.`,
             cta: 'Open AI Coach',
             tab: 'aicoach' as AppTab,
           };
@@ -339,7 +339,7 @@ export const StudioDashboardView: React.FC = () => {
               />
               <div>
                 <div className="text-xs font-black tracking-widest text-[#141416]">SONIC // OP-OS</div>
-                <div className="text-[10px] font-mono text-[#52525b]">FIELD UNIT 34-MOD</div>
+                <div className="text-[10px] font-mono text-[#52525b]">FIELD UNIT 35-MOD</div>
               </div>
             </div>
 
@@ -447,7 +447,7 @@ export const StudioDashboardView: React.FC = () => {
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '360ms' }} />
                   <span className="eq-bar w-0.5 h-full rounded-full bg-current" style={{ animationDelay: '520ms' }} />
                 </span>
-                SONIC.OS PRO &bull; 34 MODULES &bull; {STUDIO_THEMES.find(t => t.id === activeTheme)?.name.toUpperCase()}
+                SONIC.OS PRO &bull; 35 MODULES &bull; {STUDIO_THEMES.find(t => t.id === activeTheme)?.name.toUpperCase()}
               </div>
               <button
                 onClick={() => setActiveTab('academy')}

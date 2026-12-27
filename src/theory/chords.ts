@@ -137,8 +137,13 @@ export function parseChordSymbol(symbol: string): ParsedChord | null {
   if (rootPc === -1) return null;
 
   const suffix = m[2];
+  const normalizedSuffix = suffix.replace(/^Maj/, 'maj');
   for (const q of CHORD_QUALITIES) {
-    if (q.suffix === suffix || q.aliases.includes(suffix)) {
+    if (
+      q.suffix === suffix ||
+      q.aliases.includes(suffix) ||
+      (normalizedSuffix !== suffix && (q.suffix === normalizedSuffix || q.aliases.includes(normalizedSuffix)))
+    ) {
       return bassPc !== undefined ? { rootPc, qualityId: q.id, bassPc } : { rootPc, qualityId: q.id };
     }
   }
@@ -190,6 +195,13 @@ const CURATED_OPEN_VOICINGS: Record<string, number[]> = {
   '9:add9': [-1, 0, 2, 4, 2, 0],
   '11:Minor': [-1, 2, 4, 4, 3, 2],
   '11:7': [-1, 2, 1, 2, 0, 2],
+  // Authentic tight 3-string rock power chords (root + 5th + octave)
+  '0:5': [-1, 3, 5, 5, -1, -1], // C5
+  '2:5': [-1, -1, 0, 2, 3, -1], // D5
+  '4:5': [0, 2, 2, -1, -1, -1], // E5
+  '5:5': [1, 3, 3, -1, -1, -1], // F5
+  '7:5': [3, 5, 5, -1, -1, -1], // G5
+  '9:5': [-1, 0, 2, 2, -1, -1], // A5
 };
 
 function buildVoicingObject(frets: number[], label: string): GuitarVoicing {

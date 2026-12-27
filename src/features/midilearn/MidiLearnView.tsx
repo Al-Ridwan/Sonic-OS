@@ -19,7 +19,14 @@ export const MidiLearnView: React.FC = () => {
   const [armed, setArmed] = useState<string | null>(null);
   const [controls, setControls] = useState<ScannedControl[]>([]);
 
-  useEffect(() => subscribeMidiMappings(setMaps), []);
+  useEffect(
+    () =>
+      subscribeMidiMappings(next => {
+        setMaps(next);
+        setArmed(getArmedMidiLearn());
+      }),
+    []
+  );
   useEffect(() => {
     scanLearnableControls(document);
     setControls(getLearnableCatalog());

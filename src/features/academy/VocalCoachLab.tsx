@@ -60,6 +60,12 @@ export const VocalCoachLab: React.FC<{
   // 3. Pitch Lock, No-Scooping & 4. Record-and-Review Melody Coach
   const [selectedWarmupIdx, setSelectedWarmupIdx] = useState(1);
   const activeWarmup = warmups[selectedWarmupIdx] ?? warmups[0];
+  const activeWarmupRef = useRef(activeWarmup);
+  activeWarmupRef.current = activeWarmup;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const a4Ref = useRef(a4Hz);
+  a4Ref.current = a4Hz;
   const [coachMicOn, setCoachMicOn] = useState(false);
   const [recordingTake, setRecordingTake] = useState(false);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
@@ -90,10 +96,13 @@ export const VocalCoachLab: React.FC<{
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      rangeStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      rangeStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       rangeSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -107,7 +116,7 @@ export const VocalCoachLab: React.FC<{
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (res.freq && res.rms > 0.022) {
-          const info = freqToNoteInfo(res.freq, a4Hz, false);
+          const info = freqToNoteInfo(res.freq, a4Ref.current, false);
           if (info.midi >= 36 && info.midi <= 88 && Math.abs(info.cents) < 35) {
             setLiveRangeNote(`${info.note}${info.octave}`);
             setDetectedLow(prev => (prev === null ? info.midi : Math.min(prev, info.midi)));
@@ -174,10 +183,13 @@ export const VocalCoachLab: React.FC<{
   const startCoachMic = async (withRecording: boolean) => {
     stopCoachMic();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      coachStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      coachStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       coachSrcRef.current = src;
       const analyser = ctx.createAnalyser();
@@ -211,20 +223,20 @@ export const VocalCoachLab: React.FC<{
       let inTuneFrames = 0;
       let signedCentsSum = 0;
       let lockFrames = 0;
-      let xpAwarded = false;
-
-      const targets = activeWarmup.midis;
-      const minMidi = Math.min(...targets) - 3;
-      const maxMidi = Math.max(...targets) + 3;
+      const awardedWarmupIds = new Set<string>();
 
       const draw = () => {
         if (!coachStreamRef.current) return;
+        const curWarmup = activeWarmupRef.current;
+        const targets = curWarmup.midis;
+        const minMidi = Math.min(...targets) - 3;
+        const maxMidi = Math.max(...targets) + 3;
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
 
         if (res.freq && res.rms > 0.018) {
-          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Hz);
-          const info = freqToNoteInfo(res.freq, a4Hz, false);
+          const midiFloat = 69 + 12 * Math.log2(res.freq / a4Ref.current);
+          const info = freqToNoteInfo(res.freq, a4Ref.current, false);
           const nearest = targets.reduce((b, t) => (Math.abs(t - midiFloat) < Math.abs(b - midiFloat) ? t : b), targets[0]);
           const signedCents = (midiFloat - nearest) * 100;
           const inTune = Math.abs(signedCents) <= 20;
@@ -245,9 +257,9 @@ export const VocalCoachLab: React.FC<{
             setPitchAccuracy(acc);
             setLockProgress(Math.round((lockFrames / 60) * 100));
             setTendencyLabel(avgSigned > 10 ? 'Slightly Sharp' : avgSigned < -10 ? 'Slightly Flat' : 'Centered');
-            if (lockFrames >= 60 && !xpAwarded) {
-              xpAwarded = true;
-              onUpdateProfile(recordSkillAttempt(profile, 'vocal', activeWarmup.id, true, 1200, 25));
+            if (lockFrames >= 60 && !awardedWarmupIds.has(curWarmup.id)) {
+              awardedWarmupIds.add(curWarmup.id);
+              onUpdateProfile(recordSkillAttempt(profileRef.current, 'vocal', curWarmup.id, true, 1200, 25));
             }
           }
         } else {

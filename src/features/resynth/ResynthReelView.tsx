@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Video, Square, Download, Sparkles, Upload } from 'lucide-react';
 import { getAudioContext } from '../../audio/context';
-import { getChannelInput } from '../../audio/studioBus';
+import { getChannelInput, getMasterAnalyser, getMasterRecordStream } from '../../audio/studioBus';
 import { detectPitchFromBuffer } from '../../audio/pitch';
 import { useStudio } from '../../context/AppContext';
 import { freqToNoteInfo, pitchClassToName } from '../../theory/notes';
@@ -24,11 +24,15 @@ export const ResynthReelView: React.FC = () => {
   const [reelTitle, setReelTitle] = useState('My SONIC.OS Riff');
   const [reelChords, setReelChords] = useState('Cmaj7 • Am7 • Fmaj7 • G13');
   const [reelDownloadUrl, setReelDownloadUrl] = useState<string | null>(null);
+  const [reelExt, setReelExt] = useState<'webm' | 'mp4'>('webm');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sampleFileRef = useRef<HTMLInputElement | null>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const sampleStreamRef = useRef<MediaStream | null>(null);
+  const sampleTimerRef = useRef<number | null>(null);
+  const reverseBufferRef = useRef<{ src: AudioBuffer; rev: AudioBuffer } | null>(null);
   const reelRecRef = useRef<MediaRecorder | null>(null);
   const reelStreamRef = useRef<MediaStream | null>(null);
   const activeResynthSourcesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -53,6 +57,7 @@ export const ResynthReelView: React.FC = () => {
     const ctx2d = canvas.getContext('2d');
     if (!ctx2d) return;
     let frame = 0;
+    const freqData = new Uint8Array(64);
 
     const draw = () => {
       frame++;
@@ -71,14 +76,22 @@ export const ResynthReelView: React.FC = () => {
         ctx2d.stroke();
       }
 
-      // Reactive neon waveform bars
+      // Live Studio Bus FFT bars (falls back to gentle idle wave when audio is silent)
+      let liveEnergy = 0;
+      try {
+        const analyser = getMasterAnalyser();
+        analyser.getByteFrequencyData(freqData);
+        for (let i = 0; i < 36; i++) liveEnergy += freqData[i];
+      } catch {
+        liveEnergy = 0;
+      }
       const bars = 36;
       const barW = (w - 80) / bars;
       for (let i = 0; i < bars; i++) {
         const phase = frame * 0.08 + i * 0.35;
-        const amp = reelRecording
-          ? 24 + Math.abs(Math.sin(phase) * Math.cos(phase * 0.6)) * 85
-          : 12 + Math.abs(Math.sin(phase * 0.5)) * 32;
+        const binAmp = liveEnergy > 20 ? (freqData[i] / 255) * 112 + 10 : 0;
+        const idleAmp = 10 + Math.abs(Math.sin(phase * 0.5)) * (reelRecording ? 24 : 18);
+        const amp = Math.max(binAmp, idleAmp);
         const x = 40 + i * barW;
         const grad = ctx2d.createLinearGradient(x, h / 2 - amp, x, h / 2 + amp);
         grad.addColorStop(0, '#00f0ff');
@@ -110,11 +123,18 @@ export const ResynthReelView: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      stopAllResynthAudio();
       if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
-      reelStreamRef.current?.getTracks().forEach(t => t.stop());
     };
   }, [reelDownloadUrl]);
+
+  useEffect(() => {
+    return () => {
+      stopAllResynthAudio();
+      if (sampleTimerRef.current !== null) window.clearTimeout(sampleTimerRef.current);
+      sampleStreamRef.current?.getTracks().forEach(t => t.stop());
+      reelStreamRef.current?.getTracks().forEach(t => t.stop());
+    };
+  }, []);
 
   const analyzeSamplePitch = (buf: AudioBuffer) => {
     const ch = buf.getChannelData(0);
@@ -136,32 +156,48 @@ export const ResynthReelView: React.FC = () => {
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      sampleStreamRef.current = stream;
       const rec = new MediaRecorder(stream);
       const chunks: Blob[] = [];
       rec.ondataavailable = e => {
         if (e.data.size > 0) chunks.push(e.data);
       };
       rec.onstop = async () => {
+        if (sampleTimerRef.current !== null) {
+          window.clearTimeout(sampleTimerRef.current);
+          sampleTimerRef.current = null;
+        }
         stream.getTracks().forEach(t => t.stop());
+        sampleStreamRef.current = null;
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-        const ab = await blob.arrayBuffer();
-        const decoded = await getAudioContext().decodeAudioData(ab);
-        setSampleBuffer(decoded);
-        const rootLabel = analyzeSamplePitch(decoded);
-        setSampleName(`Mic Sample (${decoded.duration.toFixed(1)}s • Root ${rootLabel})`);
-        setStatusMsg('Sample captured! Tap any key below to play it chromatically or as granular pads.');
+        try {
+          const ab = await blob.arrayBuffer();
+          const decoded = await getAudioContext().decodeAudioData(ab);
+          reverseBufferRef.current = null;
+          setSampleBuffer(decoded);
+          const rootLabel = analyzeSamplePitch(decoded);
+          setSampleName(`Mic Sample (${decoded.duration.toFixed(1)}s • Root ${rootLabel})`);
+          setStatusMsg('Sample captured! Tap any key below to play it chromatically or as granular pads.');
+        } catch {
+          setStatusMsg('Could not decode captured mic sample. Try holding the note a bit longer.');
+        }
       };
       mediaRecRef.current = rec;
       rec.start();
       setRecordingSample(true);
-      window.setTimeout(() => {
+      sampleTimerRef.current = window.setTimeout(() => {
+        sampleTimerRef.current = null;
         if (rec.state === 'recording') {
           rec.stop();
           setRecordingSample(false);
         }
       }, 2200);
     } catch {
+      sampleStreamRef.current?.getTracks().forEach(t => t.stop());
+      sampleStreamRef.current = null;
       setStatusMsg('Microphone permission required to record a sample.');
     }
   };
@@ -189,17 +225,20 @@ export const ResynthReelView: React.FC = () => {
     const triggerGrain = (delaySec: number, offsetSec: number, durSec: number, gainAmp: number) => {
       const src = ctx.createBufferSource();
       if (grainMode === 'reverse') {
-        const rev = ctx.createBuffer(
-          sampleBuffer.numberOfChannels,
-          sampleBuffer.length,
-          sampleBuffer.sampleRate
-        );
-        for (let c = 0; c < sampleBuffer.numberOfChannels; c++) {
-          const orig = sampleBuffer.getChannelData(c);
-          const out = rev.getChannelData(c);
-          for (let i = 0; i < orig.length; i++) out[i] = orig[orig.length - 1 - i];
+        if (!reverseBufferRef.current || reverseBufferRef.current.src !== sampleBuffer) {
+          const rev = ctx.createBuffer(
+            sampleBuffer.numberOfChannels,
+            sampleBuffer.length,
+            sampleBuffer.sampleRate
+          );
+          for (let c = 0; c < sampleBuffer.numberOfChannels; c++) {
+            const orig = sampleBuffer.getChannelData(c);
+            const out = rev.getChannelData(c);
+            for (let i = 0; i < orig.length; i++) out[i] = orig[orig.length - 1 - i];
+          }
+          reverseBufferRef.current = { src: sampleBuffer, rev };
         }
-        src.buffer = rev;
+        src.buffer = reverseBufferRef.current.rev;
       } else {
         src.buffer = sampleBuffer;
       }
@@ -237,12 +276,26 @@ export const ResynthReelView: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     try {
-      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
       reelStreamRef.current = audioStream;
+      // Mix both live mic AND master studioBus output so Resynth pads are captured in the video
+      const mixDest = ctx.createMediaStreamDestination();
+      const micSrc = ctx.createMediaStreamSource(audioStream);
+      micSrc.connect(mixDest);
+      const busStream = getMasterRecordStream();
+      let busSrc: MediaStreamAudioSourceNode | null = null;
+      if (busStream.getAudioTracks().length > 0) {
+        busSrc = ctx.createMediaStreamSource(busStream);
+        busSrc.connect(mixDest);
+      }
       const videoStream = canvas.captureStream(30);
       const combined = new MediaStream([
         ...videoStream.getVideoTracks(),
-        ...audioStream.getAudioTracks(),
+        ...mixDest.stream.getAudioTracks(),
       ]);
       const mimeType =
         typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm')
@@ -256,8 +309,16 @@ export const ResynthReelView: React.FC = () => {
         if (e.data.size > 0) chunks.push(e.data);
       };
       rec.onstop = () => {
+        try {
+          micSrc.disconnect();
+          busSrc?.disconnect();
+          mixDest.disconnect();
+        } catch {
+          // ignore
+        }
         audioStream.getTracks().forEach(t => t.stop());
         const outMime = mimeType || 'video/webm';
+        setReelExt(outMime.includes('mp4') ? 'mp4' : 'webm');
         const blob = new Blob(chunks, { type: outMime });
         if (reelDownloadUrl) URL.revokeObjectURL(reelDownloadUrl);
         setReelDownloadUrl(URL.createObjectURL(blob));
@@ -359,8 +420,11 @@ export const ResynthReelView: React.FC = () => {
               <button
                 key={midi}
                 disabled={!sampleBuffer}
-                onClick={() => playResynthNote(midi)}
-                className="py-3 rounded-xl border border-cyan-500/30 bg-[#080d1a] hover:border-cyan-400 hover:bg-cyan-500/20 font-mono text-xs text-cyan-200 cursor-pointer disabled:opacity-35"
+                onPointerDown={e => {
+                  e.preventDefault();
+                  playResynthNote(midi);
+                }}
+                className="touch-none py-3 rounded-xl border border-cyan-500/30 bg-[#080d1a] hover:border-cyan-400 hover:bg-cyan-500/20 font-mono text-xs text-cyan-200 cursor-pointer disabled:opacity-35"
               >
                 {label}
               </button>
@@ -394,10 +458,10 @@ export const ResynthReelView: React.FC = () => {
             {reelDownloadUrl && (
               <a
                 href={reelDownloadUrl}
-                download={`${reelTitle.toLowerCase().replace(/\s+/g, '-') || 'riff-reel'}.webm`}
+                download={`${reelTitle.toLowerCase().replace(/\s+/g, '-') || 'riff-reel'}.${reelExt}`}
                 className="px-3.5 py-2 rounded-xl border border-emerald-400 bg-emerald-500/15 text-xs font-semibold text-emerald-200 flex items-center gap-1.5"
               >
-                <Download className="w-3.5 h-3.5" /> Download .WEBM
+                <Download className="w-3.5 h-3.5" /> Download .{reelExt.toUpperCase()}
               </a>
             )}
           </div>

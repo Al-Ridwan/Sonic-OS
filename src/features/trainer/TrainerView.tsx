@@ -5,22 +5,20 @@ import { detectPitchFromBuffer } from '../../audio/pitch';
 import { playSingleNote } from '../../audio/synth';
 import { GuitarFretboardSVG } from '../../components/GuitarFretboardSVG';
 import { PianoKeyboardSVG } from '../../components/PianoKeyboardSVG';
-import { useApp } from '../../context/AppContext';
+import { useMidi, useStudio } from '../../context/AppContext';
 import { freqToNoteInfo, mod12, pitchClassToName, SHARP_NOTES } from '../../theory/notes';
 import { STANDARD_GUITAR_HIGH_TO_LOW } from '../../theory/scales';
 
 export const TrainerView: React.FC = () => {
+  const { instrument, preferFlats, a4Hz } = useStudio();
   const {
-    instrument,
-    preferFlats,
-    a4Hz,
     midiConnected,
     activeMidiNotes: globalMidiNotes,
     lastMidiEvent,
     midiError: globalMidiError,
     connectGlobalMidi,
     disconnectGlobalMidi,
-  } = useApp();
+  } = useMidi();
   const [targetPc, setTargetPc] = useState(() => Math.floor(Math.random() * 12));
   const [pianoRange, setPianoRange] = useState<'88' | '61' | '49' | '25'>('88');
   const [guitarFrets, setGuitarFrets] = useState<12 | 15 | 22>(22);
@@ -33,6 +31,12 @@ export const TrainerView: React.FC = () => {
   targetRef.current = targetPc;
 
   const streamRef = useRef<MediaStream | null>(null);
+  const srcRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const startingMicRef = useRef(false);
+  const a4Ref = useRef(a4Hz);
+  a4Ref.current = a4Hz;
+  const preferFlatsRef = useRef(preferFlats);
+  preferFlatsRef.current = preferFlats;
   const rafRef = useRef<number>(0);
   const cooldownRef = useRef<number>(0);
 
@@ -46,10 +50,10 @@ export const TrainerView: React.FC = () => {
       setStreak(st => st + 1);
       const next = (targetRef.current + 1 + Math.floor(Math.random() * 11)) % 12;
       setTargetPc(next);
-      setStatus(`Hit via ${source}! Now find ${pitchClassToName(next, preferFlats)}.`);
+      setStatus(`Hit via ${source}! Now find ${pitchClassToName(next, preferFlatsRef.current)}.`);
     } else if (source === 'Tap' || source === 'MIDI') {
       setStreak(0);
-      setStatus(`That was ${pitchClassToName(pc, preferFlats)} — keep looking for ${pitchClassToName(targetRef.current, preferFlats)}!`);
+      setStatus(`That was ${pitchClassToName(pc, preferFlatsRef.current)} — keep looking for ${pitchClassToName(targetRef.current, preferFlatsRef.current)}!`);
     }
   };
 
@@ -63,6 +67,12 @@ export const TrainerView: React.FC = () => {
 
   const stopMic = () => {
     cancelAnimationFrame(rafRef.current);
+    try {
+      srcRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    srcRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     setMicOn(false);
@@ -75,12 +85,17 @@ export const TrainerView: React.FC = () => {
   }, []);
 
   const startMic = async () => {
+    if (startingMicRef.current) return;
+    startingMicRef.current = true;
     try {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
-      const ctx = getAudioContext();
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
+      srcRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 4096;
       src.connect(analyser);
@@ -89,10 +104,11 @@ export const TrainerView: React.FC = () => {
 
       const buf = new Float32Array(analyser.fftSize);
       const loop = () => {
+        if (!streamRef.current) return;
         analyser.getFloatTimeDomainData(buf);
         const res = detectPitchFromBuffer(buf, ctx.sampleRate);
         if (res.freq) {
-          const info = freqToNoteInfo(res.freq, a4Hz);
+          const info = freqToNoteInfo(res.freq, a4Ref.current);
           if (Math.abs(info.cents) < 22) {
             checkHit(mod12(info.midi), 'Mic');
           }
@@ -102,6 +118,8 @@ export const TrainerView: React.FC = () => {
       rafRef.current = requestAnimationFrame(loop);
     } catch {
       setStatus('Microphone permission denied — you can still tap or use Web MIDI!');
+    } finally {
+      startingMicRef.current = false;
     }
   };
 

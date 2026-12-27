@@ -26,6 +26,7 @@ export const SongbookView: React.FC = () => {
   const {
     store,
     instrument,
+    preferFlats,
     saveSong,
     deleteSong,
     replaceStore,
@@ -65,34 +66,56 @@ export const SongbookView: React.FC = () => {
     }
   );
 
-  // Request Screen Wake Lock during Stage Mode or Auto-Scroll so device stays awake mid-song
+  // Request Screen Wake Lock during Stage Mode or Auto-Scroll (and re-acquire when returning to tab)
   useEffect(() => {
+    if (!stageMode && !autoScroll) return;
     const nav = navigator as Navigator & {
       wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
     };
-    if ((stageMode || autoScroll) && nav.wakeLock) {
+    let active = true;
+    const acquire = () => {
+      if (!active || !nav.wakeLock || document.visibilityState !== 'visible') return;
       nav.wakeLock
         .request('screen')
         .then(lock => {
-          wakeLockRef.current = lock;
+          if (active) wakeLockRef.current = lock;
+          else lock.release().catch(() => {});
         })
         .catch(() => {});
-    } else if (wakeLockRef.current) {
-      wakeLockRef.current.release().catch(() => {});
-      wakeLockRef.current = null;
-    }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') acquire();
+    };
+    acquire();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
       wakeLockRef.current?.release().catch(() => {});
       wakeLockRef.current = null;
     };
   }, [stageMode, autoScroll]);
 
+  // Allow Escape key to exit full-screen Stage Mode cleanly
+  useEffect(() => {
+    if (!stageMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStageMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stageMode]);
+
   useEffect(() => {
     if (!autoScroll) return;
     const id = window.setInterval(() => {
-      if (sheetRef.current) {
-        sheetRef.current.scrollTop += scrollSpeed;
+      const el = sheetRef.current;
+      if (!el) return;
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+        setAutoScroll(false);
+        return;
       }
+      el.scrollTop += scrollSpeed;
     }, 55);
     return () => window.clearInterval(id);
   }, [autoScroll, scrollSpeed]);
@@ -108,12 +131,17 @@ export const SongbookView: React.FC = () => {
       const t = window.setTimeout(() => setStrobeFlash(false), 110);
       return () => window.clearTimeout(t);
     }
+    let flashTimer: number | null = null;
     const ms = Math.max(250, Math.round((60 / Math.max(40, activeSong?.bpm ?? 100)) * 1000));
     const id = window.setInterval(() => {
       setStrobeFlash(true);
-      window.setTimeout(() => setStrobeFlash(false), 110);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => setStrobeFlash(false), 110);
     }, ms);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (flashTimer !== null) window.clearTimeout(flashTimer);
+    };
   }, [stageMode, silentStrobe, metroRunning, beatPulseKey, activeSong?.bpm]);
 
   const handleSyncSongToStudio = () => {
@@ -167,7 +195,7 @@ export const SongbookView: React.FC = () => {
     a.href = url;
     a.download = `sonic-os-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setBackupMsg({ ok: true, text: 'Offline JSON backup exported.' });
   };
 
@@ -176,7 +204,7 @@ export const SongbookView: React.FC = () => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const res = importBackupJson(String(reader.result ?? ''));
+      const res = importBackupJson(String(reader.result ?? ''), true);
       if (res.ok) {
         replaceStore(res.data);
         setSelectedId(res.data.songs[0]?.id ?? '');
@@ -221,7 +249,7 @@ export const SongbookView: React.FC = () => {
               onClick={() => {
                 const parsed = parseChordSymbol(sym);
                 if (parsed) {
-                  const data = getChordData(parsed.rootPc, parsed.qualityId, false);
+                  const data = getChordData(parsed.rootPc, parsed.qualityId, preferFlats);
                   playChordAudio(data.midiNotes, instrument);
                   if (!stageMode) openChord(parsed.rootPc, parsed.qualityId);
                 }
@@ -243,11 +271,11 @@ export const SongbookView: React.FC = () => {
       className={
         stageMode
           ? `fixed inset-0 z-50 bg-black p-6 flex flex-col gap-4 transition-shadow duration-75 ${
-              strobeFlash
-                ? metroBeat === 0
-                  ? 'ring-4 ring-inset ring-emerald-400'
-                  : 'ring-4 ring-inset ring-cyan-400/80'
-                : ''
+            strobeFlash
+              ? metroRunning && metroBeat === 0
+                ? 'ring-4 ring-inset ring-emerald-400'
+                : 'ring-4 ring-inset ring-cyan-400/80'
+              : ''
             }`
           : 'space-y-4'
       }

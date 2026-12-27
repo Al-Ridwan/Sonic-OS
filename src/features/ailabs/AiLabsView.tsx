@@ -89,6 +89,8 @@ export const AiLabsView: React.FC = () => {
   const [muddyHz, setMuddyHz] = useState<number | null>(null);
   const specCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const specStreamRef = useRef<MediaStream | null>(null);
+  const specSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const specStartingRef = useRef(false);
   const specRafRef = useRef<number>(0);
 
   // Webcam Posture Mirror, MediaPipe Hand Tracking & OCR Snapshot
@@ -121,6 +123,8 @@ export const AiLabsView: React.FC = () => {
   const namStreamRef = useRef<MediaStream | null>(null);
   const namSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const namHandleRef = useRef<NamAmpNodeHandle | null>(null);
+  const namStartingRef = useRef(false);
+  const camStartingRef = useRef(false);
   const [packMsg, setPackMsg] = useState<string | null>(null);
   const modelFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -128,6 +132,12 @@ export const AiLabsView: React.FC = () => {
 
   const stopSpectrogram = () => {
     cancelAnimationFrame(specRafRef.current);
+    try {
+      specSrcRef.current?.disconnect();
+    } catch {
+      // ignore
+    }
+    specSrcRef.current = null;
     specStreamRef.current?.getTracks().forEach(t => t.stop());
     specStreamRef.current = null;
     setSpecLive(false);
@@ -138,12 +148,18 @@ export const AiLabsView: React.FC = () => {
       stopSpectrogram();
       return;
     }
+    if (specStartingRef.current) return;
+    specStartingRef.current = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      specStreamRef.current = stream;
       const ctx = getAudioContext();
-      await ctx.resume();
+      if (ctx.state === 'suspended') void ctx.resume();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      specStreamRef.current = stream;
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
+      specSrcRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       src.connect(analyser);
@@ -162,8 +178,7 @@ export const AiLabsView: React.FC = () => {
           if (c2) {
             const w = canvas.width;
             const h = canvas.height;
-            const img = c2.getImageData(0, 0, w, h - 2);
-            c2.putImageData(img, 0, 2);
+            c2.drawImage(canvas, 0, 0, w, h - 2, 0, 2, w, h - 2);
 
             let maxBin = 0;
             let maxAmp = 0;
@@ -198,6 +213,8 @@ export const AiLabsView: React.FC = () => {
       specRafRef.current = requestAnimationFrame(draw);
     } catch {
       stopSpectrogram();
+    } finally {
+      specStartingRef.current = false;
     }
   };
 
@@ -226,6 +243,8 @@ export const AiLabsView: React.FC = () => {
       stopCamera();
       return;
     }
+    if (camStartingRef.current) return;
+    camStartingRef.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       camStreamRef.current = stream;
@@ -237,6 +256,8 @@ export const AiLabsView: React.FC = () => {
     } catch {
       setPackMsg('Camera permission denied or no webcam available.');
       stopCamera();
+    } finally {
+      camStartingRef.current = false;
     }
   };
 
@@ -331,13 +352,16 @@ export const AiLabsView: React.FC = () => {
       setPackMsg('Drop a .nam amp capture file first to audition it live.');
       return;
     }
+    if (namStartingRef.current) return;
+    namStartingRef.current = true;
     try {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') void ctx.resume();
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       namStreamRef.current = stream;
-      const ctx = getAudioContext();
-      await ctx.resume();
+      await ctx.resume().catch(() => {});
       const src = ctx.createMediaStreamSource(stream);
       namSrcRef.current = src;
       const handle = await createNamAmpNode(ctx, namProfile);
@@ -350,6 +374,8 @@ export const AiLabsView: React.FC = () => {
     } catch {
       setPackMsg('Microphone/guitar interface permission denied for live .NAM audition.');
       stopNamAmp();
+    } finally {
+      namStartingRef.current = false;
     }
   };
 
@@ -400,10 +426,12 @@ export const AiLabsView: React.FC = () => {
   useEffect(() => {
     return () => {
       cancelAnimationFrame(specRafRef.current);
+      try { specSrcRef.current?.disconnect(); } catch { /* ignore */ }
       specStreamRef.current?.getTracks().forEach(t => t.stop());
       cancelAnimationFrame(handRafRef.current);
       handTrackerRef.current?.close();
       camStreamRef.current?.getTracks().forEach(t => t.stop());
+      try { namSrcRef.current?.disconnect(); } catch { /* ignore */ }
       namStreamRef.current?.getTracks().forEach(t => t.stop());
       namHandleRef.current?.destroy();
     };

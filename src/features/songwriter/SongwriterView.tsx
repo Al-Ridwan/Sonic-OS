@@ -45,6 +45,8 @@ export const SongwriterView: React.FC = () => {
 
   const timerRef = useRef<number | null>(null);
   const preferFlats = shouldUseFlatsForKey(keyRoot, false);
+  const stateRef = useRef({ bars, bpm, groove, instrument, preferFlats });
+  stateRef.current = { bars, bpm, groove, instrument, preferFlats };
 
   const suggestions = useMemo(() => {
     const r = keyRoot;
@@ -91,7 +93,11 @@ export const SongwriterView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+    try {
+      localStorage.setItem(LIVE_SONGWRITER_KEY, JSON.stringify(bars));
+    } catch {
+      // ignore storage quota errors
+    }
   }, [bars]);
 
   const playArrangement = () => {
@@ -101,29 +107,42 @@ export const SongwriterView: React.FC = () => {
 
     let barIdx = 0;
     let stepInBar = 0;
-    const stepMs = (60000 / bpm) / 4; // 16th-note resolution
+    let nextStepTs = performance.now();
 
-    const tick = () => {
-      const bar = bars[barIdx];
-      if (!bar) {
+    const scheduler = () => {
+      const { bars: curBars, bpm: curBpm, groove: curGroove, instrument: curInst, preferFlats: curFlats } =
+        stateRef.current;
+      if (curBars.length === 0) {
         stopArrangement();
         return;
       }
-      if (stepInBar === 0) {
-        setActiveIdx(barIdx);
-        const data = getChordData(bar.rootPc, bar.qualityId, preferFlats);
-        playChordAudio(data.midiNotes, instrument, (60 / bpm) * bar.beats * 1.05);
-      }
-      scheduleGrooveStep(groove, stepInBar, bar.rootPc, bpm, true);
-      stepInBar++;
-      if (stepInBar >= bar.beats * 4) {
-        stepInBar = 0;
-        barIdx = (barIdx + 1) % bars.length;
+      const now = performance.now();
+      if (nextStepTs < now - 150) nextStepTs = now;
+      while (nextStepTs < now + 60) {
+        const safeBarIdx = barIdx % curBars.length;
+        const bar = curBars[safeBarIdx];
+        if (!bar) {
+          stopArrangement();
+          return;
+        }
+        if (stepInBar === 0) {
+          setActiveIdx(safeBarIdx);
+          const data = getChordData(bar.rootPc, bar.qualityId, curFlats);
+          playChordAudio(data.midiNotes, curInst, (60 / Math.max(40, curBpm)) * bar.beats * 1.05);
+        }
+        scheduleGrooveStep(curGroove, stepInBar, bar.rootPc, curBpm, true);
+        const stepMs = (60000 / Math.max(40, curBpm)) / 4;
+        nextStepTs += stepMs;
+        stepInBar++;
+        if (stepInBar >= bar.beats * 4) {
+          stepInBar = 0;
+          barIdx = (safeBarIdx + 1) % curBars.length;
+        }
       }
     };
 
-    tick();
-    timerRef.current = window.setInterval(tick, stepMs);
+    scheduler();
+    timerRef.current = window.setInterval(scheduler, 25);
   };
 
   const addBar = (rootPc: number, qualityId: string) => {
